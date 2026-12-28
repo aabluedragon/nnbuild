@@ -1693,7 +1693,7 @@ int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t &eyeHeight,
     NNB_PredictEaseCamera(&s_viewEase, ms, x, y, z, &sect);
     NNB_PredictDrawGap(s_cameraGap, now.tick, 1000. / 30., *x, *y, *z, *ang, *horiz, sect, false,
                        recoveryTicks, { (int32_t)s_netTick, PlayerList[nLocalPlayer].nSprite, body.x, body.y, body.z },
-                       { cur.x - (double)prev.x, cur.y - (double)prev.y });
+                       { cur.x - (double)prev.x, cur.y - (double)prev.y, frac });
     path.clip(s_cameraGap, *x, *y, *z, sect, [&](auto block) {
         for (int p = 0; p < nTotalPlayers; ++p)
         {

@@ -820,7 +820,7 @@ void Net_EaseCamera(vec3_t &pos, int16_t &sectnum, fix16_t &ang, fix16_t &horiz)
         NNB_PredictDrawGap(g_cameraGap, g_dukePredict.cursor, 1000. / REALGAMETICSPERSEC,
                            pos.x, pos.y, pos.z, ang, horiz, sectnum, !liveMouse, 0,
                            { movefifoplc, body.i, body.pos.x, body.pos.y, body.pos.z },
-                           { p.pos.x - (double)p.opos.x, p.pos.y - (double)p.opos.y });
+                           { p.pos.x - (double)p.opos.x, p.pos.y - (double)p.opos.y, g_cameraFraction.ratio });
         path.clip(g_cameraGap, pos.x, pos.y, pos.z, sectnum, [&](auto block) {
             for (int PLAYING_PLAYERS(i))
             {

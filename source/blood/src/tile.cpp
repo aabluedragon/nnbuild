@@ -109,6 +109,8 @@ static voxmodel_t *tileLoadGLVoxel(int32_t index)
 }
 #endif
 
+bool gBloodShareware;
+
 int tileInit(char a1, const char *a2)
 {
     UNREFERENCED_PARAMETER(a1);
@@ -122,7 +124,8 @@ int tileInit(char a1, const char *a2)
     // sprite had no size, so that nothing could be hit and a player standing in
     // deep water stopped the game with a division by zero (MoveDude).
     const char *pzArtName = a2 ? a2 : pzBaseFileName;
-    if (!a2 && !testkopen(pzBaseFileName, 0) && testkopen("SHARE000.ART", 0))
+    gBloodShareware = !a2 && !testkopen(pzBaseFileName, 0) && testkopen("SHARE000.ART", 0);
+    if (gBloodShareware)
     {
         pzArtName = "SHARE000.ART";
         LOG_F(INFO, "No TILES000.ART: using the shareware game's SHARE000.ART");

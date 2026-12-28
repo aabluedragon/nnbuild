@@ -703,48 +703,23 @@ static int Menu_PlayerPreviewTile(void)
 {
     int const previewFrame = ((int32_t)totalclock >> 4) & 3;
 
-    if (P_ValidateSkin(ud.skin) && P_SkinHasEnemySpriteArt(ud.skin))
-    {
-        int skinStart, skinFrames, skinViewType;
-        int const skinBase = P_SkinBaseTile(ud.skin);
-
-        P_GetSkinFrame(ud.skin, P_SkinWalkAction(), 4, &skinStart, &skinFrames, &skinViewType);
-        return Menu_FirstRenderableAnimationTile(skinBase, skinStart, skinFrames, skinViewType,
-                                                 previewFrame % max(skinFrames, 1));
-    }
+    if (P_ValidateSkin(ud.skin) && P_SkinHasRenderableArt(ud.skin))
+        return P_SkinRenderTile(ud.skin, P_SkinWalkAction(), 4, previewFrame, 0);
 
     // The player's own walk, seen from its second angle. Where it starts
     // depends on the game: Ion Fury's is five tiles before Duke's, and Duke's
     // last frame (1441) is an empty tile there, so the small APLAYER tile was
     // drawn in its place once in every round.
-    return Menu_FirstRenderableAnimationTile(APLAYER, P_SkinWalkAction() + 1, 4, 5, previewFrame);
+    return Menu_FirstRenderableAnimationTile(APLAYER, P_SkinWalkAction() + 1, 4, WW2GI ? 8 : 5, previewFrame);
 }
 
 static void Menu_DrawPlayerPreview(int const pal)
 {
     int const preview = NNB_SkinPreview((int32_t)totalclock >> 4);
-    if (preview >= 0 && tilesiz[preview].y)
-    {
-        int const scale = (56 << 16) / tilesiz[preview].y;
-        rotatesprite(270 << 16, 68 << 16, scale, 0, preview, 0, 0, 10, 0, 0, xdim - 1, ydim - 1);
-        return;
-    }
+    if (NNB_DrawSkinPreview(preview, 0, 269, 100, 64, 60)) return;
     int const tile = Menu_PlayerPreviewTile();
-    if (tile < 0)
-        return;
-
-    if (FURY)
-    {
-        // Ion Fury's sprites are taller than Duke's: put the top of the one
-        // drawn (at half size, centred on its tile) under the title bar.
-        int const half = tilesiz[tile].y >> 2;
-        rotatesprite(272 << 16, (40 + half) << 16, 32768L, 0, tile, 0, pal, 10, 0, 0, xdim - 1, ydim - 1);
-        return;
-    }
-
-    int const anchorTile = Menu_IsRenderableTile(APLAYER) ? APLAYER : tile;
-    rotatesprite(260 << 16, (24 + (tilesiz[anchorTile].y >> 1)) << 16, 49152L, 0, tile,
-                 0, pal, 10, 0, 0, xdim - 1, ydim - 1);
+    int const palette = P_ValidateSkin(ud.skin) ? P_SkinPalette(ud.skin, pal) : pal;
+    NNB_DrawSkinPreview(tile, palette, 268, 102, 66, 68);
 }
 
 static void Menu_FurySmallText(int const x, int const y, char const* const text, int const shade, int const pal, int const flags = 0)

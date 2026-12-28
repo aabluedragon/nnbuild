@@ -36,6 +36,9 @@ void InitPlayer();
 void InitPlayerKeys(short nPlayer);
 void DoKenTest();
 int GrabPlayer();
+void Ex_ConfigureEnemySkins();
+bool Ex_DrawEnemySkin(int index, int slot, int id, int playerFrames);
+int Ex_EnemyPreview(int id, int frame);
 void InitPlayerInventory(short nPlayer);
 void RestartPlayer(short nPlayer);
 

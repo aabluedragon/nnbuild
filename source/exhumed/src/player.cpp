@@ -477,17 +477,24 @@ void PlayerPreviewAim(fix16_t &angle, fix16_t &horizon)
     if (!s_pollAim.active || ExNet_ChatActive() || (!bFollowMode && nMapMode))
         return;
 
-    ControlInfo info{};
-    CONTROL_PeekMouse(&info);
-    NNB_FilterMouse(info.mousex, info.mousey, MouseDeadZone, MouseBias);
     // The timer interrupt runs on the whole 120 Hz boundary, even when
     // the level began partway through the first tick.
     int const ratio = totalclock == ototalclock ? (uint16_t)totalclock.getFraction() : 65536;
+    ControlInfo info{};
+    CONTROL_PeekMouse(&info, ratio);
+    NNB_FilterMouse(info.mousex, info.mousey, MouseDeadZone, MouseBias);
     int32_t const preview = BUTTON(gamefunc_Strafe) ? 0 : NNB_MouseFixed(info.mousex, 32);
     s_pollAim.draw(ratio, preview, angle, horizon);
-    s_pollAim.mouse.draw(timerGetClockSampleMs(), angle, preview);
-    if (aimmode && info.mousey)
-        horizon = PlayerTurnPitch(horizon, NNB_MouseFixed(mouseflip ? -info.mousey : info.mousey, 64));
+    double const now = timerGetClockSampleMs();
+    s_pollAim.mouse.draw(now, angle, preview);
+    // PowerSlave stores the tangent of the look angle. Apply the
+    // outstanding motion in angle space before projecting it.
+    int32_t const tilt = aimmode ? NNB_MouseFixed(mouseflip ? -info.mousey : info.mousey, 64) : 0;
+    if (!aimmode || horizon <= F16(0) || horizon >= F16(184))
+        s_pollAim.tilt = {};
+    int32_t const change = tilt - s_pollAim.tilt.hold(now, tilt);
+    if (change)
+        horizon = PlayerTurnPitch(horizon, change);
 }
 
 void PlayerInterruptKeys()
@@ -717,13 +724,14 @@ void PlayerInterruptKeys()
     if (s_pollAim.active)
     {
         s_pollAim.mouse.add(mouseYaw);
+        s_pollAim.tilt.add(mousePitch);
         s_pollAim.yaw = q16avel - mouseYaw;
         // Keep only the stick motion that actually made it past the
         // pitch limits, so the camera stays still at either limit.
         s_pollAim.pitch = q16horz == mousePitch ? 0 : nVertPan[nLocalPlayer] - PlayerTurnPitch(from, mousePitch);
     }
     else
-        s_pollAim.mouse = {};
+        s_pollAim = {};
 
 #if 0
     info.dyaw *= (lMouseSens >> 1) + 1;
@@ -2371,6 +2379,10 @@ void FuncPlayer(int a, int nDamage, int nRun)
             // The ordinary player sequence emits multiple overlaid pieces.
             // Replace the body once, before the sequence expands to pieces.
             bool const host = !ExNet_Enabled() || ExNet_IsServer();
+            int const enemy = NNB_PlayerEnemy(nPlayer, nLocalPlayer);
+            if (enemy && PlayerList[nPlayer].nSeq == kSeqJoe &&
+                Ex_DrawEnemySkin(a & 0xffff, nPlayer, enemy, SeqSize[SeqOffsets[kSeqJoe] + ActionSeq[nAction].a]))
+                return;
             if (int const pack = NNB_PlayerSkin(nPlayer, nLocalPlayer, host))
             {
                 auto &t = tsprite[a & 0xffff];
@@ -2865,7 +2877,8 @@ void FuncPlayer(int a, int nDamage, int nRun)
                             sprite[nPlayerSprite].yvel = 0;
 
                             StopSpriteSound(nPlayerSprite);
-					    PlayFXAtXYZ(StaticSound[kSoundJonFDie], sprite[nPlayerSprite].x, sprite[nPlayerSprite].y, sprite[nPlayerSprite].z, sprite[nPlayerSprite].sectnum |= 0x4000); // CHECKME
+                            auto const &body = sprite[nPlayerSprite];
+                            PlayFXAtXYZ(StaticSound[kSoundJonFDie], body.x, body.y, body.z, body.sectnum | 0x4000, nPlayerSprite);
                         }
                         else
                         {

@@ -844,7 +844,7 @@ analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
                     tsp->z = floorz;
             }
 
-            if (gs.Shadows && TEST(tu->Flags, SPR_SHADOW))
+            if (gs.Shadows && TEST(tu->Flags, SPR_SHADOW) && !tu->PlayerP)
             {
                 DoShadows(tsp, viewz, mirror);
             }
@@ -943,13 +943,6 @@ analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
             tsp->clipdist = sprite[SpriteNum].clipdist;
         }
 
-        // The skin goes on last: the rotation and palette code above set the
-        // drawn tile and palette from Lo Wang's own animation, and used to undo
-        // a skin put on before them.
-        if (tu != NULL && tu->PlayerP != NULL &&
-            (unsigned)SpriteNum < MAXSPRITES && SpriteNum == tu->PlayerP->PlayerSprite)
-            SW_CrossplayApplyPlayerSkin(tsp, tu);
-
         // Call my sprite handler
         // Does autosizing and voxel handling
         JAnalyzeSprites(tsp);
@@ -1007,11 +1000,21 @@ analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
                     s_netMotion.follow(SpriteNum, *tsp, pp->posz);
                 tsp->ang -= fix16_to_int(mulscale16(pp->q16ang - pp->oq16ang, 65536-smoothratio));
             }
+            // Resolve directional art after interpolation, using the actual
+            // camera (including mirrors). The shadow uses this same body.
+            if (tsp->owner >= 0 && (SpriteNum == tu->PlayerP->PlayerSprite ||
+                                    SpriteNum == tu->PlayerP->PlayerUnderSprite))
+                SW_CrossplayApplyPlayerSkin(tsp, tu, viewx, viewy);
+            if (tsp->owner >= 0 && gs.Shadows && TEST(tu->Flags, SPR_SHADOW) && spritesortcnt < MAXSPRITESONSCREEN)
+                DoShadows(tsp, viewz, mirror);
             if (CommEnabled && tu->PlayerP != Player + screenpeek && SpriteNum == tu->PlayerP->PlayerSprite &&
                 (tu->PlayerP->input.bits & BIT(SK_MESSAGE)))
                 NNB_AddOverheadIcon(*tsp, COINCURSOR + ((int(totalclock) / 10) % 8),
                                     tsp->z - SPRITEp_TOS(tsp) + Z(6), 32, 0, false, tsp->statnum);
         }
+
+        else if (tsp->picnum == PLAYER_NINJA_DIE + 8)
+            SW_DrawSkinBody(tsp);
 
         if (OverlapDraw && FAF_ConnectArea(tsp->sectnum) && tsp->owner >= 0)
         {

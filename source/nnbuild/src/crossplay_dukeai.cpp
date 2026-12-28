@@ -1253,12 +1253,15 @@ extern "C" int NNB_DukeAI_PlayerSkinUsable(int skin)
     if ((unsigned)skin >= MAXPLAYERSKINS)
         return 0;
 
-    // On a host that is not Duke, P_ValidateSkin()'s art check reads the host's
-    // own tiles at Duke's tile numbers and answers about the wrong game; what
-    // matters there is only whether Duke's data is on hand to bring across.
+    // A foreign Duke group can be shareware. The host's own tiles at
+    // those numbers belong to a different game.
     if (artCrossplayRuntimeGame() != ART_CROSSPLAY_GAME_DUKE)
-        return P_SkinIsCrossplayProfile(skin) ? P_ValidateSkin(skin) == skin
-                                              : artCrossplayHasForeignGameData(ART_CROSSPLAY_GAME_DUKE);
+    {
+        // The host game already supplies its own hero. Voice-only
+        // profiles cannot be used as alternate sprite sets.
+        if (P_SkinIsCrossplayProfile(skin)) return 0;
+        return P_SkinArtAvailable(skin, true);
+    }
 
     return P_ValidateSkin(skin) == skin;
 }
@@ -1274,10 +1277,10 @@ extern "C" int NNB_DukeAI_PlayerSkinTile(int skin, int state, int frame, int dir
         { 45, 4 },   // walking backwards
         { 40, 1 },   // attacking
         { 50, 1 },   // jumping or falling
-        { 70, 1 },   // ducking
+        { 86, 1 },   // ducking
         {106, 1 },   // taking a hit
         {106, 5 },   // dying
-        {126, 1 },   // dead
+        {113, 1 },   // dead
     };
 
     if ((unsigned)state >= ARRAY_SIZE(stateAction))
@@ -1302,10 +1305,9 @@ extern "C" int NNB_DukeAI_PlayerSkinTile(int skin, int state, int frame, int dir
     if (tile < 0)
         return -1;
 
-    // A host that is not Duke has none of Duke's art loaded, so the tile number
-    // means nothing until it is brought across.  P_SkinRenderTile() already does
-    // this for the Lo Wang skin, which is the same trick in the other direction.
-    if (artCrossplayRuntimeGame() != ART_CROSSPLAY_GAME_DUKE && !P_SkinIsCrossplayProfile(skin))
+    // The enemy lookup already checks the foreign art when it needs
+    // a directional fallback. Duke's own frame still needs remapping.
+    if (skin == 0 && artCrossplayRuntimeGame() != ART_CROSSPLAY_GAME_DUKE)
         tile = artCrossplayLoadForeignGameTile(ART_CROSSPLAY_GAME_DUKE, (int16_t)tile);
 
     return tile;

@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 
 #include "duke3d.h"
+#include "nnbdukevoice.h"
 #include "game.h"
 #include "renderlayer.h" // for win_gethwnd()
 #include "al_midi.h"
@@ -757,6 +758,9 @@ int S_PlaySound3D(int num, int spriteNum, const vec3_t *pos)
                 return -1;
     }
 
+    auto const clip = (REALITY ? nnb_skinvoice_t{} :
+        NNB_DukeVoice(num, snd.m, snd.filename, false, spriteNum, NNB_MAX_SLOTS)).orDefault(snd.ptr, snd.siz);
+    if (clip.muted) return -1;
     int32_t    sndist, sndang;
     int const  explosionp = S_CalcDistAndAng(spriteNum, sndNum, CAMERA(sect), fix16_to_int(CAMERA(q16ang)), &CAMERA(pos), pos, &sndist, &sndang);
     int        pitch      = S_GetPitch(sndNum);
@@ -825,7 +829,7 @@ int S_PlaySound3D(int num, int spriteNum, const vec3_t *pos)
     }
     else
     {
-        voice = FX_Play3D(snd.ptr, snd.siz, repeatp ? FX_LOOP : FX_ONESHOT, pitch, sndang >> 4, sndist >> 6,
+        voice = FX_Play3D(clip.data, clip.size, repeatp ? FX_LOOP : FX_ONESHOT, pitch, sndang >> 4, sndist >> 6,
                           snd.pr, snd.volume, (sndNum * MAXSOUNDINSTANCES) + sndSlot);
     }
 
@@ -869,6 +873,9 @@ int S_PlaySound(int num)
     if ((!(ud.config.VoiceToggle & 1) && (snd.m & SF_TALK)) || ((snd.m & SF_ADULT) && ud.lockout) || !FX_VoiceAvailable(snd.pr))
         return -1;
 
+    auto const clip = (REALITY || !g_player[myconnectindex].ps || (g_player[myconnectindex].ps->gm & MODE_MENU) ?
+        nnb_skinvoice_t{} : NNB_DukeVoice(num, snd.m, snd.filename, false, -1, NNB_MAX_SLOTS)).orDefault(snd.ptr, snd.siz);
+    if (clip.muted) return -1;
     int const pitch = S_GetPitch(num);
 
     if (++g_soundlocks[num] < 200)
@@ -901,7 +908,7 @@ int S_PlaySound(int num)
     {
         voice = (snd.m & SF_LOOP) ? FX_Play(snd.ptr, snd.siz, 0, -1, pitch, LOUDESTVOLUME, LOUDESTVOLUME,
                                             LOUDESTVOLUME, snd.pr, snd.volume, (num * MAXSOUNDINSTANCES) + sndnum)
-                                  : FX_Play3D(snd.ptr, snd.siz, FX_ONESHOT, pitch, 0, 255 - LOUDESTVOLUME, snd.pr, snd.volume,
+                                  : FX_Play3D(clip.data, clip.size, FX_ONESHOT, pitch, 0, 255 - LOUDESTVOLUME, snd.pr, snd.volume,
                                               (num * MAXSOUNDINSTANCES) + sndnum);
     }
 
@@ -951,6 +958,9 @@ int S_PlayAheadSound(int num, int spriteNum, vec3_t const &pos, int sect)
     if (sndist > 32767 && !(snd.m & SF_MSFX))
         return -1;
 
+    auto const clip = (live && !REALITY ? NNB_DukeVoice(num, snd.m, snd.filename, false, spriteNum, NNB_MAX_SLOTS)
+                                        : nnb_skinvoice_t{}).orDefault(snd.ptr, snd.siz);
+    if (clip.muted) return -1;
     int pitch = S_GetPitch(num) + g_player[screenpeek].ps->sound_pitch;
 
     if (++g_soundlocks[num] < 200)
@@ -964,7 +974,7 @@ int S_PlayAheadSound(int num, int spriteNum, vec3_t const &pos, int sect)
         return -1;
     }
 
-    int const voice = FX_Play3D(snd.ptr, snd.siz, FX_ONESHOT, pitch, sndang >> 4, sndist >> 6, snd.pr, snd.volume,
+    int const voice = FX_Play3D(clip.data, clip.size, FX_ONESHOT, pitch, sndang >> 4, sndist >> 6, snd.pr, snd.volume,
                                 (num * MAXSOUNDINSTANCES) + sndSlot);
 
     if (voice <= FX_Ok)

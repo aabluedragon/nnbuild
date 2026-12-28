@@ -361,15 +361,32 @@ Set `PR_MOUSE_RATE=113` to test slow motion with gaps between reports.
 The same test accepts the other games. For Shadow Warrior use the full
 game's `SW.GRP` for the custom room.
 
+For a faster turn with fewer mouse reports than pictures, run
+
+```sh
+PR_SCRIPT=circle PR_FPS=144 PR_MOUSE_HZ=125 PR_MOUSE_RATE=1350 PR_DELAYS=45 \
+  tests/sw/prediction.sh duke
+```
+
+`PR_MOUSE_HZ` controls the report frequency independently of the counts
+per second and the frame cap. Try `PR_FPS=60` to check the change of
+direction between ticks, or `PR_MOUSE_HZ=1000 PR_MOUSE_SMOOTH=1` to
+exercise the previous poll's contribution to the preview. Use
+`PR_MOUSE_HZ=60 PR_MOUSE_SMOOTH=1` at 120 and 240 FPS to catch repeated
+large reports that the camera might mistake for flicks.
+
 Use `PR_SCRIPT=strafe PR_FPS=144 PR_DELAYS=45 PR_JITTER=5` with
 `tests/sw/prediction.sh duke` to hold D and aim slowly left, then hold
 A and aim slowly right. No forward key is pressed. The default 28 counts
 per second leave several frames between reports. The test checks the
 direction and rate of the displayed turn on each regular frame, since
 measuring the final angle alone can miss long pauses between counts.
-Set `PR_MOUSE_RATE=10` to send just one count per 100 ms.
+Set `PR_MOUSE_RATE=10` to send just one count per 100 ms. Use
+`PR_FPS=165 PR_MOUSE_HZ=60 PR_MOUSE_RATE=57` to exercise a steady
+turn where some device reports contain no whole counts.
 The deterministic `presentation.cpp` checks also vary the speed throughout
-a turn. They test 125, 250 and 1000 Hz mice at 60, 120, 144 and 240 FPS.
+a turn. They cover report rates from 60 to 1000 Hz and frame caps from
+60 to 240 FPS, vertical aim, pitch limits and turns near sector boundaries.
 
 Use `PR_SCRIPT=arc PR_SECONDS=47 PR_FRAME_MS=75` for two six-second turns
 while walking forward, first in one direction and then the other. The
@@ -562,6 +579,66 @@ On an open route use `python3 tests/sw/viewtrace.py trace.txt --check-walk`
 to fail on any repeated position or missing movement. This complements
 the jitter measurement, which stops at the first apparent wall.
 
+## Built-in player skins
+
+With `NNB_DATA` set, check the installed edition and the actual tiles
+drawn by the viewer and a late joiner. Use a comma-separated list to
+switch the wearer between several characters during the match.
+
+```sh
+SKIN_ENEMY="Babe,Ninja,Wash Babe" SKIN_ABSENT="Girl Ninja,Car Babe" SKIN_DISABLED=1 tests/statestream/run.sh sw skins
+NNB_SW_FULL=/games/sw SKIN_ENEMY="Girl Ninja,Babe,Mechanic" tests/statestream/run.sh sw skins
+SKIN_ENEMY="Pig Cop,Octabrain" SKIN_ABSENT="Alien Beast" tests/statestream/run.sh duke skins
+SKIN_ENEMY="Billy Ray,Coot" SKIN_ABSENT="Biker,Vixen" tests/statestream/run.sh rr skins
+SKIN_ENEMY="Axe Zombie,Cultist" tests/statestream/run.sh blood skins
+SKIN_ENEMY="Anubis,Mummy" SKIN_ABSENT="Wasp,Roach" tests/statestream/run.sh exhumed skins
+```
+
+Set `SKIN_SECOND` to a different character to check that two players
+see each other wearing distinct skins while the first changes outfits.
+For example, try `SKIN_ENEMY="Babe,Ninja" SKIN_SECOND="Wash Babe"`.
+
+Use `SKIN_MISSING_TILE` to remove a required frame on the late joiner.
+The player should keep the selected character on the original viewer.
+The late joiner should exclude just that character and show the next
+skin correctly after the switch. Try removing a corpse or attack frame.
+
+```sh
+NNB_SW_FULL=/games/sw SKIN_MISSING_TILE=1512 SKIN_ENEMY="Guardian,Babe" tests/statestream/run.sh sw skins
+SKIN_MISSING_TILE=2060 SKIN_ENEMY="Pig Cop,Octabrain" tests/statestream/run.sh duke skins
+```
+
+Use `NNB_DUKE_FULL`, `NNB_RR_DATA`, `NNB_BLOOD_DATA` or `NNB_PS_DATA`
+to substitute another edition. For manual checks, `NNB_SKINLOG=frames`
+logs pose changes, selected tiles, repeats, world Z and the foot position.
+
+On Linux with SDL2 development headers, use one name and `SKIN_POSES=1`
+to drive the actual movement and fire controls in a flat arena. The second
+client checks the drawn idle, crouch, attack, jump, run and death frames,
+then checks that the final body stays at floor height. The Shadow Warrior
+combat room needs the full edition for user maps.
+
+```sh
+SKIN_POSES=1 NNB_SW_FULL=/games/sw SKIN_ENEMY=Babe tests/statestream/run.sh sw skins
+SKIN_POSES=1 NNB_SW_FULL=/games/sw SKIN_ENEMY="Girl Ninja" tests/statestream/run.sh sw skins
+SKIN_POSES=1 SKIN_ENEMY="Pig Cop" tests/statestream/run.sh duke skins
+SKIN_POSES=1 SKIN_ENEMY=Anubis tests/statestream/run.sh exhumed skins
+SKIN_POSES=1 NNB_BLOOD_DATA=/games/plasma SKIN_ENEMY="Beast" tests/statestream/run.sh blood skins
+```
+
+With a local web build and the browser prerequisites in
+[webnet](../webnet/README.md), use a real browser wearer and a native
+observer. This exercises the standalone launcher, WebTransport, joining
+late, edition-specific artwork and the sprite drawn by another client.
+For the original Ion Fury set `WEB_GAME=ionfury-base`.
+
+```sh
+SKIN_WEB=1 SKIN_DISABLED=1 SKIN_ENEMY=Babe tests/statestream/run.sh sw skins
+SKIN_WEB=1 SKIN_ENEMY="Billy Ray" tests/statestream/run.sh rr skins
+NNB_NAM=/games/nam SKIN_WEB=1 SKIN_ENEMY=Rifleman tests/statestream/run.sh nam skins
+NNB_WW2GI=/games/ww2gi SKIN_WEB=1 SKIN_ENEMY="SS Officer" tests/statestream/run.sh ww2gi skins
+```
+
 ## Custom skins
 
 ```sh
@@ -573,6 +650,18 @@ frames, missing pixels and corrupt ZIP lengths stay out of the menu. A
 dedicated server without skins hosts a wearer and a viewer, toggles the
 live policy, then accepts a third client without a copy of the pack.
 All clients must agree on the simulation.
+
+For Duke, set `SKIN_VOICE=on` or `SKIN_VOICE=off` to run a small CON
+module that makes only the wearer speak and take an audible hit. The
+wearer uses a compressed ZIP and the viewer installs the same files in
+a folder. Check the viewer's selected recordings and actual sound starts,
+including during policy changes. Both settings must retain pain sounds.
+For example, with `NNB_DATA` and `NNB_DUKE_FULL` set, run
+
+```sh
+SKIN_VOICE=on tests/statestream/run.sh duke skins
+SKIN_VOICE=off SKIN_DISABLED=1 tests/statestream/run.sh duke skins
+```
 
 Set `SKIN_DISABLED=1` to start with skins off. To test a local player
 pack, set `NNB_TEST_SKIN` to its absolute ZIP path. With `SKIN_LOOSE=1`

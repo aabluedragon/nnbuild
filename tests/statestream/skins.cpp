@@ -81,5 +81,22 @@ int main()
     assert(!viewer.reply(reply, sizeof(reply), 123));
     assert(!viewer.get(0, first + 1000));
     assert(host.offer(offer, sizeof(offer), true, 0, 0, first + 1000) == 6);
-    puts("PASS skin policy, slots, malformed tails, disconnect and timer rollover");
+    // Native enemies need only the stable ID, independent of which
+    // characters the viewer has or whether custom packs are allowed.
+    uint32_t const lastEnemy = Wire::enemyKey(Wire::maxEnemies);
+    assert(!Wire::enemyKey(0) && !Wire::enemyKey(Wire::maxEnemies+1));
+    assert(!Wire::enemyId(lastEnemy+1) && !Wire::enemyId(Wire::packKey(lastEnemy)));
+    assert(Wire::packKey(123) == 123);
+    assert(viewer.reply(reply, sizeof(reply), lastEnemy) == sizeof(reply));
+    host.accept(16, reply, sizeof(reply), false, first);
+    n = host.offer(offer, sizeof(offer), false, 0, Wire::enemyKey(1), first);
+    assert(n == 15 && viewer.receive(offer, n, first) && !viewer.enabled(first));
+    assert(Wire::enemyId(viewer.get(0, first)) == 1 && viewer.get(16, first) == lastEnemy);
+    Wire::put(offer + 7, 42);
+    assert(!viewer.receive(offer, n, first));
+    assert(viewer.get(16, first) == lastEnemy && !viewer.get(16, first + Wire::timeoutMs));
+    assert(viewer.reply(reply, sizeof(reply), 0) == sizeof(reply));
+    host.accept(16, reply, sizeof(reply), false, first);
+    assert(host.offer(offer, sizeof(offer), false, 0, 0, first) == 6);
+    puts("PASS skin policy, native actors, slots, malformed tails, disconnect and timer rollover");
 }

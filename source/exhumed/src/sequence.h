@@ -166,6 +166,9 @@ void seq_DrawStatusSequence(short nSequence, uint16_t edx, short ebx);
 
 int seq_DrawGunSequence(int nSeqOffset, short dx, int xOffs, int yOffs, int nShade, int nPal);
 short seq_GetFrameFlag(short val, short nFrame);
+// Inspect a complete view without running its sounds or actor events.
+int seq_ActorFrames(int file, int action, int *height = nullptr);
+int seq_PlotPlayer(int sprite, int sequence, int frame, int xr, int yr, int foot);
 int seq_PlotSequence(short nSprite, short edx, short nFrame, short ecx);
 int seq_PlotArrowSequence(short nSprite, short nSeq, int nVal);
 void seq_DrawPilotLightSeq(int xOffset, int yOffset);

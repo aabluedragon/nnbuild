@@ -87,6 +87,9 @@ struct nnb_traingap_t
         move(gap.previous, nullptr);
         if (turn)
         {
+            // Walking steps on either side of a train rotation are in
+            // different frames. Do not bend the walk by the car's turn.
+            gap.arc = {};
             gap.last[3] = ((uint32_t)gap.last[3] + turn) & 0x7ffffff;
             double const angle = turn * (M_PI / (1024. * 65536.));
             double const c = cos(angle), s = sin(angle);

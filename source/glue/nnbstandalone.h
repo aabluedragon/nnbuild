@@ -11,6 +11,7 @@
 #include "mmulti.h"
 #include "nnbdemofeed.h"
 #include "nnbdemolive.h"
+#include "nnbskin.h"
 
 extern const char *s_buildRev;
 
@@ -52,6 +53,7 @@ static int NNB_StandaloneMain(int argc, char const * const *argv, const char *ga
     for (int i = 0; i < argc; i++)
     {
         net |= !Bstrcasecmp(argv[i], "-net") || !Bstrcasecmp(argv[i], "--net");
+        if (i && NNB_SkinOption(argc, argv, &i)) continue;
         if (!i || !NNB_DemoOption(argc, argv, &i, &play, net))
             s_aloneArgs.push_back(argv[i]);
     }

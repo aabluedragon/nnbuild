@@ -2474,17 +2474,40 @@ even on frames with no mouse event. At 28 counts per second a steady turn
 delivers a count about once every five pictures at 144 Hz. Ending the turn
 after 18 ms left the view alternating between no turn and a full count.
 
-Every game uses `nnb_mouseturn_t` in the local multiplayer view. Each poll
-adds its mouse yaw. The camera includes any preview and subtracts it from
-the next sample so each count contributes once. It measures the interval
-between nonzero reports and uses the frame clock to spread the received
-turn across pictures. When the reports slow down, the camera can use
-the last fraction of a count for longer. Each report sets a deadline
-of 18 to 100 ms to finish that count, based on the recent intervals.
-Frames without input cannot extend it. The camera holds back at most
-four Build angle units (0.7 degrees) and never turns past the received
-input. The first movement, flicks and reversals go straight to the screen.
-Movement vectors, recoil and firing direction keep the full gameplay input.
+Every game uses `nnb_mouseturn_t` in the local multiplayer view. It tracks
+horizontal and vertical mouse counts independently. The camera includes
+any preview and subtracts it from the next sample so each count contributes
+once. With `cl_mousesmooth` on, a poll includes half the previous poll's
+motion. The preview includes that half in proportion to the elapsed part
+of the tick. Showing all of it at the tick boundary caused a recurring
+jump even with a high polling rate. With a 60 Hz mouse and 120 FPS the
+preview can alternate between a small step and a step three times as
+large. The camera recognizes recurring batches and avoids recalculating
+the speed from a pair of frames shorter than the 18 ms smoothing window.
+
+A mouse reporting at 125 Hz can deliver more than a degree at once
+during an ordinary sweep. At 144 FPS there will also be pictures with no
+new report. The camera spreads the received motion over these pictures.
+The usual four-unit allowance grows with the speed and variation in
+report size, up to 32 Build units. The limit decays as reports settle.
+Each report sets a deadline of 18 to 100 ms to finish the remaining
+motion, based on the recent intervals. Frames without input cannot
+extend it. Near one count per device poll, a report can be empty even
+on a steady turn. Slow sweeps allow for a second poll, up to 36 ms,
+when setting that deadline. A missed refresh can leave time for a short
+frame before the deadline. The camera saves a fraction of the count
+for it. The view never extrapolates beyond the input. The first
+movement, flicks and reversals go straight to the screen. Pitch stops
+discard excess motion. Movement vectors, recoil and firing direction
+keep the full gameplay input.
+
+The local camera also follows a shallow curve when consecutive predicted
+steps turn the same way at similar speeds. Straight lines between ticks
+put an entire tick's direction change in one picture. `nnb_cameraarc_t`
+uses the lateral change in velocity to round that corner, keeping the
+tick endpoints exact. The adjustment peaks halfway through the tick and
+is limited to eight map units. It must remain visible and in the same sector.
+The usual player contact checks still run afterwards.
 
 In the browser, pointer-locked movement goes to the same relative mouse
 accumulator as on desktop. SDL's web backend would otherwise convert it to
@@ -2502,8 +2525,11 @@ For example, loading a snapshot 5 ms into one frame and polling immediately
 in the next makes the first stride longer and the next one shorter.
 For paced frames the page supplies the animation timestamp to
 `timerUpdateClock`. Input ticks and the interpolated view use the same
-sample until the next refresh. Hidden tabs, expired frame waits and
-uncapped play use real time. Transport timers always use real time.
+sample. The 25 ms wait starts when the game first sees the new frame.
+After a timeout the clock advances by the time past the deadline. A jump
+to wall time could put the next refresh in the past, especially on a
+30 Hz display. Hidden tabs, frames at least 100 ms old and uncapped play
+use real time. Transport timers always use real time.
 
 The camera completes the interpolation of a held tick
 once. When a snapshot skips over the displayed tick, the camera blends from

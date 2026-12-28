@@ -39,6 +39,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "names2.h"
 #include "panel.h"
 #include "game.h"
+#include "player.h"
 //#include "quake.h"
 //#include "jsector.h"
 
@@ -63,11 +64,12 @@ static nnb_predict_t SwPredict;
 static nnb_drawfraction_t cameraFraction;
 static nnb_drawgap_t cameraGap;
 static nnb_drawaim_t cameraAim;
-static nnb_mouseturn_t mouseTurn;
+static nnb_mouseturn_t mouseTurn, mouseTilt;
 
-void PredictMouseTurn(int32_t delta)
+void PredictMouseTurn(int32_t yaw, int32_t pitch)
 {
-    mouseTurn.add(delta);
+    mouseTurn.add(yaw);
+    mouseTilt.add(pitch);
 }
 
 int PredictViewRatio(int ratio)
@@ -85,12 +87,13 @@ void PredictViewGap(int &x, int &y, int &z, fix16_t &ang, fix16_t &horiz, int16_
     {
         cameraAim = {};
         mouseTurn.draw(now, ang);
+        mouseTilt.drawPitch(now, horiz, F16(PLAYER_HORIZ_MIN), F16(PLAYER_HORIZ_MAX));
     }
     auto const &body = Player[myconnectindex];
     NNB_PredictDrawGap(cameraGap, SwPredict.cursor, synctics * 1000. / 120.,
                        x, y, z, ang, horiz, sect, false, 0,
                        { (int32_t)movefifoplc, body.PlayerSprite, body.posx, body.posy, body.posz },
-                       { ppp->posx - (double)ppp->oposx, ppp->posy - (double)ppp->oposy });
+                       { ppp->posx - (double)ppp->oposx, ppp->posy - (double)ppp->oposy, cameraFraction.ratio });
     nnb_viewpath_t const path{fromX, fromY};
     path.clip(cameraGap, x, y, z, sect, [&](auto block) {
         short i;
@@ -274,6 +277,7 @@ PredictReset(void)
     cameraGap = {};
     cameraAim = {};
     mouseTurn = {};
+    mouseTilt = {};
     NNB_PredictReset(&SwPredict, 0);
     pWeaponAheadReset();
     NNB_ZpReset();

@@ -14,24 +14,28 @@ sys.path.insert(0, str(HERE.parents[1] / "sw"))
 import viewtrace
 
 
-def circle_steps(strafe_only=False):
+def circle_steps(strafe_only=False, batched=False):
     # Keep the pace in display time even when browser callbacks run late.
     # A slow strafe has more pictures than mouse counts, even at 60 Hz.
     motion = """document.pointerLockElement.dispatchEvent(
-        new MouseEvent('mousemove', {bubbles:true, movementX:dx}))""" if strafe_only else "Module._nnb_web_look(dx,0)"
+        new MouseEvent('mousemove', {bubbles:true, movementX:dx}))""" if strafe_only or batched else "Module._nnb_web_look(dx,0)"
+    rate = 28 if strafe_only else 1350 if batched else 120
     for sign, side in ((-1, "d"), (1, "a")):
         sweep = """(async()=>{const sign=SIGN, rate=RATE, frames=[];
             let count=0;
             while(count<4*rate){
                 const ms=await new Promise(r=>requestAnimationFrame(r));
                 frames.push(ms);
-                const next=Math.min(4*rate,Math.round((ms-frames[0])*rate/1000));
+                const elapsed=ms-frames[0];
+                const next=Math.min(4*rate,Math.round(SAMPLE*rate/1000));
                 const dx=sign*(next-count);
                 if(dx) MOTION;
                 count=next;
             }
             return {frames,rate}})()"""
-        sweep = sweep.replace("SIGN", str(sign)).replace("RATE", "28" if strafe_only else "120").replace("MOTION", motion)
+        # A 125 Hz mouse gives us only the counts up to its last 8 ms report.
+        sample = "(Math.floor(elapsed/8)*8)" if batched else "elapsed"
+        sweep = sweep.replace("SIGN", str(sign)).replace("RATE", str(rate)).replace("MOTION", motion).replace("SAMPLE", sample)
         if not strafe_only:
             yield "down:w"
         yield from ("down:" + side, "s0.35", "eval:" + " ".join(sweep.split()), "up:" + side)
@@ -41,8 +45,8 @@ def circle_steps(strafe_only=False):
 
 
 def run(steps):
-    if steps and steps[0] in ("--circle", "--strafe"):
-        steps = [*steps[1:], *circle_steps(strafe_only=steps[0] == "--strafe")]
+    if steps and steps[0] in ("--circle", "--strafe", "--sweep"):
+        steps = [*steps[1:], *circle_steps(strafe_only=steps[0] == "--strafe", batched=steps[0] == "--sweep")]
     env = os.environ.copy()
     query = env.get("WEB_QUERY", "")
     params = parse_qs(query)
@@ -64,10 +68,19 @@ def run(steps):
         }
         return series})()"""
     read = "Module.FS.readFile('/camera.txt',{encoding:'utf8'})"
-    # Wait for actual held-key pictures, even with a slow software WebGL driver.
-    held = f"({read}.match(/^F [^ ]+ (16|32) /gm)||[]).length>45"
+    # Late join can announce the match before the game has drawn a
+    # picture and started capturing the mouse. Wait for a camera sample
+    # so the first click reaches the game, including on slow refreshes.
+    ready = "(()=>{try{return Module.FS.stat('/camera.txt').size>0}catch{return false}})()"
+    # steady_turn() skips the initial 450 ms. Counting that ramp toward
+    # the 45 pictures can end the test before it has 20 sustained samples.
+    held = f"""(()=>{{
+        const rows = [...{read}.matchAll(/^F ([^ ]+) (16|32) /gm)];
+        return rows.length > 45 && +rows[rows.length-46][1] - +rows[0][1] >= 450;
+    }})()"""
+    held = " ".join(held.split())
     subprocess.run([
-        "bash", str(HERE / "web_run.sh"), "look", "wait:match", "click:#canvas",
+        "bash", str(HERE / "web_run.sh"), "look", "wait:match", f"wait:{ready}:20", "click:#canvas",
         "wait:!!document.pointerLockElement:10", "s3", *steps, "s2",
         "eval:" + " ".join(gestures.split()), "down:ArrowRight", f"wait:{held}:90",
         "up:ArrowRight", "eval:!!document.pointerLockElement", "eval:" + read,
@@ -128,9 +141,10 @@ def check_circles(lines, samples):
         if not times or aligned < .9 * len(times):
             sys.exit(f"Only {aligned}/{len(times)} camera samples followed display refreshes")
     report = []
-    if rates not in ({28}, {120}):
+    if rates not in ({28}, {120}, {1350}):
         sys.exit(f"Unexpected or mismatched turn rates {rates}")
-    ok = viewtrace.check_circles(samples, ([], events, []), report, strafe_only=rates == {28})
+    ok = viewtrace.check_circles(samples, ([], events, []), report,
+                                 strafe_only=rates == {28}, sweep=rates == {1350})
     print(", ".join(report))
     if not ok:
         sys.exit("Uneven movement or aim while strafing")

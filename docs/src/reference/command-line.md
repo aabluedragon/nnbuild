@@ -180,6 +180,7 @@ games, set the video mode in the game's own options menu.
 | `-nosound` | `-ns` | | Duke | Sound effects off. RR accepts `-ns`. Exhumed accepts `-nosound`. |
 | `-nomusic` | `-nm` | | Duke | Music off. RR accepts `-nm`. Exhumed accepts `-nomusic`. |
 | `-cfg` | | file | Duke, Blood, RR, Exhumed | Uses another settings file. |
+| `--skin` | `-skn` | name or number | All runtimes | Selects a [player skin](../multiplayer/playing-online.md#skins). Use `listskins` in the console for your edition's choices. |
 | `-usecwd` | | | All runtimes | Keeps settings in the folder the game runs from and skips the search for installed copies. |
 | `--cmd` | `-c` | text | Duke | Runs console commands when the game is ready. Put several commands in one quoted argument, one per line, or repeat the option. |
 | `--cmd-file` | `-cf` | file | Duke | Reads startup console commands from a text file, one per line. Lines that start with `#` are ignored. |
@@ -187,6 +188,7 @@ games, set the video mode in the game's own options menu.
 
 ```sh
 nnbuild --game duke --cmd "skin 6" --cmd "echo Ready"
+nnbuild --game sw --skin "Wash Babe"
 ```
 
 Console commands are listed in [Console commands](console-commands.md).

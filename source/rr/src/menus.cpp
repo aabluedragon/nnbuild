@@ -1486,8 +1486,9 @@ void Menu_ConfigureSkins()
             return 0;
         },
         [](int i) { ud.color = MEOSV_PLAYER_COLOR[i]; G_UpdatePlayerFromMenu(); }});
+    RR_ConfigureEnemySkins();
 }
-static char const *MEOSN_PLAYER_SKIN[NNB_SKIN_MAX + 1];
+static char const *MEOSN_PLAYER_SKIN[NNB_SKIN_CHOICES];
 static MenuOptionSet_t MEOS_PLAYER_SKIN = MAKE_MENUOPTIONSET( MEOSN_PLAYER_SKIN, NULL, 0x2 );
 static MenuOption_t MEO_PLAYER_SKIN = MAKE_MENUOPTION( &MF_Bluefont, &MEOS_PLAYER_SKIN, &playerPack );
 static MenuEntry_t ME_PLAYER_SKIN = MAKE_MENUENTRY( "Skin", &MF_Bluefont, &MEF_PlayerNarrow, &MEO_PLAYER_SKIN, Option );
@@ -2284,12 +2285,12 @@ static void Menu_Pre(MenuID_t cm)
     switch (cm)
     {
     case MENU_PLAYER:
-        MEOS_PLAYER_SKIN.numOptions = NNB_SkinCount() + 1;
+        MEOS_PLAYER_SKIN.numOptions = NNB_SkinChoices();
         for (i = 0; i < MEOS_PLAYER_SKIN.numOptions; ++i)
-            MEOSN_PLAYER_SKIN[i] = NNB_SkinAt(i).label;
+            MEOSN_PLAYER_SKIN[i] = NNB_SkinChoiceLabel(i);
         ME_PLAYER_TEMPLATE.name = NNB_SkinTemplateLabel();
         ME_PLAYER_IMPORT.name = NNB_ImportLabel(true);
-        playerPack = NNB_SkinIndex();
+        playerPack = NNB_SkinChoice();
         break;
     case MENU_MAIN_INGAME:
         MenuEntry_DisableOnCondition(&ME_MAIN_LOADGAME, (RRRA && ud.player_skill == 4) || (RR && !RRRA && ud.player_skill == 5));
@@ -2738,13 +2739,16 @@ static void Menu_PreDraw(MenuID_t cm, MenuEntry_t *entry, const vec2_t origin)
     case MENU_PLAYER:
     {
         mgametextcenter(origin.x, origin.y + (184<<16), NNB_DropHint(true));
-        int const tile = NNB_SkinPreview((int32_t)totalclock >> 4);
-        if (tile >= 0 && tilesiz[tile].y)
-            rotatesprite_fs(origin.x + (268<<16), origin.y + (70<<16), (56<<16) / tilesiz[tile].y, 0, tile, 0, 0, 10);
-        else if (RR)
-            rotatesprite_fs(origin.x + (260<<16), origin.y + ((24+(tilesiz[APLAYER].y>>2))<<16), 24576L,0,3845+36-((((8-((int32_t) totalclock>>4)))&7)*5),0,entry == &ME_PLAYER_TEAM ? G_GetTeamPalette(ud.team) : ud.color,10);
-        else
-            rotatesprite_fs(origin.x + (260<<16), origin.y + ((24+(tilesiz[APLAYER].y>>1))<<16), 49152L,0,1441-((((4-((int32_t) totalclock>>4)))&3)*5),0,entry == &ME_PLAYER_TEAM ? G_GetTeamPalette(ud.team) : ud.color,10);
+        int const id = NNB_LocalEnemy();
+        int const frame = (int32_t)totalclock >> 4;
+        int const tile = id ? RR_EnemyPreview(id, frame) : NNB_SkinPreview(frame);
+        if (!NNB_DrawSkinPreview(tile, 0, 268, 98, 74, 56, origin.x, origin.y))
+        {
+            if (RR)
+                rotatesprite_fs(origin.x + (260<<16), origin.y + ((24+(tilesiz[APLAYER].y>>2))<<16), 24576L,0,3845+36-((((8-((int32_t) totalclock>>4)))&7)*5),0,entry == &ME_PLAYER_TEAM ? G_GetTeamPalette(ud.team) : ud.color,10);
+            else
+                rotatesprite_fs(origin.x + (260<<16), origin.y + ((24+(tilesiz[APLAYER].y>>1))<<16), 49152L,0,1441-((((4-((int32_t) totalclock>>4)))&3)*5),0,entry == &ME_PLAYER_TEAM ? G_GetTeamPalette(ud.team) : ud.color,10);
+        }
         break;
     }
 
@@ -4522,7 +4526,7 @@ static void Menu_EntryOptionDidModify(MenuEntry_t *entry)
         entry == &ME_PLAYER_TEAM)
         G_UpdatePlayerFromMenu();
     else if (entry == &ME_PLAYER_SKIN)
-        NNB_SelectSkin(playerPack);
+        NNB_SelectSkinChoice(playerPack);
     else if (entry == &ME_DISPLAYSETUP_UPSCALING)
     {
         if (in3dmode())

@@ -68,7 +68,7 @@ void sndApplyMusicToggle(void);
 void sndApplySoundToggle(void);
 void sndRestart(void);
 void sndStartSample(const char *pzSound, int nVolume, int nChannel = -1, int nRate = 0);
-void sndStartSample(unsigned int nSound, int nVolume, int nChannel = -1, bool bLoop = false);
+void sndStartSample(unsigned int nSound, int nVolume, int nChannel = -1, bool bLoop = false, int speaker = -1);
 void sndStartWavID(unsigned int nSound, int nVolume, int nChannel = -1);
 void sndStartWavDisk(const char *pzFile, int nVolume, int nChannel = -1);
 void sndKillAllSounds(void);

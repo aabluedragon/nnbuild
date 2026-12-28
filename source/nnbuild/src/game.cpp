@@ -5111,7 +5111,11 @@ int A_Spawn(int spriteNum, int tileNum)
                 pSprite->xrepeat = pParent->xrepeat;
                 pSprite->yrepeat = pParent->yrepeat;
                 pSprite->shade = pParent->shade;
-                pSprite->pal = g_player[pParent->yvel].ps->palookup;
+                int const slot = pParent->yvel;
+                pSprite->pal = g_player[slot].ps->palookup;
+                int const skin = NNB_PlayerSkin(slot, myconnectindex, myconnectindex == connecthead)
+                               ? 0 : P_ValidateSkin(g_player[slot].pskin);
+                NNB_RecordSkinBody(newSprite, spriteNum, slot, skin);
             }
             fallthrough__;
         case DUKECAR__:
@@ -7031,40 +7035,6 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
         {
             case DUKELYINGDEAD__:
             {
-                // The persistent corpse is a separate DUKELYINGDEAD sprite, not
-                // the APLAYER, so it misses the enemy-skin retarget below and
-                // would otherwise always show Duke's body. Recover the dead
-                // player via the corpse's owner (the APLAYER it spawned from) and
-                // draw that skin's dead frame instead.
-                int32_t const ow = s->owner;
-                int32_t const dp = (ow >= 0 && sprite[ow].picnum == APLAYER) ? sprite[ow].yvel : -1;
-                if ((unsigned)dp < MAXPLAYERS && t->pal != 1 && P_ValidateSkin(g_player[dp].pskin)
-                    && P_SkinHasRenderableArt(g_player[dp].pskin))
-                {
-                    int32_t const renderTile = P_SkinRenderTile(g_player[dp].pskin, P_SkinDeadAction(), 1, 0, 0);
-                    if (renderTile < 0)
-                    {
-                        t->z += (24 << 8);
-                        break;
-                    }
-
-                    t->picnum = renderTile;   // single-view dead frame
-                    t->pal = P_SkinUsesPlayerPalette(g_player[dp].pskin) ? g_player[dp].ps->palookup : 0;
-
-                    int32_t const refTile = P_SkinReferenceTile(g_player[dp].pskin);
-                    if ((unsigned)refTile < MAXTILES && tilesiz[refTile].y > 0 && tilesiz[APLAYER].y > 0)
-                    {
-                        int32_t const num = tilesiz[APLAYER].y, den = tilesiz[refTile].y;
-                        t->yrepeat = clamp((t->yrepeat * num) / den, 1, 255);
-                        t->xrepeat = clamp((t->xrepeat * num) / den, 1, 255);
-                    }
-                    // Rest the body on the actual floor - same anchor the APLAYER
-                    // lying-dead frame uses, so there's no jump when this permanent
-                    // corpse replaces it at respawn.
-                    int32_t const newFootOfs = P_SkinFootOffset(t->picnum, t->yrepeat, t->cstat, 1);
-                    t->z = actor[i].floorz - newFootOfs;
-                    break;
-                }
                 t->z += (24 << 8);
                 break;
             }
@@ -7312,80 +7282,6 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
                             continue;
                         }
 
-                // Enemy skin: retarget the tsprite from APLAYER's tiles to the
-                // chosen enemy's, translating the current CON action of APLAYER
-                // (PSTAND/PWALK/...) to the enemy's equivalent frames. Purely
-                // cosmetic - the game sprite stays APLAYER.
-                if (s->owner >= 0 && P_ValidateSkin(g_player[p].pskin) && P_SkinHasRenderableArt(g_player[p].pskin) && t->pal != 1
-                    && (unsigned)scrofs_action + ACTION_PARAM_COUNT <= (unsigned)g_scriptSize
-                    && apScript[scrofs_action + ACTION_PARAM_COUNT] == CON_END)
-                {
-                    int32_t const aplayerStart = apScript[scrofs_action + ACTION_STARTFRAME];
-                    int32_t skinStart = aplayerStart, skinNumFrames = apScript[scrofs_action + ACTION_NUMFRAMES], skinFrame = curframe;
-                    P_SkinFiringAction(g_player[p].ps, &skinStart, &skinNumFrames, &skinFrame);
-                    {
-                        // Testing aid: NNB_SKINLOG=1 logs each change of the
-                        // action a player in a skin is drawn with (its attack
-                        // while it fires: P_SkinFiringAction).
-                        static bool const skinLog = getenv("NNB_SKINLOG") != nullptr;
-                        static int32_t skinLogStart[MAXPLAYERS];
-                        if (skinLog && skinStart != skinLogStart[p])
-                        {
-                            skinLogStart[p] = skinStart;
-                            LOG_F(INFO, "skin: player %d (skin %d) drawn with action %d (APLAYER's %d, frame %d, kickback %d) at %u ms",
-                                  p, g_player[p].pskin, skinStart, aplayerStart, skinFrame, g_player[p].ps->kickback_pic, (unsigned)timerGetTicks());
-                        }
-                    }
-
-                    // Remember the player's ground position (its sprite origin,
-                    // ignoring the player tile's own art yoffset) so we can plant
-                    // the enemy tile's feet there after the swap.
-                    int32_t const origPicnum   = t->picnum;
-                    int32_t const origFootOfs  = P_SkinFootOffset(origPicnum, t->yrepeat, t->cstat, 0);
-
-                    int32_t const skinDirection = getofs_viewtype_mirrored<5>(t->cstat, s->ang - a);
-                    int32_t const renderTile = P_SkinRenderTile(g_player[p].pskin, skinStart, skinNumFrames, skinFrame, skinDirection);
-                    if (renderTile < 0)
-                        goto PALONLY;
-
-                    t->picnum = renderTile;
-                    t->pal = P_SkinUsesPlayerPalette(g_player[p].pskin) ? g_player[p].ps->palookup : 0;
-                    scrofs_action = 0;  // The generic CON action block below must not re-offset.
-
-                    // Size: scale uniformly (preserving aspect and each frame's
-                    // relative proportions) so the enemy's stand frame is drawn
-                    // at the player tile's world height - otherwise a tall enemy
-                    // tile towers and a short one shrinks at the player's repeat.
-                    int32_t const refTile = P_SkinReferenceTile(g_player[p].pskin);
-                    // Use the fixed APLAYER stand tile as the reference height (a
-                    // constant), not the player's current frame, so the enemy's
-                    // size stays steady instead of pulsing as the player animates.
-                    if ((unsigned)refTile < MAXTILES && tilesiz[refTile].y > 0 && tilesiz[APLAYER].y > 0)
-                    {
-                        int32_t const num = tilesiz[APLAYER].y;      // player stand tile height (px)
-                        int32_t const den = tilesiz[refTile].y;      // enemy stand tile height (px)
-                        t->yrepeat = clamp((t->yrepeat * num) / den, 1, 255);
-                        t->xrepeat = clamp((t->xrepeat * num) / den, 1, 255);
-                    }
-
-                    // Vertical: re-anchor this exact frame's feet to the ground.
-                    // Living frames follow the player's own origin (so a jump
-                    // lifts the skin); the lying-dead frame (PLYINGDEAD, the body
-                    // shown between death and respawn) rests on the actual floor,
-                    // exactly like the permanent DUKELYINGDEAD corpse that replaces
-                    // it at respawn - otherwise the player's dead z (bumped +20<<8
-                    // for Duke's corpse) leaves the enemy body sunken.
-                    int32_t const newFootOfs = P_SkinFootOffset(t->picnum, t->yrepeat, t->cstat, 1);
-                    if (P_SkinActionIsDead(aplayerStart))
-                        t->z = actor[i].floorz - newFootOfs;
-                    else
-                        t->z += origFootOfs - newFootOfs;
-
-                    G_MaybeTakeOnFloorPal(t, sect);
-
-                    break;
-                }
-
 PALONLY:
 
                 G_MaybeTakeOnFloorPal(t, sect);
@@ -7446,7 +7342,7 @@ PALONLY:
 
         if (G_TileHasActor(s->picnum))
         {
-            if ((unsigned)scrofs_action + ACTION_PARAM_COUNT > (unsigned)g_scriptSize || apScript[scrofs_action + ACTION_PARAM_COUNT] != CON_END)
+            if ((unsigned)scrofs_action >= (unsigned)g_scriptSize || scrofs_action + ACTION_PARAM_COUNT >= g_scriptSize || apScript[scrofs_action + ACTION_PARAM_COUNT] != CON_END)
             {
                 if (scrofs_action)
                     LOG_F(ERROR, "Sprite %d tile %d: invalid action at offset %d", i, TrackerCast(s->picnum), scrofs_action);
@@ -7716,8 +7612,11 @@ skip:
             G_DoEventAnimSprites(j);
     }
 
+    // Scripts (notably Ion Fury's) set the player's final scale and
+    // offsets in EVENT_ANIMATESPRITES. Apply appearances afterwards.
+    P_DrawEnemySkins(bodies, x, y);
     NNB_DrawDukeSkins(g_player, MAXPLAYERS, myconnectindex, myconnectindex == connecthead,
-                      APLAYER, bodies, x, y);
+                      APLAYER, bodies, x, y, FURY ? 5 : 0);
     G_FuryAddLockIcons();
     G_FuryDrawPickupRespawnMarkers();
     NNB_ZpAddTsprites(FURY ? nullptr : G_AlignRpgSmoke);
@@ -11249,7 +11148,10 @@ int Duke_app_main(int32_t argc, char const* const* argv)
 
     videoSetPalette(ud.brightness >> 2, g_player[myconnectindex].ps->palette, 0);
 
-    NNB_ConfigureSkins({MAXPLAYERSKINS, P_SkinName, [] { return (int)ud.skin; },
+    P_InitEnemySkins();
+    NNB_ConfigureSkins({MAXPLAYERSKINS,
+        [](int i) { return !i || P_ValidateSkin(i) ? P_SkinName(i) : ""; },
+        [] { return (int)P_ValidateSkin(ud.skin); },
         [](int index) { ud.skin = index; G_UpdatePlayerFromMenu(); }, P_SkinIndexFromName});
     CONFIG_ReadSettings();
     OSD_Exec("autoexec.cfg");

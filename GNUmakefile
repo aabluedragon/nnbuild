@@ -1273,7 +1273,7 @@ blood_merge_srcs := \
     dude.cpp endgame.cpp eventq.cpp fire.cpp fx.cpp gamemenu.cpp gameutil.cpp \
     getopt.cpp gfx.cpp gib.cpp globals.cpp gui.cpp inifile.cpp iob.cpp \
     levels.cpp loadsave.cpp map2d.cpp menu.cpp messages.cpp mirrors.cpp \
-    misc.cpp network.cpp net_ahead.cpp osdcmd.cpp player.cpp qav.cpp qheap.cpp replace.cpp \
+    misc.cpp network.cpp net_ahead.cpp osdcmd.cpp player.cpp playerskins.cpp qav.cpp qheap.cpp replace.cpp \
     resource.cpp screen.cpp sectorfx.cpp seq.cpp sfx.cpp sound.cpp tile.cpp \
     trig.cpp triggers.cpp view.cpp warp.cpp weapon.cpp weather.cpp \
     nnb_compat.cpp scripting.cpp \
@@ -1326,7 +1326,7 @@ rr_merge_srcs := \
     actors.cpp anim.cpp cheats.cpp cmdline.cpp common.cpp config.cpp demo.cpp matchdemo.cpp \
     filestream.cpp game.cpp gamedef.cpp gameexec.cpp gamestructures.cpp gamevars.cpp \
     global.cpp grpscan.cpp input.cpp menus.cpp namesdyn.cpp net.cpp net_ahead.cpp osdcmds.cpp \
-    osdfuncs.cpp player.cpp playmve.cpp premap.cpp rrdh.cpp rts.cpp savegame.cpp \
+    osdfuncs.cpp player.cpp playerskins.cpp playmve.cpp premap.cpp rrdh.cpp rts.cpp savegame.cpp \
     sbar.cpp screens.cpp screentext.cpp sector.cpp sounds.cpp soundsdyn.cpp \
     n64/reality_stubs.cpp scripting.cpp \
 
@@ -1372,7 +1372,7 @@ exhumed_merge_srcs := \
     common.cpp config.cpp enginesubs.cpp exhumed.cpp exscript.cpp fish.cpp \
     grenade.cpp grpscan.cpp gun.cpp init.cpp input.cpp items.cpp lavadude.cpp \
     light.cpp lighting.cpp lion.cpp map.cpp memorystream.cpp menu.cpp settings.cpp mono.cpp \
-    move.cpp movie.cpp mummy.cpp network.cpp object.cpp osdcmds.cpp player.cpp \
+    move.cpp movie.cpp mummy.cpp network.cpp object.cpp osdcmds.cpp player.cpp playerskins.cpp \
     queen.cpp ra.cpp ramses.cpp random.cpp rat.cpp record.cpp rex.cpp roach.cpp \
     runlist.cpp save.cpp scorp.cpp sequence.cpp serial.cpp set.cpp snake.cpp \
     sound.cpp spider.cpp status.cpp stream.cpp switch.cpp text2.cpp timer.cpp \

@@ -2190,6 +2190,7 @@ void ProcessInput(PLAYER *pPlayer)
             {
                 if (pPlayer->pSprite)
                 {
+                    Blood_RecordSkinBody(pPlayer->nPlayer, pPlayer->nSprite);
                     if ((gGameOptions.nGameType != kGameTypeSinglePlayer) && !(gGameOptions.uNetGameFlags&kNetGameFlagCalebOnly) && gProfile[pPlayer->nPlayer].nModel && !VanillaMode()) // set to unused thing, so it can be easily replaced with cultist tile
                     {
                         pPlayer->pSprite->inittype = pPlayer->pSprite->type;
@@ -2364,14 +2365,14 @@ void ProcessInput(PLAYER *pPlayer)
                 if (pXSector->locked && pPlayer == gMe)
                 {
                     viewSetMessage("It's locked");
-                    sndStartSample(3062, 255, 2, 0);
+                    sndStartSample(3062, 255, 2, 0, pPlayer->nPlayer);
                 }
                 if (!key || pPlayer->hasKey[key])
                     trTriggerSector(a2, pXSector, kCmdSpritePush, pPlayer->nSprite);
                 else if (pPlayer == gMe)
                 {
                     viewSetMessage("That requires a key.");
-                    sndStartSample(3063, 255, 2, 0);
+                    sndStartSample(3063, 255, 2, 0, pPlayer->nPlayer);
                 }
             }
             break;
@@ -2382,7 +2383,7 @@ void ProcessInput(PLAYER *pPlayer)
             if (pXWall->locked && pPlayer == gMe)
             {
                 viewSetMessage("It's locked");
-                sndStartSample(3062, 255, 2, 0);
+                sndStartSample(3062, 255, 2, 0, pPlayer->nPlayer);
             }
             if (!key || pPlayer->hasKey[key])
             {
@@ -2391,7 +2392,7 @@ void ProcessInput(PLAYER *pPlayer)
             else if (pPlayer == gMe)
             {
                 viewSetMessage("That requires a key.");
-                sndStartSample(3063, 255, 2, 0);
+                sndStartSample(3063, 255, 2, 0, pPlayer->nPlayer);
             }
             break;
         }
@@ -2406,7 +2407,7 @@ void ProcessInput(PLAYER *pPlayer)
             else if (pPlayer == gMe)
             {
                 viewSetMessage("That requires a key.");
-                sndStartSample(3063, 255, 2, 0);
+                sndStartSample(3063, 255, 2, 0, pPlayer->nPlayer);
             }
             break;
         }

@@ -221,6 +221,12 @@ Open **Player Setup** from **Multiplayer** or **Options** to change your
 skin or player name. Press Enter on the name to edit it. A name change takes
 effect for everyone during a match and is saved for future sessions.
 
+Press Right on **Skin** to switch from Lo Wang to Ninja. **Color**
+changes your palette separately. Use `listskins` in the console to
+see which [characters](../multiplayer/playing-online.md#skins) your
+edition supports. Try `skin Babe` in shareware or `skin "Girl Ninja"`
+in the full game. Kid Mode hides the civilian characters.
+
 ### The player list
 
 Hold **Backslash** during a network game to see the players: name, frags,

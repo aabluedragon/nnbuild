@@ -33,6 +33,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "sound.h"
 #include "demo.h"
 #include "sfx.h"
+#include "network.h"
+#include "nnbskinvoice.h"
 #include "renderlayer.h"
 
 extern int g_nnbAhead;   // NNBuild, mmulti.cpp: the match is run ahead (glue/nnbahead.h): nothing is heard
@@ -329,7 +331,7 @@ void sndStartSample(const char *pzSound, int nVolume, int nChannel, int nRate)
     pChannel->hVoice = FX_PlayRaw(pData, nSize, nRate, 0, nVolume, nVolume, nVolume, nVolume, fix16_one, (intptr_t)&pChannel->hVoice);
 }
 
-void sndStartSample(unsigned int nSound, int nVolume, int nChannel, bool bLoop)
+void sndStartSample(unsigned int nSound, int nVolume, int nChannel, bool bLoop, int speaker)
 {
     if (!SoundToggle || g_nnbAhead)
         return;
@@ -339,6 +341,10 @@ void sndStartSample(unsigned int nSound, int nVolume, int nChannel, bool bLoop)
     DICTNODE *hSfx = gSoundRes.Lookup(nSound, "SFX");
     if (!hSfx)
         return;
+    // A screen taunt can be another player's. Unattributed sounds (the
+    // announcer, menu or map) never inherit the listener's custom voice.
+    auto const clip = NNB_PlayerVoice(speaker, myconnectindex, gNetMode != NETWORK_CLIENT, NNB_SkinCue::OneLiner);
+    if (clip.muted) return;
     SFX *pEffect = (SFX*)gSoundRes.Lock(hSfx);
     dassert(pEffect != NULL);
     SAMPLE2D *pChannel;
@@ -372,7 +378,9 @@ void sndStartSample(unsigned int nSound, int nVolume, int nChannel, bool bLoop)
     }
     else
     {
-        pChannel->hVoice = FX_PlayRaw(pData, nSize, sndGetRate(pEffect->format), 0, nVolume, nVolume, nVolume, nVolume, fix16_one, (intptr_t)&pChannel->hVoice);
+        pChannel->hVoice = clip.data ?
+            FX_Play(clip.data, clip.size, -1, -1, 0, nVolume, nVolume, nVolume, nVolume, fix16_one, (intptr_t)&pChannel->hVoice) :
+            FX_PlayRaw(pData, nSize, sndGetRate(pEffect->format), 0, nVolume, nVolume, nVolume, nVolume, fix16_one, (intptr_t)&pChannel->hVoice);
         pChannel->at4 &= ~1;
     }
 }

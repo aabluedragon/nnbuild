@@ -398,12 +398,12 @@ PlayerUpdateHealth(PLAYERp pp, short value)
             if (u->Health > 50)
             {
                 PlayerSound(PlayerPainVocs[choosesnd],&pp->posx,
-                            &pp->posy,&pp->posy,v3df_dontpan|v3df_doppler|v3df_follow,pp);
+                            &pp->posy,&pp->posz,v3df_dontpan|v3df_doppler|v3df_follow,pp);
             }
             else
             {
                 PlayerSound(PlayerLowHealthPainVocs[choosesnd],&pp->posx,
-                            &pp->posy,&pp->posy,v3df_dontpan|v3df_doppler|v3df_follow,pp);
+                            &pp->posy,&pp->posz,v3df_dontpan|v3df_doppler|v3df_follow,pp);
             }
 
         }

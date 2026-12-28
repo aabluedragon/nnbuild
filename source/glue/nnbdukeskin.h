@@ -6,7 +6,7 @@
 // after the game's animation and script passes, only on original bodies.
 template <typename Player>
 static inline void NNB_DrawDukeSkins(Player const *players, int slots, int local, bool host,
-                                     int bodyTile, int bodies, int x, int y)
+                                     int bodyTile, int bodies, int x, int y, int standOffset = 0)
 {
     if (!NNB_SkinsVisible(local, host) || (unsigned)bodyTile >= MAXTILES)
         return;
@@ -34,6 +34,6 @@ static inline void NNB_DrawDukeSkins(Player const *players, int slots, int local
                         : input && TEST_SYNC_KEY(input->bits, SK_CROUCH) ? NNB_SkinPose::Crouch
                         : p.kickback_pic ? NNB_SkinPose::Fire
                         : p.pos.x != p.opos.x || p.pos.y != p.opos.y ? NNB_SkinPose::Run : NNB_SkinPose::Stand;
-        NNB_DrawPlayerSkin(&t, slot, pack, x, y, pose, tilesiz[bodyTile].y * s.yrepeat);
+        NNB_DrawPlayerSkin(&t, slot, pack, x, y, pose, tilesiz[bodyTile + standOffset].y * t.yrepeat);
     }
 }

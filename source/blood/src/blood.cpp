@@ -189,6 +189,7 @@ void G_LoadLevelArt(const char *pzLevel)
     char zMap[BMAX_PATH];
     vec3_t pos;
     int16_t nAng, nSector;
+    NNB_ClearSkinBodies();
     artCrossplayResetLevel();
     dbInit();
     if (BloodCrossplayLoadPlainBuildMap(pzLevel, &pos, &nAng, &nSector, zMap, sizeof(zMap)) < 0)
@@ -874,6 +875,7 @@ void StartLevel(GAMEOPTIONS *pOpt)
         }
     }
     drawLoadingScreen(gStatsPicnum);
+    NNB_ClearSkinBodies();
     artCrossplayResetLevel();
     char crossplayMapName[BMAX_PATH];
     Bstrncpyz(crossplayMapName, pOpt->zLevelName, sizeof(crossplayMapName));

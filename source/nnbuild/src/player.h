@@ -242,30 +242,23 @@ void P_QuickKill(DukePlayer_t* p);
 void P_GetInput(int snum, bool uncapped);
 void P_ProcessInput(int snum, int *touchedSprite = nullptr);
 
-// Multiplayer skins / crossplay character profiles. Skin 0 is Duke; see
-// g_playerSkinNames. Duke enemy skins require local Duke art. Crossplay
-// profiles require their source game's data and currently fall back to the
-// native player sprite for rendering while keeping the selected character's
-// voice.
+// Game-local stock profiles. Zero is the game's normal player.
+void P_InitEnemySkins();
+bool P_SkinArtAvailable(int skin, bool foreign);
+void P_DrawEnemySkins(int bodies, int x, int y);
 #define MAXPLAYERSKINS 10
 extern const char *g_playerSkinNames[MAXPLAYERSKINS];
 int32_t P_SkinBaseTile(int32_t skin);
 int32_t P_ValidateSkin(int32_t skin);
 const char *P_SkinName(int32_t skin);
 int32_t P_SkinWalkAction(void);
-int32_t P_SkinDeadAction(void);
-int32_t P_SkinActionIsDead(int32_t aplayerStartFrame);
-void P_SkinFiringAction(DukePlayer_t const *ps, int32_t *start, int32_t *numFrames, int32_t *frame);
 int32_t P_SkinIndexFromName(char const *name);
 int32_t P_SkinHasEnemySpriteArt(int32_t skin);
 int32_t P_SkinHasRenderableArt(int32_t skin);
-int32_t P_SkinUsesPlayerPalette(int32_t skin);
+int32_t P_SkinPalette(int32_t skin, int32_t playerPalette);
 int32_t P_SkinIsCrossplayProfile(int32_t skin);
 int32_t P_SkinVoiceGame(int32_t skin);
-void P_GetSkinFrame(int32_t skin, int32_t aplayerStartFrame, int32_t aplayerNumFrames, int32_t *startFrame, int32_t *numFrames, int32_t *viewType);
 int32_t P_SkinRenderTile(int32_t skin, int32_t aplayerStartFrame, int32_t aplayerNumFrames, int32_t curframe, int32_t direction);
-int32_t P_SkinReferenceTile(int32_t skin);
-int32_t P_SkinFootOffset(int32_t picnum, int32_t yrepeat, int32_t cstat, int32_t alsotileyofs);
 int32_t P_SkinRemapVoice(int32_t skin, int32_t soundNum, int32_t playerDead);
 
 static inline void P_PalFrom(DukePlayer_t* pPlayer, uint8_t f, uint8_t r, uint8_t g, uint8_t b)

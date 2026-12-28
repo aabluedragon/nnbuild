@@ -1325,7 +1325,7 @@ void netGetPackets(void)
             if (gPlayer[nPlayer].pSprite && !VanillaMode())
                 sfxPlay3DSoundCP(gPlayer[nPlayer].pSprite, 4400+nTaunt, 1, 0, 0, 128);
             else
-                sndStartSample(4400+nTaunt, 128, 1, 0);
+                sndStartSample(4400+nTaunt, 128, 1, 0, nPlayer);
             break;
         }
         case 6:
@@ -1633,20 +1633,18 @@ static bool netTakeName(int nPlayer)
     return true;
 }
 
-// NNBuild: a new colour or model shows at once too (they waited for the next
-// spawn): the player's colour and body take them on every computer as the
-// profile comes. A computer that takes it a moment after the host is brought
-// back in step by the host's state (the state stream). Not in a team match,
-// where the colour is the team's. True if one changed.
+// An appearance change takes effect when the profile arrives. In a team
+// match only the model can change immediately. The team owns the colour.
 static bool netTakeLooks(int nPlayer)
 {
     PROFILE &now = gProfile[nPlayer];
     PROFILE const &next = gProfileNet[nPlayer];
-    if (!gGameStarted || gGameOptions.nGameType == kGameTypeTeams
-        || (now.nColorPreference == next.nColorPreference && now.nModel == next.nModel))
+    bool const teams = gGameOptions.nGameType == kGameTypeTeams;
+    if (!gGameStarted || (now.nModel == next.nModel && (teams || now.nColorPreference == next.nColorPreference)))
         return false;
-    now.nColorPreference = next.nColorPreference;
     now.nModel = next.nModel;
+    if (teams) return true;
+    now.nColorPreference = next.nColorPreference;
     PLAYER *const pPlayer = &gPlayer[nPlayer];
     if (now.nColorPreference > 0 && !(gGameOptions.uNetGameFlags & kNetGameFlagVanillaColors))
         pPlayer->teamIdPal = now.nColorPreference - 1;
@@ -1658,15 +1656,14 @@ static bool netTakeLooks(int nPlayer)
     return true;
 }
 
-// The parts of a profile that wait for the next spawn: not the name, nor
-// (outside a team match) the colour and model.
+// These parts of a profile wait for the next spawn.
 static bool netProfileWaits(PROFILE const &now, PROFILE const &next)
 {
     bool const looksWait = gGameOptions.nGameType == kGameTypeTeams;
     return now.nAutoAim != next.nAutoAim || now.nWeaponSwitch != next.nWeaponSwitch ||
            now.bWeaponFastSwitch != next.bWeaponFastSwitch || now.skill != next.skill ||
            now.nTeamPreference != next.nTeamPreference || (looksWait && now.nColorPreference != next.nColorPreference) ||
-           (looksWait && now.nModel != next.nModel) || now.nWeaponHBobbing != next.nWeaponHBobbing;
+           now.nWeaponHBobbing != next.nWeaponHBobbing;
 }
 
 void netBroadcastPlayerInfoUpdate(int nPlayer)
@@ -1739,7 +1736,7 @@ void netBroadcastTaunt(int nPlayer, int nTaunt)
         NNB_Put8(&w, nTaunt);
         netSendPacketAll(packet, w.len);
     }
-    sndStartSample(4400+nTaunt, 128, 1, 0);
+    sndStartSample(4400+nTaunt, 128, 1, 0, nPlayer);
 }
 
 void netBroadcastTauntRandom(int nPlayer)
@@ -1757,7 +1754,7 @@ void netBroadcastTauntRandom(int nPlayer)
         NNB_Put8(&w, 10+nTaunt);
         netSendPacketAll(packet, w.len);
     }
-    sndStartSample(1008+nTaunt, 2, 1, 0);
+    sndStartSample(1008+nTaunt, 2, 1, 0, nPlayer);
 }
 
 void netBroadcastUserMapPath(const char *pzMapFilename)
@@ -4806,13 +4803,8 @@ char gNetServerName[48];
 // the same). Set before every report: what changed goes out with the next one.
 static void Net_SetLobbyInfo(void)
 {
-    // The shareware version names its art SHARE000.ART (tile.cpp); the full
-    // game has TILES000.ART. Looked up once.
-    static int shareware = -1;
-    if (shareware < 0)
-        shareware = !testkopen("TILES000.ART", 0) && testkopen("SHARE000.ART", 0);
     nnb_matchinfo_t m = {};
-    m.edition = shareware ? "Blood Shareware" : "Blood";
+    m.edition = gBloodShareware ? "Blood Shareware" : "Blood";
 
     // One of the game's own levels has a title in BLOOD.INI; a map file has none.
     m.mapTitle = levelGetTitle();

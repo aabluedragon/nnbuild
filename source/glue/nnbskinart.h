@@ -1,7 +1,6 @@
 #pragma once
 
-// A portable, editable player sheet. Only the exported ART and palette
-// participate in the game. No installed game data is needed to make one.
+// A portable, editable player sheet. No installed game data is needed to make one.
 #include "nnbzip.h"
 #include <algorithm>
 #include <cstdlib>

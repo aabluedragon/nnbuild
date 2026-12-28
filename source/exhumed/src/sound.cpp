@@ -45,6 +45,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "sequence.h"
 #include "cd.h"
 #include "nnbnet.h"
+#include "nnbskinvoice.h"
 #include "nnbzeroping.h"   // NNBuild: the match run ahead (zero ping, glue/nnbahead.h)
 #include "nnbsimloops.h"   // NNBuild: SoundSettleLoops
 
@@ -195,6 +196,7 @@ struct ActiveSound
     short f_a;
     short f_c;
     int hFX; // ASS FX_() handle
+    int baseRate; // Two players can use different recordings of the same sound.
     int f_12; // pitch
     int f_16; // pitch
     int nClock;
@@ -253,7 +255,45 @@ static inline int SoundIsLoop(int nSound)
     return SoundBuf[nSound] && memcmp(SoundBuf[nSound], "Creative", 8) == 0
         && SoundBuf[nSound][26] == 6;
 }
-int SoundSampleRate[kMaxSounds];
+
+static int BaseSampleRate(ActiveSound &a)
+{
+    if (a.baseRate <= 0 && a.hFX > 0) FX_GetFrequency(a.hFX, &a.baseRate);
+    return max(a.baseRate, 0);
+}
+
+static NNB_SkinCue PlayerCue(char const *name)
+{
+    using Cue = NNB_SkinCue;
+    if (!Bstrncasecmp(name, "jon_", 4))
+    {
+        name += 4;
+        if (!Bstrncasecmp(name, "hit", 3) || !Bstrcasecmp(name, "pois") || !Bstrcasecmp(name, "gags")) return Cue::Pain;
+        if (!Bstrncasecmp(name, "die", 3) || !Bstrcasecmp(name, "drwn") || !Bstrcasecmp(name, "fdie")) return Cue::Death;
+        if (!Bstrcasecmp(name, "fall")) return Cue::Fall;
+        if (!Bstrcasecmp(name, "jump")) return Cue::Jump;
+        if (!Bstrcasecmp(name, "land") || !Bstrcasecmp(name, "hlnd")) return Cue::Land;
+        if (!Bstrcasecmp(name, "gasp") || !Bstrncasecmp(name, "air", 3) || !Bstrcasecmp(name, "glp1")) return Cue::Gasp;
+        // jon_laf2 belongs to the logo and game-over screens.
+        if (!Bstrncasecmp(name, "t_", 2) || !Bstrcasecmp(name, "laf1")) return Cue::OneLiner;
+    }
+    if (!Bstrncasecmp(name, "k_whit", 6) || !Bstrcasecmp(name, "k_electrocute")) return Cue::Pain;
+    if (!Bstrncasecmp(name, "k_jdie", 6)) return Cue::Death;
+    return Cue::Other;
+}
+
+static nnb_skinvoice_t PlayerVoice(int sound, int source, bool local)
+{
+    if (SoundIsLoop(sound) || (!local && source < 0)) return {};
+    auto const cue = PlayerCue(szSoundName[sound]);
+    if (cue == NNB_SkinCue::Other) return {};
+    // Player sequences and kill lines can come from the second body
+    // rendered on the other side of a stacked sector.
+    for (int p = 0; p < nTotalPlayers; ++p)
+        if (local ? p == nLocalPlayer : (PlayerList[p].nSprite == source || nDoppleSprite[p] == source))
+            return NNB_PlayerVoice(p, nLocalPlayer, !ExNet_Enabled() || ExNet_IsServer(), cue);
+    return {};
+}
 
 extern char message_text[80];
 extern short message_timer;
@@ -379,8 +419,6 @@ void InitFX(void)
     nCreepyTimer = kCreepyCount;
 
     SetMasterFXVolume(FXVolume);
-
-    memset(SoundSampleRate, -1, sizeof(SoundSampleRate));
 
 #if 0
     int status = FX_Init(FXDevice, NumVoices, NumChannels, NumBits, MixRate);
@@ -726,6 +764,7 @@ void SoundBigEntrance(void)
         if (pASound->hFX > 0)
             FX_StopSound(pASound->hFX);
 
+        pASound->baseRate = 0;
         pASound->hFX = FX_Play(SoundBuf[kSoundTorchOn], SoundLen[kSoundTorchOn], -1, 0, 0, max(nLeft, nRight), nLeft, nRight, 0, fix16_one, i);
 
         if (pASound->hFX > 0)
@@ -762,6 +801,7 @@ void StartSwirly(int nActiveSound)
     if (pASound->hFX > 0)
         FX_StopSound(pASound->hFX);
 
+    pASound->baseRate = 0;
     pASound->hFX = FX_Play(SoundBuf[StaticSound[kSoundMana1]], SoundLen[StaticSound[kSoundMana1]], -1, 0, 0, max(nLeft, nRight), nLeft, nRight, 0, fix16_one, nActiveSound);
 
 //    if (pASound->hFX > 0)
@@ -905,16 +945,7 @@ void UpdateSounds()
 
                 if (nPitch < 0)
                 {
-                    int nFreq = 0;
-                    if (SoundSampleRate[pASound->nSound] < 0)
-                    {
-                        FX_GetFrequency(pASound->hFX, &nFreq);
-                        SoundSampleRate[pASound->nSound] = nFreq; // cache original sample rate
-                    }
-                    else
-                    {
-                        nFreq = SoundSampleRate[pASound->nSound];
-                    }
+                    int const nFreq = BaseSampleRate(*pASound);
 
                     // handle replacement sounds with different, higher rates.
                     // Divide last: the remaster's PSX-rate wavs (10997 Hz)
@@ -1088,6 +1119,12 @@ void PlayLocalSound(int nSound, int nRate)
         return;
     }
 
+    auto const clip = PlayerVoice(nSound, -1, true).orDefault(SoundBuf[nSound], SoundLen[nSound]);
+    if (clip.muted)
+    {
+        SetLocalChan(0);
+        return;
+    }
     if (nLocalChan == nAmbientChannel)
         nAmbientChannel = -1;
 
@@ -1098,20 +1135,12 @@ void PlayLocalSound(int nSound, int nRate)
     if (pASound->hFX > 0)
         FX_StopSound(pASound->hFX);
 
-    pASound->hFX = FX_Play(SoundBuf[nSound], SoundLen[nSound], bLoop ? 0 : -1, 0, 0, kMaxFXVolume, kMaxFXVolume, kMaxFXVolume, 0, fix16_one, nLocalChan);
+    pASound->baseRate = clip.rate;
+    pASound->hFX = FX_Play(clip.data, clip.size, bLoop ? 0 : -1, 0, 0, kMaxFXVolume, kMaxFXVolume, kMaxFXVolume, 0, fix16_one, nLocalChan);
 
     if (nRate)
     {
-        int nFreq = 0;
-        if (SoundSampleRate[nSound] < 0)
-        {
-            FX_GetFrequency(pASound->hFX, &nFreq);
-            SoundSampleRate[nSound] = nFreq; // cache original sample rate
-        }
-        else
-        {
-            nFreq = SoundSampleRate[nSound];
-        }
+        int const nFreq = BaseSampleRate(*pASound);
 
         // handle replacement sounds with different, higher rates.
         int nFinalRate = nRate * nFreq / 11025;   // divide last; see above
@@ -1246,7 +1275,7 @@ void SoundUpdateSnakes()
         }
 }
 
-short PlayFX2(unsigned short nSound, short nSprite)
+short PlayFX2(unsigned short nSound, short nSprite, int source)
 {
     if (!SoundToggle)
         return -1;
@@ -1341,6 +1370,8 @@ short PlayFX2(unsigned short nSound, short nSprite)
     ActiveSound* v28 = NULL;
     ActiveSound* vdi = NULL;
     nSound &= 0x1ff;
+    auto const clip = PlayerVoice(nSound, nSprite >= 0 ? nSprite : source, false).orDefault(SoundBuf[nSound], SoundLen[nSound]);
+    if (clip.muted) return -1;
 
     short v20;
 
@@ -1439,23 +1470,15 @@ short PlayFX2(unsigned short nSound, short nSprite)
 
         CalcASSPan(nPan, nVolume>>1, &nLeft, &nRight);
 
-        vdi->hFX = FX_Play(SoundBuf[nSound], SoundLen[nSound], bLoop ? 0 : -1, 0, 0, max(nLeft, nRight), nLeft, nRight, 0, fix16_one, vdi-sActiveSound);
+        vdi->baseRate = clip.rate;
+        vdi->hFX = FX_Play(clip.data, clip.size, bLoop ? 0 : -1, 0, 0, max(nLeft, nRight), nLeft, nRight, 0, fix16_one, vdi-sActiveSound);
 
         if (nPitch)
         {
-            int nFreq = 0;
-            if (SoundSampleRate[nSound] < 0)
-            {
-                FX_GetFrequency(vdi->hFX, &nFreq);
-                SoundSampleRate[nSound] = nFreq; // cache original sample rate
-            }
-            else
-            {
-                nFreq = SoundSampleRate[nSound];
-            }
+            int const nFreq = BaseSampleRate(*vdi);
 
             // handle replacement sounds with different, higher rates.
-            int nFinalPitch = nPitch * (nFreq / 11025);
+            int nFinalPitch = nPitch * nFreq / 11025;
             FX_SetFrequency(vdi->hFX, nFreq + nFinalPitch);
         }
 #if 0
@@ -1484,13 +1507,13 @@ short PlayFX2(unsigned short nSound, short nSprite)
     return -1;
 }
 
-short PlayFXAtXYZ(unsigned short nSound, int x, int y, int z, int nSector)
+short PlayFXAtXYZ(unsigned short nSound, int x, int y, int z, int nSector, int source)
 {
     soundx = x;
     soundy = y;
     soundz = z;
     soundsect = nSector & 0x3fff;
-    short nSnd = PlayFX2(nSound, -1);
+    short nSnd = PlayFX2(nSound, -1, source);
 
     if (nSnd > -1 && (nSector & 0x4000))
         sActiveSound[nSnd].f_c = 2000;

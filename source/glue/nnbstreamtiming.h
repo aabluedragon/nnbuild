@@ -93,17 +93,42 @@ static inline double NNB_StreamNextLoadGap(double previous, uint32_t lastMs, uin
 // Browser event processing and snapshot loads take a different amount of
 // time each frame. Polling the clock after that work makes the camera take
 // alternating long and short steps even at a steady refresh rate. Use the
-// browser's timestamp throughout that picture. Fall back to the real clock
-// if there is no frame or the 25 ms wait in sdlayer_webWait has expired.
-static inline uint64_t NNB_BrowserClock(uint64_t now, uint64_t last, uint64_t rate, double frameMs)
+// browser's timestamp throughout that picture. A late animation callback
+// may already be 20 ms old when it runs. Switching to real time mid-frame
+// or when a 25 ms wait expires just before a 30 Hz refresh steals time
+// from the next picture.
+struct nnb_browserclock_t
 {
-    double const frame = frameMs * (rate / 1000.);
-    if (!(frame > 0 && frame <= now) || now < last || now - frame >= rate / 40.)
-        return now;
-    // After a timeout, resume or timer reset the last sample may already
-    // lie inside this frame. Never rewind to the start of the frame.
-    return frame > last ? (uint64_t)frame : last;
-}
+    double stamp = 0.;
+    uint64_t received = 0;
+
+    uint64_t sample(uint64_t now, uint64_t last, uint64_t rate, double frameMs)
+    {
+        double const frame = frameMs * (rate / 1000.);
+        double const wait = rate / 40.;  // sdlayer_webWait, 25 ms
+        if (!(frame > 0 && frame <= now) || now < last || now < received || now - frame >= rate / 10.)
+        {
+            *this = {};
+            return now;
+        }
+        if (stamp != frameMs)
+        {
+            // A stale first sample can be left over from a suspended
+            // tab. Remember it so even a late next callback can resume
+            // the display clock when the timestamp actually advances.
+            bool const advancing = stamp > 0. && frameMs > stamp;
+            received = now;
+            stamp = frameMs;
+            if (!advancing && now - frame >= wait)
+                return now;
+        }
+        // After a timeout keep the simulation ticking from the last
+        // picture. Charging the full wait all at once would advance
+        // past the next frame's timestamp and freeze the view there.
+        double const sample = frame + std::fmax(0., double(now - received) - wait);
+        return sample > last ? (uint64_t)sample : last;
+    }
+};
 
 // An async client's input ticks and interpolated view use the same clock.
 // Spread ordinary lead adjustments over 3/4 second. Never jump that

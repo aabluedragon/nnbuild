@@ -17,7 +17,8 @@
  *   hold:<Name>:<seconds>   the same key held down for a while (to walk, to fire)
  *   down:<Name>    press a key and keep it down (until up:<Name>), for
  *   up:<Name>      example to take a screenshot (key:F12) while it is held
- *   mouse:<x>:<seconds>   the mouse moved sideways, <x> counts a second
+ *   mouse:<x>:<seconds>   the mouse moved sideways, <x> counts a second,
+ *                         delivered at NNB_TEST_MOUSE_HZ (default 250 Hz)
  *   wheel:up, wheel:down  one vertical wheel detent
  *   drop:<path>           a file dropped on the game window
  *   pointer:<x>:<y>:<action> move, down or up at window coordinates
@@ -41,6 +42,7 @@
 static char *script;
 static FILE *keylog;
 static int log_motion;
+static int mouse_hz = 250;
 
 /* NNB_KEYLOG=<file>: each key pressed or let go and each start and end of a
    mouse movement, with the time (CLOCK_MONOTONIC, milliseconds):
@@ -257,17 +259,17 @@ static void *run(void *unused)
         }
         else if (!strncmp(step, "mouse:", 6)) {
             /* mouse:<x>:<seconds>: the mouse moved sideways <x> counts a second
-               (negative: to the left), in small steps every 4 ms. */
+               (negative: to the left). */
             double const rate = atof(step + 6);
             const char *colon = strchr(step + 6, ':');
             double const seconds = colon ? atof(colon + 1) : 1;
-            int const steps = (int)(seconds * 250);
+            int const steps = (int)(seconds * mouse_hz);
             double owed = 0;
             struct timespec deadline;
             clock_gettime(CLOCK_MONOTONIC, &deadline);
             logkey("M", "start", (int)rate);
             for (int i = 0; i < steps; i++) {
-                owed += rate / 250;
+                owed += rate / mouse_hz;
                 int const dx = (int)owed;
                 owed -= dx;
                 if (dx) {
@@ -281,7 +283,7 @@ static void *run(void *unused)
                 // A late wake should batch the corresponding counts just
                 // as real mouse events would. Relative sleeps made a 4 s
                 // gesture last up to 16 s under scheduler pressure.
-                deadline.tv_nsec += 4000000;
+                deadline.tv_nsec += 1000000000 / mouse_hz;
                 if (deadline.tv_nsec >= 1000000000) {
                     deadline.tv_nsec -= 1000000000;
                     deadline.tv_sec++;
@@ -318,6 +320,13 @@ __attribute__((constructor)) static void start(void)
     unsetenv("NNB_KEYLOG");
     log_motion = getenv("NNB_LOG_MOTION") != NULL;
     unsetenv("NNB_LOG_MOTION");
+    const char *hz = getenv("NNB_TEST_MOUSE_HZ");
+    if (hz) {
+        long const value = strtol(hz, NULL, 10);
+        if (value >= 1 && value <= 8000)
+            mouse_hz = (int)value;
+        unsetenv("NNB_TEST_MOUSE_HZ");
+    }
     pthread_t thread;
     if (pthread_create(&thread, NULL, run, NULL) == 0)
         pthread_detach(thread);

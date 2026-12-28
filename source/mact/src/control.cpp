@@ -491,7 +491,7 @@ void CONTROL_WriteBinds(buildvfs_FILE fp)
     }
 }
 
-static void controlUpdateMouseState(ControlInfo *const info, bool consume)
+static void controlUpdateMouseState(ControlInfo *const info, bool consume, int ratio)
 {
     vec2_t input;
     if (consume)
@@ -506,9 +506,13 @@ static void controlUpdateMouseState(ControlInfo *const info, bool consume)
     static vec2f_t lastMouse;
     if (CONTROL_MouseSmoothing)
     {
-        // Average this delta with the previous one to even out uneven polling.
-        finput.x = (raw.x + lastMouse.x) * .5f;
-        finput.y = (raw.y + lastMouse.y) * .5f;
+        // A poll consumes half the new delta and the other half of the
+        // previous poll. A preview already has the new delta up to this
+        // frame. Show only the elapsed fraction of the previous half or
+        // it all lands on the first frame of every tick.
+        float const fraction = ratio * (1.f / 65536.f);
+        finput.x = (raw.x + lastMouse.x * fraction) * .5f;
+        finput.y = (raw.y + lastMouse.y * fraction) * .5f;
     }
     if (consume)
         lastMouse = raw;
@@ -519,10 +523,10 @@ static void controlUpdateMouseState(ControlInfo *const info, bool consume)
 
 // A renderer can see the next delta without taking it from the next
 // gameplay input, changing smoothing history or polling any buttons.
-void CONTROL_PeekMouse(ControlInfo *info)
+void CONTROL_PeekMouse(ControlInfo *info, int ratio)
 {
     if (CONTROL_MouseEnabled)
-        controlUpdateMouseState(info, false);
+        controlUpdateMouseState(info, false, ratio);
     else
         info->mousex = info->mousey = 0;
 }
@@ -1001,7 +1005,7 @@ static void controlPollDevices(ControlInfo *const info)
 #endif
 
     if (CONTROL_MouseEnabled)
-        controlUpdateMouseState(info, true);
+        controlUpdateMouseState(info, true, 65536);
 
     if (CONTROL_JoystickEnabled)
     {

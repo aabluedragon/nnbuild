@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "gameutil.h"
 #include "player.h"
 #include "network.h"
+#include "nnbskinvoice.h"
 #include "nnbzeroping.h"
 #include "nnbahead.h"        // NNBuild: the match run ahead (zero ping)
 #include "nnbsimloops.h"     // NNBuild: the loops the game logic has on, in the state
@@ -399,6 +400,45 @@ static void sfxNoteLoop(spritetype const *pSprite, int soundId, int chanId, int 
         NNB_SimLoopOff(&gSfxLoops, pSprite->index, chanId);
 }
 
+static nnb_skinvoice_t sfxPlayerVoice(spritetype const *speaker, int id)
+{
+    if (!IsPlayerSprite(speaker)) return {};
+    int const slot = playerSlotFromType(speaker->type);
+    if (gPlayer[slot].pSprite != speaker) return {};
+
+    using Cue = NNB_SkinCue;
+    Cue cue;
+    if (id == 700) cue = Cue::Jump;
+    else if (id == 701) cue = Cue::Land;
+    else if (id == 719) cue = Cue::Fall;
+    else if (id == 721) cue = Cue::Gasp;
+    // 714 is also used for every underwater hit while drowning.
+    else if (id == 714 && gPlayer[slot].pXSprite && gPlayer[slot].pXSprite->health > 0) cue = Cue::Pain;
+    else if ((id >= 710 && id <= 718) || id == 1018 || id == 1019) cue = Cue::Death;
+    else if (id == 724 || (id >= 731 && id <= 733) || (id >= 742 && id <= 744) ||
+             id == 1013 || id == 1014 || id == 1031 || id == 1032) cue = Cue::Pain;
+    else if ((id >= 734 && id <= 741) || (id >= 3000 && id <= 3063) || (id >= 3100 && id <= 3110) ||
+             (id >= 4400 && id <= 4409) || (id >= 1008 && id <= 1012)) cue = Cue::OneLiner;
+    else return {};
+    return NNB_PlayerVoice(slot, myconnectindex, gNetMode != NETWORK_CLIENT, cue);
+}
+
+// Keep Blood's original resource lock, channel, sprite and per-ear
+// attenuation. Its stock samples are unsigned raw bytes. Play a skin's
+// PCM at its actual sample rate, including in the Doppler updates.
+static void sfxStartVoice(BONKLE *sound, nnb_skinvoice_t const &clip, int priority)
+{
+    auto play = [&](int &channel, int left, int right, int rate) {
+        channel = FX_Play(clip.data, clip.size, -1, -1, 0, max(left, right),
+                          left, right, priority, fix16_one, (intptr_t)&channel);
+        if (channel > FX_Ok && rate != clip.rate)
+            FX_SetFrequency(channel, rate);
+    };
+    play(sound->lChan, lVol, gStereo ? 0 : rVol, gStereo ? lPitch : sound->pitch);
+    if (gStereo) play(sound->rChan, 0, rVol, rPitch);
+    else sound->rChan = 0;
+}
+
 void sfxPlay3DSound(spritetype *pSprite, int soundId, int chanId, int nFlags)
 {
     // NNBuild: the sounds of this player's own weapon are heard when the
@@ -444,7 +484,9 @@ void sfxPlay3DSound(spritetype *pSprite, int soundId, int chanId, int nFlags)
     int size = hRes->size;
     if (size <= 0)
         return;
-    int nPitch = mulscale16(pEffect->pitch, sndGetRate(pEffect->format));
+    auto const clip = chanId >= 0 && pEffect->loopStart >= 0 ? nnb_skinvoice_t{} : sfxPlayerVoice(pSprite, soundId);
+    if (clip.muted) return;
+    int nPitch = mulscale16(pEffect->pitch, clip.data ? clip.rate : sndGetRate(pEffect->format));
     BONKLE *pBonkle = NULL;
     if (chanId >= 0)
     {
@@ -509,7 +551,9 @@ void sfxPlay3DSound(spritetype *pSprite, int soundId, int chanId, int nFlags)
         loopStart = -1;
     // MV_Lock();
     char *pData = (char*)gSoundRes.Lock(hRes);
-    if (loopStart >= 0)
+    if (clip.data)
+        sfxStartVoice(pBonkle, clip, priority);
+    else if (loopStart >= 0)
     {
         if (gStereo)
         {
@@ -524,7 +568,6 @@ void sfxPlay3DSound(spritetype *pSprite, int soundId, int chanId, int nFlags)
     }
     else
     {
-        pData = (char*)gSoundRes.Lock(pBonkle->hSnd);
         if (gStereo)
         {
             pBonkle->lChan = FX_PlayRaw(pData + lPhase, size - lPhase, lPitch, 0, lVol, lVol, 0, priority, fix16_one, (intptr_t)&pBonkle->lChan);
@@ -559,6 +602,9 @@ void sfxPlay3DSoundCP(spritetype* pSprite, int soundId, int chanId, int nFlags, 
     if (!hRes) return;
 
     SFX* pEffect = (SFX*)gSoundRes.Load(hRes);
+    auto const clip = pzSound || (chanId >= 0 && pEffect->loopStart >= 0) ?
+        nnb_skinvoice_t{} : sfxPlayerVoice(pSprite, soundId);
+    if (clip.muted) return;
     if (!pzSound) // if raw name override not provided, use slot's raw name
         pzSound = pEffect->rawName;
     hRes = gSoundRes.Lookup(pzSound, "RAW");
@@ -569,7 +615,7 @@ void sfxPlay3DSoundCP(spritetype* pSprite, int soundId, int chanId, int nFlags, 
     if (pitch <= 0) pitch = pEffect->pitch;
     else pitch -= QRandom(pEffect->pitchRange);
 
-    int nPitch = mulscale16(pitch, sndGetRate(pEffect->format));
+    int nPitch = mulscale16(pitch, clip.data ? clip.rate : sndGetRate(pEffect->format));
     
     BONKLE * pBonkle = NULL;
     if (chanId >= 0)
@@ -647,7 +693,9 @@ void sfxPlay3DSoundCP(spritetype* pSprite, int soundId, int chanId, int nFlags, 
         loopStart = -1;
     // MV_Lock();
     char* pData = (char*)gSoundRes.Lock(hRes);
-    if (loopStart >= 0)
+    if (clip.data)
+        sfxStartVoice(pBonkle, clip, priority);
+    else if (loopStart >= 0)
     {
         if (gStereo)
         {
@@ -662,7 +710,6 @@ void sfxPlay3DSoundCP(spritetype* pSprite, int soundId, int chanId, int nFlags, 
     }
     else
     {
-        pData = (char*)gSoundRes.Lock(pBonkle->hSnd);
         if (gStereo)
         {
             pBonkle->lChan = FX_PlayRaw(pData + lPhase, size - lPhase, lPitch, 0, lVol, lVol, 0, priority, fix16_one, (intptr_t)& pBonkle->lChan);

@@ -1823,6 +1823,8 @@ static int artCrossplayCopyTileFromArtBuffer(char const *buffer, int32_t bufferS
     int const width = art.width(index), height = art.height(index), size = width * height;
     if (width <= 0 || height <= 0 || size > art.bytes - offset)
         return 0;
+    if (destTile < 0) // Menu availability probe, including 1x1 placeholders.
+        return width > 1 && height > 1;
 
     tileSetSize(destTile, width, height);
     if (paletteRemap)
@@ -2877,7 +2879,7 @@ static int artCrossplayCopyForeignTileFromPath(char const *grpPath, int16_t sour
 {
     artCrossplaySetScratchContainer(grpPath);
 
-    uint8_t const *paletteRemap = artCrossplayPaletteRemapForSlot(ART_CROSSPLAY_ART_CACHE_SCRATCH);
+    uint8_t const *paletteRemap = destTile < 0 ? nullptr : artCrossplayPaletteRemapForSlot(ART_CROSSPLAY_ART_CACHE_SCRATCH);
 
     // Recolour through the source game's own alternate palette first, then into
     // the runtime's palette.  Without this the art arrives in its base colours,
@@ -2916,6 +2918,19 @@ static int artCrossplayCopyForeignTileFromPath(char const *grpPath, int16_t sour
     }
 
     return 0;
+}
+
+// Verify the source edition without reserving or uploading a single
+// foreign tile. Crossplay already caches the underlying ART containers.
+bool artCrossplayHasSkinTile(int game, int tile)
+{
+    if (game < 0 || (unsigned)tile >= MAXUSERTILES) return false;
+    artCrossplayEnsureLevelStateInitialized();
+    for (int i = 0; i < g_crossplayForeignDataCount; ++i)
+        if (g_crossplayForeignDataGame[i] == game &&
+            artCrossplayCopyForeignTileFromPath(g_crossplayForeignData[i], (int16_t)tile, -1, 0))
+            return true;
+    return false;
 }
 
 int16_t artCrossplayLoadForeignGameTilePal(int32_t game, int16_t sourceTile, int32_t sourcePal)
@@ -3473,6 +3488,7 @@ void artCrossplayResetLevel(void)
         DO_FREE_AND_NULL(entry.data);
         entry = {};
     }
+    NNB_ClearSkinBodies();
     Bmemset(g_crossplayCustomSkinTiles, 0, sizeof(g_crossplayCustomSkinTiles));
     g_crossplayCustomSkinUseClock = 0;
     g_crossplayPreparedMapArt = 0;

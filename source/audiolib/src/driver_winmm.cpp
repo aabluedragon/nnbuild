@@ -570,6 +570,15 @@ int WinMMDrv_MIDI_Init(midifuncs * funcs)
 
     Bmemset(funcs, 0, sizeof(midifuncs));
 
+    // No MIDI mapper destination exists without an output device. Let
+    // MUSIC_Init fall back to software, including after restartsound.
+    UINT const devices = midiOutGetNumDevs();
+    if (!devices)
+    {
+        ErrorCode = WinMMErr_MIDIStreamOpen;
+        return WinMMErr_Error;
+    }
+
     if ((midiMutex = CreateMutex(0, FALSE, 0)) == 0)
     {
         ErrorCode = WinMMErr_MIDICreateMutex;
@@ -584,7 +593,7 @@ int WinMMDrv_MIDI_Init(midifuncs * funcs)
 
     MIDIOUTCAPS midicaps;
 
-    if (WinMM_DeviceID > midiOutGetNumDevs() || midiOutGetDevCaps(WinMM_DeviceID, &midicaps, sizeof(MIDIOUTCAPS)))
+    if (WinMM_DeviceID >= devices || midiOutGetDevCaps(WinMM_DeviceID, &midicaps, sizeof(MIDIOUTCAPS)))
         WinMM_DeviceID = MIDI_MAPPER;
 
     if (!midiOutGetDevCaps(WinMM_DeviceID, &midicaps, sizeof(MIDIOUTCAPS)))
@@ -594,6 +603,9 @@ int WinMMDrv_MIDI_Init(midifuncs * funcs)
 
     if (rv != MMSYSERR_NOERROR)
     {
+        // The output handle is undefined on failure. Closing it can
+        // invalidate the next initialization on Wine.
+        midiStream = nullptr;
         WinMMDrv_MIDI_Shutdown();
         midi_error(rv, "WinMMDrv_MIDI_Init: error in midiStreamOpen");
         ErrorCode = WinMMErr_MIDIStreamOpen;

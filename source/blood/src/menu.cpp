@@ -1062,7 +1062,7 @@ void UpdatePlayerName(CGameMenuItemZEdit *pItem, CGameMenuEvent *pEvent);
 void UpdatePlayerSkill(CGameMenuItemZCycle *pItem);
 void UpdatePlayerTeamPreference(CGameMenuItemZCycle *pItem);
 void UpdatePlayerColorPreference(CGameMenuItemZCycle *pItem);
-void UpdatePlayerModel(CGameMenuItemZBool *pItem);
+void UpdatePlayerModel(int model);
 void SetShowPlayerNames(CGameMenuItemZBool *);
 void SetShowWeapons(CGameMenuItemZCycle *);
 void UpdateTeamsScoreDisplay(CGameMenuItemZBool *pItem);
@@ -1116,7 +1116,6 @@ CGameMenuItemZEdit itemOptionsPlayerName("PLAYER NAME:", 3, 66, 35, 180, szPlaye
 CGameMenuItemZCycle itemOptionsPlayerSkill("HEALTH HANDICAP:", 3, 66, 43, 180, 0, UpdatePlayerSkill, pzPlayerSkillStrings, ARRAY_SIZE(pzPlayerSkillStrings), 0);
 CGameMenuItemZCycle itemOptionsPlayerTeamPreference("TEAM PREFERENCE:", 3, 66, 51, 180, 0, UpdatePlayerTeamPreference, pzPlayerTeamPreferenceStrings, ARRAY_SIZE(pzPlayerTeamPreferenceStrings), 0);
 CGameMenuItemZCycle itemOptionsPlayerColorPreference("COLOR PREFERENCE:", 3, 66, 59, 180, 0, UpdatePlayerColorPreference, pzPlayerColorPreferenceStrings, ARRAY_SIZE(pzPlayerColorPreferenceStrings), 0);
-CGameMenuItemZBool itemOptionsPlayerModel("PLAYER MODEL:", 3, 66, 67, 180, false, UpdatePlayerModel, "CULTIST", "CALEB");
 CGameMenuItemZBool itemOptionsPlayerBoolShowPlayerNames("SHOW PLAYER NAMES:", 3, 66, 75, 180, gShowPlayerNames, SetShowPlayerNames, NULL, NULL);
 CGameMenuItemZCycle itemOptionsPlayerShowWeapons("SHOW WEAPONS:", 3, 66, 83, 180, 0, SetShowWeapons, pzShowWeaponStrings, ARRAY_SSIZE(pzShowWeaponStrings), 0);
 CGameMenuItemZBool itemOptionsPlayerTeamsScoreStyle("TEAMS SCORE STYLE:", 3, 66, 91, 180, true, UpdateTeamsScoreDisplay, "NBLOOD", "ORIGINAL");
@@ -1129,21 +1128,36 @@ static CGameMenuItemChain itemImportSkin("IMPORT SKIN", 3, 66, 155, 180, 0, null
 static CGameMenuItemText itemSkinDrop(NNB_DropHint(true), 0, 160, 191, 1);
 static CGameMenuItemChain itemCreateSkin("CREATE SKIN", 3, 66, 147, 180, 0, nullptr, 0,
     [](CGameMenuItemChain *) { NNB_SkinTemplate(); }, 0);
-static class PlayerPackItem : public CGameMenuItemZCycle
+static class PlayerSkinItem : public CGameMenuItemZCycle
 {
+    static int baseModels() { return Blood_CultistAvailable() ? 2 : 1; }
 public:
-    PlayerPackItem() : CGameMenuItemZCycle("CUSTOM SKIN:", 3, 66, 139, 180, 0,
-            [](CGameMenuItemZCycle *item) { NNB_SelectSkin(item->m_nFocus); }, nullptr, 0, 0) {}
+    PlayerSkinItem() : CGameMenuItemZCycle("SKIN:", 3, 66, 67, 180, 0,
+            [](CGameMenuItemZCycle *item) {
+                if (item->m_nFocus < baseModels()) UpdatePlayerModel(item->m_nFocus);
+                else NNB_SelectSkinChoice(item->m_nFocus - baseModels() + 1);
+            }, nullptr, 0, 0) {}
     void Draw() override
     {
-        while (m_nItems <= NNB_SkinCount())
-            Add(NNB_SkinAt(m_nItems).label, false);
-        SetTextIndex(NNB_SkinIndex());
+        static_assert(NNB_SKIN_CHOICES + 1 <= kMaxGameCycleItems, "skin menu capacity");
+        if (!m_nItems) Add("Caleb", false);
+        if (m_nItems == 1 && baseModels() > 1) Add("Cultist", false);
+        while (m_nItems < NNB_SkinChoices() + baseModels() - 1)
+            Add(NNB_SkinChoiceLabel(m_nItems - baseModels() + 1), false);
+        int const row = NNB_SkinChoice();
+        SetTextIndex(row ? row + baseModels() - 1 : gPlayerModel && baseModels() > 1);
         itemCreateSkin.m_pzText = NNB_SkinTemplateLabel();
         itemImportSkin.m_pzText = NNB_ImportLabel(true);
         CGameMenuItemZCycle::Draw();
+
+        int const id = NNB_LocalEnemy();
+        int const frame = (int)totalclock / 14;
+        int pal = 0;
+        int const tile = id || (!row && gPlayerModel) ? Blood_EnemyPreview(id, frame, &pal)
+                       : row ? NNB_SkinPreview(frame) : -1;
+        NNB_DrawSkinPreview(tile, pal, 282, 113, 50, 56);
     }
-} itemPlayerPack;
+} itemPlayerSkin;
 CGameMenuItemZCycle itemOptionsPlayerMultiKill("MULTI KILL MESSAGES:", 3, 66, 131, 180, 0, UpdatePlayerMultiKill, pzPlayerMultiKillStrings, ARRAY_SIZE(pzPlayerMultiKillStrings), 0);
 
 #define JOYSTICKITEMSPERPAGE 16 // this must be an even value, as double tap inputs rely on odd index position
@@ -2278,18 +2292,17 @@ void SetupOptionsMenu(void)
     menuOptionsSoundSF2.Add(&itemOptionsSoundSF2Title, true);
     menuOptionsSoundSF2.Add(&itemOptionsSoundSF2FS, true);
 
+    Blood_ConfigureEnemySkins();
     NNB_ConfigureSkins({2,
-        [](int i) { return i ? "Cultist" : "Caleb"; }, [] { return (int)gPlayerModel; },
-        [](int i) {
-            itemOptionsPlayerModel.at20 = i;
-            UpdatePlayerModel(&itemOptionsPlayerModel);
-        }});
+        [](int i) { return !i ? "Caleb" : Blood_CultistAvailable() ? "Cultist" : ""; },
+        [] { return int(gPlayerModel && Blood_CultistAvailable()); }, UpdatePlayerModel, nullptr,
+        [] { if (gPlayerModel) UpdatePlayerModel(0); }});
     menuOptionsPlayer.Add(&itemOptionsPlayerTitle, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerName, true);
     menuOptionsPlayer.Add(&itemOptionsPlayerSkill, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerTeamPreference, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerColorPreference, false);
-    menuOptionsPlayer.Add(&itemOptionsPlayerModel, false);
+    menuOptionsPlayer.Add(&itemPlayerSkin, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerBoolShowPlayerNames, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerShowWeapons, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerTeamsScoreStyle, false);
@@ -2298,7 +2311,6 @@ void SetupOptionsMenu(void)
     menuOptionsPlayer.Add(&itemOptionsPlayerObituaryMsg, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerKillMsg, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerMultiKill, false);
-    menuOptionsPlayer.Add(&itemPlayerPack, false);
     menuOptionsPlayer.Add(&itemCreateSkin, false);
     menuOptionsPlayer.Add(&itemImportSkin, false);
     menuOptionsPlayer.Add(&itemSkinDrop, false);
@@ -2308,7 +2320,7 @@ void SetupOptionsMenu(void)
     itemOptionsPlayerTeamPreference.tooltip_pzTextUpper = "Set player's preferred team";
     itemOptionsPlayerColorPreference.tooltip_pzTextUpper = "Set player's preferred color";
     itemOptionsPlayerColorPreference.tooltip_pzTextLower = "(for bloodbath/co-op mode)";
-    itemOptionsPlayerModel.tooltip_pzTextUpper = "Set player's sprite model";
+    itemPlayerSkin.tooltip_pzTextUpper = "Choose a player, enemy or imported skin";
     itemOptionsPlayerBoolShowPlayerNames.tooltip_pzTextUpper = "Display player's name";
     itemOptionsPlayerBoolShowPlayerNames.tooltip_pzTextLower = "over crosshair";
     itemOptionsPlayerShowWeapons.tooltip_pzTextUpper = "Display player's weapon";
@@ -2324,7 +2336,6 @@ void SetupOptionsMenu(void)
     itemOptionsPlayerSkill.m_nFocus = gSkill % ARRAY_SSIZE(pzPlayerSkillStrings);
     itemOptionsPlayerTeamPreference.m_nFocus = gPlayerTeamPreference % ARRAY_SSIZE(pzPlayerTeamPreferenceStrings);
     itemOptionsPlayerColorPreference.m_nFocus = gPlayerColorPreference % ARRAY_SSIZE(pzPlayerColorPreferenceStrings);
-    itemOptionsPlayerModel.at20 = gPlayerModel;
     itemOptionsPlayerBoolShowPlayerNames.at20 = gShowPlayerNames;
     itemOptionsPlayerShowWeapons.m_nFocus = gShowWeapon;
     itemOptionsPlayerTeamsScoreStyle.at20 = gTeamsScoreStyle;
@@ -4069,10 +4080,10 @@ void UpdatePlayerColorPreference(CGameMenuItemZCycle *pItem)
         netBroadcastPlayerInfoUpdate(myconnectindex);
 }
 
-void UpdatePlayerModel(CGameMenuItemZBool *pItem)
+void UpdatePlayerModel(int model)
 {
     NNB_SelectSkin(0);
-    gPlayerModel = pItem->at20;
+    gPlayerModel = model;
     if ((numplayers > 1) || (gGameOptions.nGameType != kGameTypeSinglePlayer)) // if multiplayer session is active
         netBroadcastPlayerInfoUpdate(myconnectindex);
 }

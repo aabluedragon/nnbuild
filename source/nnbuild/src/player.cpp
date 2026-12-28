@@ -31,6 +31,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "sounds.h"
 #include "nnbjs.h"
 #include "nnbfire.h"
+#include "nnbskin.h"
 #include "nnbtickinput.h"
 #include "nnbspawn_eduke.h"
 #include "nnbzeroping.h"
@@ -61,43 +62,44 @@ const char *g_playerSkinNames[MAXPLAYERSKINS] = {
     "Lo Wang", "Shelly"
 };
 
-// Ion Fury: its own enemies, from its scripts (scripts/names.con, enemies.con).
-// The same skin numbers go over the network; in Ion Fury they name these. The
-// player herself is Shelly (0); Lo Wang (8) needs the Shadow Warrior data, as
-// in Duke; 9 (Shelly as a skin) means nothing here.
-enum
-{
-    FURY_A_CULTIST = 12096,
-    FURY_A_SHOTGUNNER = 11796,
-    FURY_A_GREATER = 12288,
-    FURY_A_DEACON = 11450,
-};
-
-static const char *const g_furySkinNames[MAXPLAYERSKINS] = {
+// The player options packet carries a game-local, stable number. Slots
+// 8 and 9 are reserved for the existing crossplay profiles. Reusing the
+// Duke names or actions in NAM/WWII GI can even select a tank or scenery.
+static char const *const g_furySkinNames[MAXPLAYERSKINS] = {
     "Shelly", "Cultist", "Shotgunner", "Greater Cultist", "Deacon",
-    "", "", "", "Lo Wang", ""
+    "Wenteko", "Mutant", "GDF Mutant", "Lo Wang", ""
+};
+static char const *const g_namSkinNames[MAXPLAYERSKINS] = {
+    "Marine", "Rifleman", "Guerrilla", "", "", "", "", "", "Lo Wang", "Shelly"
+};
+static char const *const g_ww2SkinNames[MAXPLAYERSKINS] = {
+    "GI", "Rifleman", "Officer", "Captain", "SS Trooper", "SS Officer", "", "", "Lo Wang", "Shelly"
 };
 
 const char *P_SkinName(int32_t skin)
 {
     if ((unsigned)skin >= MAXPLAYERSKINS)
         skin = 0;
+    if (WW2GI) return g_ww2SkinNames[skin];
+    if (NAM || NAPALM) return g_namSkinNames[skin];
     return FURY ? g_furySkinNames[skin] : g_playerSkinNames[skin];
 }
 
-// Which stock enemy each skin is drawn as. Assault Captain shares the Assault
-// Trooper's art (in Duke it's a palette variant), so it reuses LIZTROOP.
 int32_t P_SkinBaseTile(int32_t skin)
 {
+    if (skin < 1 || skin > 7) return -1;
     if (FURY)
     {
-        switch (skin)
-        {
-            case 1: return FURY_A_CULTIST;
-            case 2: return FURY_A_SHOTGUNNER;
-            case 3: return FURY_A_GREATER;
-            case 4: return FURY_A_DEACON;
-        }
+        static int16_t const base[] = {12096, 11796, 12288, 11450, 13350, 13600, 13720};
+        return base[skin - 1];
+    }
+    if (NAM_WW2GI || NAPALM)
+    {
+        if (skin == 1) return LIZMAN;
+        if (skin == 2) return PIGCOP;
+        if (WW2GI && skin == 3) return 2762; // GER_CAP
+        if (WW2GI && skin == 4) return 1950; // SS_TROOP
+        if (WW2GI && skin == 5) return LIZTROOP;
         return -1;
     }
 
@@ -109,7 +111,7 @@ int32_t P_SkinBaseTile(int32_t skin)
         case 4: return COMMANDER;   // Assault Commander
         case 5: return LIZMAN;      // Enforcer
         case 6: return PIGCOP;      // Pig Cop
-        case 7: return NEWBEAST;    // Alien Beast / Protozoid Slimer (Atomic+ only)
+        case 7: return NEWBEAST;    // Alien Beast (Atomic+ only)
     }
     return -1;
 }
@@ -130,9 +132,13 @@ int32_t P_SkinHasRenderableArt(int32_t skin)
     return 0;
 }
 
-int32_t P_SkinUsesPlayerPalette(int32_t skin)
+int32_t P_SkinPalette(int32_t skin, int32_t playerPalette)
 {
-    return P_SkinHasEnemySpriteArt(skin);
+    // A captain is the red palette of the trooper. Team colours take
+    // precedence where they identify friend and foe.
+    if (skin == 2 && !FURY && !NAM_WW2GI && !NAPALM && !GTFLAGS(GAMETYPE_TDM))
+        return 21;
+    return P_SkinHasEnemySpriteArt(skin) ? playerPalette : 0;
 }
 
 int32_t P_SkinIsCrossplayProfile(int32_t skin)
@@ -193,39 +199,21 @@ int32_t P_SkinIndexFromName(char const *name)
     {
         char skinName[64];
         P_NormalizeSkinName(P_SkinName(i), skinName, sizeof(skinName));
-        if (!Bstrcmp(normalized, skinName))
+        if (skinName[0] && !Bstrcmp(normalized, skinName))
             return i;
     }
 
     return -1;
 }
 
-// World-z offset from a sprite's origin down to its feet for a given tile and
-// size, using the engine's own rule (see spriteheightofsptr): tile height scaled
-// by yrepeat, the CSTAT_YCENTER bit, and - only when alsotileyofs is set - the
-// per-tile art yoffset. The skin renderer anchors to the player's z WITHOUT its
-// art yoffset (a stable ground reference; the player's own tiles carry very
-// different yoffsets between e.g. standing (small) and the flat corpse (large)),
-// but places the enemy tile WITH its yoffset so it renders as the game intends.
-int32_t P_SkinFootOffset(int32_t picnum, int32_t yrepeat, int32_t cstat, int32_t alsotileyofs)
-{
-    if ((unsigned)picnum >= MAXTILES)
-        return 0;
-
-    int32_t const hei = (tilesiz[picnum].y * yrepeat) << 2;
-    int32_t zofs = (cstat & 128) ? (hei >> 1) : 0;
-    if (alsotileyofs)
-        zofs -= picanm[picnum].yofs * yrepeat << 2;
-    return zofs;
-}
+static uint32_t availableEnemySkins;
 
 int32_t P_ValidateSkin(int32_t skin)
 {
     if (skin <= 0 || skin >= MAXPLAYERSKINS)
         return 0;
 
-    // Ion Fury: only the skins it has (its enemies, and Lo Wang).
-    if (FURY && !g_furySkinNames[skin][0])
+    if (!P_SkinName(skin)[0])
         return 0;
 
     if (P_SkinIsCrossplayProfile(skin))
@@ -234,12 +222,7 @@ int32_t P_ValidateSkin(int32_t skin)
         return artCrossplayRuntimeGame() == voiceGame || artCrossplayHasForeignGameData(voiceGame) ? skin : 0;
     }
 
-    // Fall back to Duke if the art isn't there (e.g. total conversions).
-    int32_t const tile = P_SkinBaseTile(skin);
-    if ((unsigned)tile >= MAXTILES || tilesiz[tile].x == 0)
-        return 0;
-
-    return skin;
+    return (availableEnemySkins & (1u << skin)) ? skin : 0;
 }
 
 // Map APLAYER's current CON action to the equivalent frames of the enemy skin's
@@ -261,11 +244,28 @@ enum
     SKIN_STATE_PAIN,
     SKIN_STATE_DYING,
     SKIN_STATE_DEAD,
+    SKIN_STATE_DUCK_FIRE,
     SKIN_STATE_COUNT,
+    SKIN_CROUCHED_SHOT = -1, // render-only action
 };
 
 static int32_t P_SkinStateForAPlayerAction(int32_t aplayerStartFrame, int32_t aplayerNumFrames)
 {
+    if (aplayerStartFrame == SKIN_CROUCHED_SHOT) return SKIN_STATE_DUCK_FIRE;
+    if (WW2GI)
+    {
+        switch (aplayerStartFrame)
+        {
+            case 8: case 40: case 375:     return SKIN_STATE_WALK;
+            case 39: case 71:              return SKIN_STATE_WALKBACK;
+            case 675:                      return SKIN_STATE_ATTACK;
+            case 72: case 88: case 2270:   return SKIN_STATE_JUMP;
+            case 96: case 419:             return SKIN_STATE_DUCK;
+            case 106: return aplayerNumFrames <= 1 ? SKIN_STATE_PAIN : SKIN_STATE_DYING;
+            case 113: return SKIN_STATE_DEAD;
+            default: return SKIN_STATE_STAND;
+        }
+    }
     // Ion Fury's player actions (scripts/player.con: PLAYER_STAND, ...; two
     // sets of them, which differ in a few start frames).
     if (FURY)
@@ -273,7 +273,7 @@ static int32_t P_SkinStateForAPlayerAction(int32_t aplayerStartFrame, int32_t ap
         switch (aplayerStartFrame)
         {
             case 15:  case 135:            return SKIN_STATE_WALK;      // PLAYER_WALK/RUN, PLAYER_SWIMMING
-            case 105:                      return SKIN_STATE_WALK;      // PLAYER_LADDER_CLIMB
+            case 105: case 110: return aplayerNumFrames > 1 ? SKIN_STATE_WALK : SKIN_STATE_STAND;      // PLAYER_LADDER_CLIMB
             case 85:  case 90:             return SKIN_STATE_ATTACK;    // PLAYER_BATON, PLAYER_BATON_JAB
             case 40:  case 45:  case 55:   return SKIN_STATE_JUMP;      // PLAYER_JUMP, PLAYER_FALL
             case 60:                       return SKIN_STATE_DUCK;      // PLAYER_CROUCH(_WALK/_RUN)
@@ -289,7 +289,7 @@ static int32_t P_SkinStateForAPlayerAction(int32_t aplayerStartFrame, int32_t ap
         case 20:  case 375:            return SKIN_STATE_WALK;      // PWALK/PRUN/PFROZEN, PSWIMMING
         case 45:                       return SKIN_STATE_WALKBACK;  // PWALKBACK/PRUNBACK
         case 40:                       return SKIN_STATE_ATTACK;    // PAKICKING
-        case 15:  case 50:  case 65:   return SKIN_STATE_JUMP;      // PJPHOUVER/PJUMPING/PFALLING
+        case 15: case 50: case 65: case 2270: return SKIN_STATE_JUMP;      // PJPHOUVER/PJUMPING/PFALLING
         case 86:                       return SKIN_STATE_DUCK;      // PDUCKING/PCRAWLING
         case 106:                      return (aplayerNumFrames <= 1) ? SKIN_STATE_PAIN : SKIN_STATE_DYING;
         case 113:                      return SKIN_STATE_DEAD;      // PLYINGDEAD/PEXPLODEAD
@@ -297,64 +297,112 @@ static int32_t P_SkinStateForAPlayerAction(int32_t aplayerStartFrame, int32_t ap
     }
 }
 
-static void P_GetSkinStateFrame(int32_t skin, int32_t state, int32_t *startFrame, int32_t *numFrames, int32_t *viewType)
+// Offsets from the actor tile. Most use five views mirrored into eight,
+// while WWII GI also has true eight-view actions. Negative offsets are
+// valid (e.g. the captain's kneeling and death sequences precede him).
+struct SkinFrames
 {
-    struct frameinfo { int16_t start, frames, viewtype; };
+    int16_t offset;
+    uint8_t frames, views;
+};
 
-    // [skin][state]. Enemies without a distinct action for a state reuse the
-    // nearest sensible one (floaters have no jump/duck -> roam/stand; enemies
-    // with no flinch -> the first dying frame as a brief wince).
-    static const frameinfo tbl[MAXPLAYERSKINS][SKIN_STATE_COUNT] =
-    {
-        {},  // 0 = Duke (never skinned)
-        // 1 Assault Trooper (LIZTROOP)
-        { {0,1,5}, {0,4,5}, {15,4,5}, {35,1,5}, {40,1,5}, {64,1,5}, {50,1,1}, {50,5,1}, {54,1,1} },
-        // 2 Assault Captain (shares LIZTROOP art)
-        { {0,1,5}, {0,4,5}, {15,4,5}, {35,1,5}, {40,1,5}, {64,1,5}, {50,1,1}, {50,5,1}, {54,1,1} },
-        // 3 Octabrain (OCTABRAIN, floating)
-        { {0,1,5}, {0,3,5}, {0,3,5}, {20,1,5}, {0,3,5}, {0,1,5}, {30,1,1}, {30,8,1}, {38,1,1} },
-        // 4 Assault Commander (COMMANDER, floating; no flinch -> first dying frame)
-        { {0,1,5}, {0,3,5}, {0,3,5}, {20,1,5}, {0,3,5}, {0,1,5}, {30,1,1}, {30,8,1}, {38,1,1} },
-        // 5 Enforcer (LIZMAN; no flinch/duck -> first dying frame / stand)
-        { {0,1,5}, {0,4,5}, {0,4,5}, {70,2,5}, {45,3,5}, {0,1,5}, {60,1,1}, {60,6,1}, {65,1,1} },
-        // 6 Pig Cop (PIGCOP; no jump -> walk). Duck/crawl: the second frame of
-        // its dive (45), the one lying flat on the ground (40 is half-way down).
-        { {30,1,5}, {0,4,5}, {0,4,5}, {30,2,5}, {0,4,5}, {45,1,5}, {55,1,1}, {55,5,1}, {60,1,1} },
-        // 7 Alien Beast (NEWBEAST; walk starts at tile 10; no duck -> stand)
-        { {10,1,5}, {10,4,5}, {10,4,5}, {30,3,5}, {80,2,5}, {10,1,5}, {71,1,1}, {72,8,1}, {79,1,1} },
-    };
+struct SkinActions
+{
+    SkinFrames stand, walk, attack, jump, crouch, pain, dying, dead, crouchFire;
+};
 
-    // Ion Fury's enemies, from scripts/enemies.con (AC_CULTIST_*: the
-    // Shotgunner uses the Cultist's actions; AC_GREATER_*; AC_DEACON_*: a
-    // floating machine with one frame for each way it moves).
-    static const frameinfo fury[5][SKIN_STATE_COUNT] =
-    {
+static SkinFrames P_SkinFrames(int skin, int state)
+{
+    static SkinActions const duke[] = {
+        {}, // unused
+        // Trooper and Captain
+        {{0,1,5}, {0,4,5}, {35,1,5}, {40,1,5}, {64,1,5}, {50,1,1}, {50,5,1}, {54,1,1}, {64,2,5}},
         {},
-        // 1 Cultist: idle 64, walk 0x4, dodge 32x4, shoot 64x3, crouch 96, hit 126, dying 126x8, dead 131
-        { {64,1,5}, {0,4,5}, {0,4,5}, {64,3,5}, {32,4,5}, {96,1,5}, {126,1,1}, {126,8,1}, {131,1,1} },
-        // 2 Shotgunner: the Cultist's actions on its own art
-        { {64,1,5}, {0,4,5}, {0,4,5}, {64,3,5}, {32,4,5}, {96,1,5}, {126,1,1}, {126,8,1}, {131,1,1} },
-        // 3 Greater Cultist: idle 64, walk 0x4, dodge 32x4, shoot 64x3, crouch 96, hit 132, dying 132x7, dead 138
-        { {64,1,5}, {0,4,5}, {0,4,5}, {64,3,5}, {32,4,5}, {96,1,5}, {132,1,1}, {132,7,1}, {138,1,1} },
-        // 4 Deacon: base 0, forward 5, back 10, shoot 25x4, shocked 45, dying 58x5
-        { {0,1,5}, {5,1,5}, {10,1,5}, {25,4,5}, {0,1,5}, {0,1,5}, {45,1,5}, {58,5,1}, {62,1,1} },
+        // Octabrain and Commander end their deaths on an invisible tile.
+        // Keep the last fallen frame until the corpse is removed.
+        {{0,1,5}, {0,3,5}, {20,1,5}, {0,3,5}, {}, {30,1,1}, {30,6,1}, {35,1,1}, {}},
+        {{0,1,5}, {0,3,5}, {20,1,5}, {0,3,5}, {}, {30,1,1}, {30,8,1}, {37,1,1}, {}},
+        // Enforcer, Pig Cop and Atomic's Alien Beast
+        {{0,1,5}, {0,4,5}, {70,2,5}, {45,3,5}, {}, {60,1,1}, {60,6,1}, {65,1,1}, {}},
+        {{30,1,5}, {0,4,5}, {30,2,5}, {0,4,5}, {45,1,5}, {55,1,1}, {55,5,1}, {60,1,1}, {45,2,5}},
+        {{0,1,5}, {10,4,5}, {30,3,5}, {80,2,5}, {}, {71,1,1}, {72,8,1}, {79,1,1}, {}},
+    };
+    static SkinActions const fury[] = {
+        {},
+        // Cultist and Shotgunner share the same actions.
+        {{64,1,5}, {0,4,5}, {64,3,5}, {32,4,5}, {96,1,5}, {126,1,1}, {126,6,1}, {131,1,1}, {96,3,5}},
+        {},
+        // Greater Cultist, Deacon, Wenteko, Mutant and GDF Mutant
+        {{64,1,5}, {0,4,5}, {64,3,5}, {32,4,5}, {96,1,5}, {132,1,1}, {132,7,1}, {138,1,1}, {96,3,5}},
+        {{0,1,5}, {5,1,5}, {25,4,5}, {0,1,5}, {}, {45,1,5}, {58,5,1}, {62,1,1}, {}},
+        {{0,1,5}, {10,6,5}, {45,5,5}, {155,4,5}, {}, {115,1,5}, {142,7,1}, {148,1,1}, {}},
+        {{0,1,5}, {0,4,5}, {55,5,5}, {5,1,5}, {}, {102,1,1}, {102,6,1}, {107,1,1}, {}},
+        {{0,1,5}, {0,5,5}, {30,6,5}, {5,1,5}, {}, {81,1,1}, {81,7,1}, {87,1,1}, {}},
+    };
+    static SkinActions const nam[] = {
+        {},
+        // The olive rifleman's kneeling shots are on the sniper actor.
+        {{70,1,5}, {0,4,5}, {70,2,5}, {5,1,5}, {-405,1,5}, {60,1,1}, {60,6,1}, {65,1,1}, {-405,2,5}},
+        {{30,1,5}, {0,4,5}, {30,2,5}, {5,1,5}, {20,1,5}, {55,1,1}, {55,5,1}, {60,1,1}, {20,2,5}},
+    };
+    static SkinActions const ww2[] = {
+        {},
+        {{70,1,5}, {2,4,5}, {70,2,5}, {7,1,5}, {30,1,8}, {60,1,1}, {60,6,1}, {65,1,1}, {38,1,8}},
+        {{32,1,5}, {2,4,5}, {32,2,5}, {7,1,5}, {}, {55,1,1}, {55,5,1}, {60,1,1}, {}},
+        {{33,1,8}, {1,4,8}, {33,2,8}, {9,1,8}, {-661,1,8}, {-79,1,1}, {-79,6,1}, {-74,1,1}, {-653,1,8}},
+        {{21,1,5}, {1,4,5}, {26,1,5}, {6,1,5}, {}, {31,1,1}, {31,5,1}, {36,1,1}, {}},
+        {{21,1,5}, {1,4,5}, {26,1,5}, {6,1,5}, {}, {-7,1,1}, {-7,5,1}, {-2,1,1}, {}},
     };
 
-    if ((unsigned)skin >= MAXPLAYERSKINS || skin <= 0 || !P_SkinHasEnemySpriteArt(skin))
-        skin = 1;
-    if ((unsigned)state >= SKIN_STATE_COUNT)
-        state = SKIN_STATE_STAND;
-
-    frameinfo const f = FURY ? fury[skin < 5 ? skin : 1][state] : tbl[skin][state];
-    *startFrame = f.start;
-    *numFrames  = f.frames;
-    *viewType   = f.viewtype;
+    if (!P_SkinHasEnemySpriteArt(skin)) return {};
+    SkinActions const &actions = WW2GI ? ww2[skin] : (NAM || NAPALM) ? nam[skin] :
+                                 (FURY ? fury : duke)[skin == 2 ? 1 : skin];
+    switch (state)
+    {
+        case SKIN_STATE_WALKBACK:
+            if (FURY && skin == 4) return {10,1,5};
+            fallthrough__;
+        case SKIN_STATE_WALK:       return actions.walk;
+        case SKIN_STATE_ATTACK:     return actions.attack;
+        case SKIN_STATE_JUMP:       return actions.jump;
+        case SKIN_STATE_DUCK:       return actions.crouch.frames ? actions.crouch : actions.stand;
+        case SKIN_STATE_DUCK_FIRE:  return actions.crouchFire.frames ? actions.crouchFire : actions.attack;
+        case SKIN_STATE_PAIN:       return actions.pain;
+        case SKIN_STATE_DYING:      return actions.dying;
+        case SKIN_STATE_DEAD:       return actions.dead;
+        default:                    return actions.stand;
+    }
 }
 
-void P_GetSkinFrame(int32_t skin, int32_t aplayerStartFrame, int32_t aplayerNumFrames,
-                    int32_t *startFrame, int32_t *numFrames, int32_t *viewType)
+bool P_SkinArtAvailable(int skin, bool foreign)
 {
-    P_GetSkinStateFrame(skin, P_SkinStateForAPlayerAction(aplayerStartFrame, aplayerNumFrames), startFrame, numFrames, viewType);
+    auto has = [foreign](int tile) {
+        return foreign ? artCrossplayHasSkinTile(ART_CROSSPLAY_GAME_DUKE, tile) : NNB_SkinArt(tile);
+    };
+    if (skin == 0) return has(APLAYER);
+    int const base = P_SkinBaseTile(skin);
+    if (base < 0) return false;
+    // Some views of a muzzle flash or hover are intentionally absent.
+    // Require every front frame, movement directions and a final corpse.
+    for (int state = 0; state < SKIN_STATE_COUNT; ++state)
+    {
+        auto const f = P_SkinFrames(skin, state);
+        if (!f.frames || !f.views) return false;
+        for (int n = 0; n < f.frames; ++n)
+            if (!has(base + f.offset + n * f.views)) return false;
+        if (state == SKIN_STATE_STAND || state == SKIN_STATE_WALK)
+            for (int side = 1; side < f.views; ++side)
+                if (!has(base + f.offset + side)) return false;
+    }
+    return true;
+}
+
+void P_InitEnemySkins()
+{
+    availableEnemySkins = 0;
+    for (int skin = 1; skin < MAXPLAYERSKINS; ++skin)
+        if (P_SkinArtAvailable(skin, false))
+            availableEnemySkins |= 1u << skin;
 }
 
 static int32_t P_LoWangSourceTile(int32_t state, int32_t curframe, int32_t direction)
@@ -381,6 +429,7 @@ static int32_t P_LoWangSourceTile(int32_t state, int32_t curframe, int32_t direc
         { PLAYER_NINJA_DIE,      1, 0 },  // pain
         { PLAYER_NINJA_DIE,      9, 0 },  // dying
         { PLAYER_NINJA_DIE + 8,  1, 0 },  // dead
+        { PLAYER_NINJA_SHOOT_R0, 1, 1 },  // fire low
     };
 
     if ((unsigned)state >= SKIN_STATE_COUNT)
@@ -409,48 +458,29 @@ int32_t P_SkinRenderTile(int32_t skin, int32_t aplayerStartFrame, int32_t aplaye
 {
     if (P_SkinHasEnemySpriteArt(skin))
     {
-        int32_t const state = P_SkinStateForAPlayerAction(aplayerStartFrame, aplayerNumFrames);
-        int32_t skinStart, skinFrames, skinViewtype;
-        P_GetSkinStateFrame(skin, state, &skinStart, &skinFrames, &skinViewtype);
-        int32_t const skinBase = P_SkinBaseTile(skin);
-        int32_t const skinOffset = skinViewtype == 5 ? clamp(direction, 0, 4) : 0;
-        int32_t const frame = klabs(curframe) % skinFrames;
-        auto const hasArt = [](int32_t t) { return (unsigned)t < MAXTILES && tilesiz[t].x > 0; };
-
-        int32_t const tile = skinBase + skinStart + skinOffset + skinViewtype * frame;
-        if (hasArt(tile))
-            return tile;
-
-        // The game's own actions name frames it has no picture for: the
-        // Octabrain's and the Commander's float shows frames 1 and 2 from the
-        // front only, the Trooper walks backwards on two of four, and the
-        // Octabrain's and the Commander's dead frame (AOCTADEAD, ACOMMDEAD) is
-        // an empty tile. Drawn as the standing frame, a dead Octabrain stood
-        // up over its blood. So a frame without art is the last earlier frame
-        // of the same action from the same side that has some;
-        for (int32_t f = frame - 1; f >= 0; --f)
-            if (hasArt(skinBase + skinStart + skinOffset + skinViewtype * f))
-                return skinBase + skinStart + skinOffset + skinViewtype * f;
-
-        // a corpse without art is the last picture of the dying that has one
-        // (lying on the ground);
-        if (state == SKIN_STATE_DEAD)
+        int const state = P_SkinStateForAPlayerAction(aplayerStartFrame, aplayerNumFrames);
+        auto const action = P_SkinFrames(skin, state);
+        int const base = P_SkinBaseTile(skin);
+        auto const tileAt = [=](SkinFrames const &f, int n) {
+            int const t = base + f.offset + clamp(direction, 0, f.views - 1) + n * f.views;
+            if (artCrossplayRuntimeGame() == ART_CROSSPLAY_GAME_SW)
+                return (int)artCrossplayLoadForeignGameTile(ART_CROSSPLAY_GAME_DUKE, t);
+            return NNB_SkinArt(t) ? t : -1;
+        };
+        // Negative frame counters run backwards within the walking set.
+        // Match the endpoints of different length deaths without looping.
+        int frame = ((curframe % action.frames) + action.frames) % action.frames;
+        if (state == SKIN_STATE_DYING && aplayerNumFrames > 1)
+            frame = clamp(curframe, 0, aplayerNumFrames - 1) * (action.frames - 1) / (aplayerNumFrames - 1);
+        // Some hovering and firing actions only have additional frames from
+        // the front. Keep the correct facing, including while firing low.
+        for (; frame >= 0; --frame)
         {
-            int32_t dyStart, dyFrames, dyViewtype;
-            P_GetSkinStateFrame(skin, SKIN_STATE_DYING, &dyStart, &dyFrames, &dyViewtype);
-            int32_t const dyOffset = dyViewtype == 5 ? clamp(direction, 0, 4) : 0;
-            for (int32_t f = dyFrames - 1; f >= 0; --f)
-                if (hasArt(skinBase + dyStart + dyOffset + dyViewtype * f))
-                    return skinBase + dyStart + dyOffset + dyViewtype * f;
+            int const tile = tileAt(action, frame);
+            if (tile >= 0) return tile;
         }
-
-        // and a firing frame with no art from behind (an enemy faces whoever
-        // it shoots: the Trooper's and the Pig Cop's were drawn from the front
-        // and the sides only) is the standing frame from the same side.
-        int32_t standStart, standFrames, standViewtype;
-        P_GetSkinStateFrame(skin, SKIN_STATE_STAND, &standStart, &standFrames, &standViewtype);
-        int32_t const stand = skinBase + standStart + (standViewtype == 5 ? clamp(direction, 0, 4) : 0);
-        return hasArt(stand) ? stand : skinBase + standStart;
+        auto const idle = P_SkinFrames(skin, state == SKIN_STATE_DUCK_FIRE ? SKIN_STATE_DUCK : SKIN_STATE_STAND);
+        return tileAt(idle, 0);
     }
 
     if (skin == 8)
@@ -466,19 +496,13 @@ int32_t P_SkinRenderTile(int32_t skin, int32_t aplayerStartFrame, int32_t aplaye
 // The player's walking action (for the menu's picture of a skin).
 int32_t P_SkinWalkAction(void)
 {
-    return FURY ? 15 : 20;
+    return FURY ? 15 : WW2GI ? 8 : 20;
 }
 
 // The player's action lying dead (PLYINGDEAD; Ion Fury's PLAYER_DEAD).
-int32_t P_SkinDeadAction(void)
+static int32_t P_SkinDeadAction(void)
 {
     return FURY ? 176 : 113;
-}
-
-// Whether the player's action is lying dead (the body rests on the floor).
-int32_t P_SkinActionIsDead(int32_t aplayerStartFrame)
-{
-    return aplayerStartFrame == P_SkinDeadAction();
 }
 
 // The player's sprite has no action for firing a weapon (Duke's APLAYER
@@ -487,7 +511,7 @@ int32_t P_SkinActionIsDead(int32_t aplayerStartFrame)
 // goes through its firing (kickback_pic counts on from the shot) and the
 // player stands or walks, the skin is drawn with its attack frames: the
 // action's start frame and the frame in it, in place of <*start>, <*frame>.
-void P_SkinFiringAction(DukePlayer_t const *ps, int32_t *start, int32_t *numFrames, int32_t *frame)
+static void P_SkinFiringAction(DukePlayer_t const *ps, int32_t *start, int32_t *numFrames, int32_t *frame)
 {
     if (!ps || ps->kickback_pic == 0 || ps->curr_weapon == KNEE_WEAPON || (unsigned)ps->i >= MAXSPRITES || sprite[ps->i].extra <= 0)
         return;
@@ -496,28 +520,124 @@ void P_SkinFiringAction(DukePlayer_t const *ps, int32_t *start, int32_t *numFram
         case SKIN_STATE_STAND:
         case SKIN_STATE_WALK:
         case SKIN_STATE_WALKBACK:
-            *start = FURY ? 85 : 40;          // PLAYER_BATON, PAKICKING: the attack state
+        case SKIN_STATE_DUCK:
+            *start = P_SkinStateForAPlayerAction(*start, *numFrames) == SKIN_STATE_DUCK
+                ? SKIN_CROUCHED_SHOT : FURY ? 85 : WW2GI ? 675 : 40;
             *numFrames = 2;
-            *frame = ps->kickback_pic >> 2;   // a frame of the attack every four tics
+            *frame = (ps->kickback_pic + 3) >> 2; // show the muzzle immediately
             break;
         default:
             break;
     }
 }
 
-int32_t P_SkinReferenceTile(int32_t skin)
+static int32_t P_SkinReferenceTile(int32_t skin)
 {
     if (P_SkinHasEnemySpriteArt(skin))
     {
-        int32_t rs, rf, rv;
-        P_GetSkinFrame(skin, 0, 1, &rs, &rf, &rv);
-        return P_SkinBaseTile(skin) + rs;
+        return P_SkinBaseTile(skin) + P_SkinFrames(skin, SKIN_STATE_STAND).offset;
     }
 
     if (skin == 8)
         return artCrossplayLoadForeignGameTile(ART_CROSSPLAY_GAME_SW, (int16_t)P_LoWangSourceTile(SKIN_STATE_STAND, 0, 0));
 
     return -1;
+}
+
+// Draw only the temporary sprite. Keep a single standing scale during the
+// animation and the same floor anchor before and after respawn.
+static bool P_DrawEnemySkin(tspriteptr_t t, int slot, int skin, int start, int count, int frame, int rotation, int floorZ, int palette, bool grounded)
+{
+    using Pose = NNB_SkinPose;
+    static constexpr Pose poses[] = {Pose::Stand, Pose::Run, Pose::Run, Pose::Fire, Pose::Jump,
+        Pose::Crouch, Pose::Pain, Pose::Dying, Pose::Dead, Pose::CrouchFire};
+    static_assert(ARRAY_SIZE(poses) == SKIN_STATE_COUNT, "skin actions");
+    int const state = P_SkinStateForAPlayerAction(start, count);
+    auto const pose = poses[state];
+    int const views = skin == 8 ? (state >= SKIN_STATE_PAIN && state <= SKIN_STATE_DEAD ? 1 : 5)
+                                : P_SkinFrames(skin, state).views;
+    bool const flip = views == 5 && rotation > 4;
+    int const tile = P_SkinRenderTile(skin, start, count, frame, flip ? 8 - rotation : rotation);
+    int const ref = P_SkinReferenceTile(skin);
+    // Shelly's standing art is APLAYER+5. Tile 1405 itself is a short
+    // placeholder which would shrink every enemy to about half height.
+    int const player = APLAYER + (FURY ? 5 : 0);
+    if (!NNB_SkinArt(tile) || !NNB_SkinArt(ref) || !NNB_SkinArt(player)) return false;
+    int const height = tilesiz[player].y;
+    int const xr = t->xrepeat * height / tilesiz[ref].y;
+    int yr = t->yrepeat * height / tilesiz[ref].y;
+    if (pose == Pose::Crouch || pose == Pose::CrouchFire)
+        yr = min(yr, t->yrepeat * height * 4 / (5 * tilesiz[tile].y));
+    int foot = t->z;
+    if (t->cstat & CSTAT_SPRITE_YCENTER) foot += tilesiz[t->picnum].y * t->yrepeat * 2;
+    // Build moves the sprite origin with the eye while ducking. The
+    // stock player compensates via yoffset, which our new frame replaces.
+    bool const inWater = (unsigned)t->sectnum < (unsigned)numsectors && sector[t->sectnum].lotag == ST_1_ABOVE_WATER;
+    if (pose == Pose::Dead || (!inWater && grounded && klabs(foot - floorZ) < (12 << 8)))
+        foot = floorZ;
+    else if (!inWater)
+        foot = min(foot, floorZ);
+    if (!NNB_PlaceEnemy(t, slot, 0, pose, tile, xr, yr, foot, flip, palette)) return false;
+    NNB_TraceEnemy(slot, P_SkinName(skin), pose, t);
+    return true;
+}
+
+void P_DrawEnemySkins(int bodies, int x, int y)
+{
+    // Do not touch simulation sprites, action counters or dispicnum. Keep
+    // the game's own shadow, overlays, detached body parts and frozen actors.
+    int first = 0;
+    while (first < MAXPLAYERS && !g_player[first].pskin) ++first;
+    if (first == MAXPLAYERS && !NNB_HaveSkinBodies()) return;
+    for (int j = 0; j < bodies && j < spritesortcnt; ++j)
+    {
+        auto *t = &tsprite[j];
+        int const owner = t->owner;
+        if ((unsigned)owner >= MAXSPRITES || !t->xrepeat || !t->yrepeat || t->pal == 1) continue;
+        auto const &s = sprite[owner];
+        bool const corpse = s.picnum == DUKELYINGDEAD;
+        int const player = corpse ? s.owner : owner;
+        int slot, skin;
+        auto const *body = corpse ? NNB_SkinBody(owner, player) : nullptr;
+        if (body)
+        {
+            // The player may have changed skin or left the match.
+            slot = body->slot;
+            skin = body->id;
+        }
+        else
+        {
+            if ((unsigned)player >= MAXSPRITES || sprite[player].picnum != APLAYER || sprite[player].owner < 0) continue;
+            slot = sprite[player].yvel;
+            if ((unsigned)slot >= MAXPLAYERS || !g_player[slot].ps || g_player[slot].ps->i != player) continue;
+            skin = NNB_PlayerSkin(slot, myconnectindex, myconnectindex == connecthead) ? 0
+                 : P_ValidateSkin(g_player[slot].pskin);
+            // A late join can first see a body in a snapshot.
+            if (corpse) NNB_RecordSkinBody(owner, player, slot, skin);
+        }
+        if (!skin || !P_SkinHasRenderableArt(skin)) continue;
+
+        int start = P_SkinDeadAction(), count = 1, frame = 0;
+        bool grounded = true;
+        int palette = t->pal;
+        if (!corpse)
+        {
+            auto const *ps = g_player[slot].ps;
+            int const action = ps->newowner > -1 ? g_tile[APLAYER].execPtr[1] : AC_ACTION_ID(actor[owner].t_data);
+            if ((unsigned)action >= (unsigned)g_scriptSize || action + ACTION_PARAM_COUNT >= g_scriptSize ||
+                apScript[action + ACTION_PARAM_COUNT] != CON_END) continue;
+            start = apScript[action + ACTION_STARTFRAME];
+            count = apScript[action + ACTION_NUMFRAMES];
+            frame = ps->newowner > -1 ? 0 : AC_CURFRAME(actor[owner].t_data);
+            P_SkinFiringAction(ps, &start, &count, &frame);
+            grounded = ps->on_ground;
+            if (palette == ps->palookup) palette = P_SkinPalette(skin, palette);
+        }
+        else if (palette == s.pal) palette = P_SkinPalette(skin, palette);
+
+        int const rotation = ((t->ang - getangle(t->x - x, t->y - y) + 1152) & 2047) >> 8;
+        P_DrawEnemySkin(t, slot, skin, start, count, frame, rotation, actor[owner].floorz, palette, grounded);
+    }
 }
 
 enum
@@ -656,9 +776,8 @@ int32_t P_SkinRemapVoice(int32_t skin, int32_t soundNum, int32_t playerDead)
 {
     int32_t pain, dying, roam, recog;
 
-    // Ion Fury's enemy skins keep Shelly's voice (their own sounds are
-    // scripted, not numbered like Duke's).
-    if (FURY && skin != 8)
+    // Only Duke numbers its enemy voices this way.
+    if ((FURY || NAM_WW2GI || NAPALM) && !P_SkinIsCrossplayProfile(skin))
         return soundNum;
 
     // Only PRED and PIG expose a full CON-remappable sound set as runtime

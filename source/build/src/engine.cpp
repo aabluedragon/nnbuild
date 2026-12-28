@@ -5646,7 +5646,7 @@ static void classicDrawSprite(int32_t snum)
 
     auto tsprflags = tspr->clipdist;
 
-    if (!(tsprflags & TSPR_FLAGS_SLAB))
+    if (!(tsprflags & (TSPR_FLAGS_SLAB | TSPR_FLAGS_NO_AUTOANIM)))
         tileUpdatePicnum(&tspr->picnum, spritenum+32768);
 
     if (!(cstat&2) && alpha > 0.0f)

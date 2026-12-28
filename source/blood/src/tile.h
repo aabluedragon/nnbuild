@@ -44,6 +44,7 @@ enum SurfaceType {
     kSurfMax
 };
 
+extern bool gBloodShareware;
 extern char surfType[kMaxTiles];
 extern signed char tileShade[kMaxTiles];
 extern short voxelIndex[kMaxTiles];

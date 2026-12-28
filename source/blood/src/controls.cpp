@@ -231,6 +231,9 @@ static void ctrlTestAids(GINPUT &input)
         // How far the tick has got, as a frame drawn now would have it
         // (viewDrawScreen): 65536 when the next input is due.
         int const nFrac = gViewInterpolate ? ClipRange(((totalclock-gNetFifoClock)+kTicsPerFrame).toScale16()/kTicsPerFrame, 0, 65536) : 65536;
+        // A late joiner can spawn closer to the observer than the
+        // selected player while exercising a skin change.
+        static int const testSlot = getenv("NNB_TESTFACE_SLOT") ? atoi(getenv("NNB_TESTFACE_SLOT")) : -1;
         bool const bDrawn = testFace == 2;
         int x = gMe->pSprite->x, y = gMe->pSprite->y;
         if (bDrawn)
@@ -238,6 +241,7 @@ static void ctrlTestAids(GINPUT &input)
         int nBestDist = INT32_MAX, nBestX = 0, nBestY = 0;
         for (int p = connecthead; p >= 0; p = connectpoint2[p])
         {
+            if (testSlot >= 0 && p != testSlot) continue;
             PLAYER const *const pOther = &gPlayer[p];
             if (p == myconnectindex || !pOther->pSprite || !pOther->pXSprite || pOther->pXSprite->health == 0
                 || pOther->pSprite->statnum != kStatDude || (pOther->pSprite->cstat & CSTAT_SPRITE_INVISIBLE))
@@ -787,8 +791,9 @@ void ctrlGetInput(void)
     else
         input.q16turn = fix16_sadd(input.q16turn, mouseYaw);
 
+    fix16_t const mouseLook = gMouseAim ? NNB_MouseFixed(gMouseAimingFlipped ? info.mousey : -info.mousey, 128) : 0;
     if (gMouseAim)
-        input.q16mlook = fix16_sadd(input.q16mlook, NNB_MouseFixed(gMouseAimingFlipped ? info.mousey : -info.mousey, 128));
+        input.q16mlook = fix16_sadd(input.q16mlook, mouseLook);
     else
         input.forward -= info.mousey;
 
@@ -901,7 +906,7 @@ void ctrlGetInput(void)
         }
         gViewLook = fix16_clamp(gViewLook+(input.q16mlook << 3), F16(downAngle), F16(upAngle));
         if (numplayers > 1)
-            viewRecordAimInput(beforeYaw, beforeLook, gViewAngle, gViewLook, mouseYaw);
+            viewRecordAimInput(beforeYaw, beforeLook, gViewAngle, gViewLook, mouseYaw, 8 * mouseLook);
     }
 }
 

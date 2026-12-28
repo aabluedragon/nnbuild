@@ -148,8 +148,13 @@ Use the default browser frame limit. Pass `--strafe` to `web_look.py` to
 hold D and aim left, then A and aim right. This sends 28 counts per second
 through the locked canvas's mousemove handler. It checks for pauses,
 reversals and uneven turn speed between reports. Use `--circle` for the
-faster touch-look sweep with W held as well. Both compare camera positions
-and angles with display refresh timestamps and verify that the sweeps cancel.
+faster touch-look sweep with W held as well. Use `--sweep` to run the same
+movement with a pointer-locked mouse delivering 1350 counts per second
+in 125 Hz batches. Its position check uses the mean turn rate to account
+for the curvature of a steady circle. The 90th percentile must be within
+two map units of that path. The original, slower tests retain their
+straight-line checks. All three compare camera positions and angles with
+display refresh timestamps and verify that the sweeps cancel.
 
 ## Blood, Redneck Rampage and PowerSlave
 

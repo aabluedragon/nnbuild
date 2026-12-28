@@ -67,6 +67,9 @@
     <ClCompile Include="..\..\source\sw\src\game.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\source\sw\src\playerskins.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\source\sw\src\girlninj.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

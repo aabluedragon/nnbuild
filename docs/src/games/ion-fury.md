@@ -96,10 +96,12 @@ In the in-game menu,
 **QUIT** leaves the match and the program, as Duke Nukem 3D's **QUIT GAME**
 does.
 
-**Skins:** in **Player Setup**, **Skin** lets you play as a Cultist, a
-Shotgunner, a Greater Cultist or a Deacon instead of Shelly (or as Lo Wang if
-the Shadow Warrior data is installed). The console setting is `skin`: 1
-Cultist, 2 Shotgunner, 3 Greater Cultist, 4 Deacon, 8 Lo Wang.
+In **Player Setup → Skin**, choose Shelly or one of seven
+[built-in enemies](../multiplayer/playing-online.md#skins). In the
+console, use `listskins` for choices and `skin` to select one.
+Both Ion Fury and Aftershock support Cultist (1), Shotgunner (2),
+Greater Cultist (3), Deacon (4), Wenteko (5), Mutant (6) and
+GDF Mutant (7). Lo Wang (8) needs Shadow Warrior data.
 
 **Starts:** Ion Fury's levels have one start each. In a match that is not
 cooperative, the places where the level's enemies stand become starts as

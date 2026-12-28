@@ -418,10 +418,12 @@ MenuItem playersetup_i[] =
 {
     {DefOption(KEYSC_N, "Player Name"), OPT_XS, OPT_LINE(1), 1, m_defshade, 0, MNU_EditPlayerName, NULL, NULL},
     {DefInert(0, CommPlayerName), OPT_XS + 12, OPT_LINE(2), 1, m_defshade, 0, NULL, NULL, NULL},
-    {DefSlider(sldr_playerskin, 0, "Skin"), OPT_XS, OPT_LINE(4), 1, m_defshade, 0, NULL, NULL, NULL},
-    {DefInert(0, NULL), OPT_XSIDE, OPT_LINE(4), 0, m_defshade, 0, NULL, NULL, NULL},
-    {DefOption(KEYSC_C, "Create skin"), OPT_XS, OPT_LINE(7), 1, m_defshade, 0, MNU_CreateSkin, NULL, NULL},
-    {DefOption(0, "Import skin"), OPT_XS, OPT_LINE(9), 1, m_defshade, 0, MNU_ImportSkin, NULL, NULL},
+    {DefSlider(sldr_playerskin, 0, "Skin"), OPT_XS, OPT_LINE(3), 1, m_defshade, 0, NULL, NULL, NULL},
+    {DefInert(0, NULL), OPT_XSIDE, OPT_LINE(3), 0, m_defshade, 0, NULL, NULL, NULL},
+    {DefSlider(sldr_playercolor, 0, "Color"), OPT_XS, OPT_LINE(6), 1, m_defshade, 0, NULL, NULL, NULL},
+    {DefInert(0, NULL), OPT_XSIDE - 38, OPT_LINE(6), 0, m_defshade, 0, NULL, NULL, NULL},
+    {DefOption(KEYSC_C, "Create skin"), OPT_XS, OPT_LINE(8), 1, m_defshade, 0, MNU_CreateSkin, NULL, NULL},
+    {DefOption(0, "Import skin"), OPT_XS, OPT_LINE(10), 1, m_defshade, 0, MNU_ImportSkin, NULL, NULL},
     {DefNone}
 };
 
@@ -1224,6 +1226,7 @@ MNU_DoParentalPassword(UserCall UNUSED(call), MenuItem_p UNUSED(item))
                         if (currentmenu->cursor == 0 && gs.ParentalLock == TRUE)
                         {
                             buttonsettings[btn_parental] = gs.ParentalLock = FALSE;
+                            SW_ConfigureEnemySkins();
                             if (!InMenuLevel)
                                 JS_ToggleLockouts();
                         }
@@ -3965,6 +3968,7 @@ MNU_DoButton(MenuItem_p item, SWBOOL draw)
                 if (!InMenuLevel)
                     JS_ToggleLockouts();
             }
+            SW_ConfigureEnemySkins();
             break;
 
         case btn_videofs:
@@ -4534,30 +4538,28 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
 
     case sldr_playerskin:
     {
-        bool const foreignLevel = SW_CrossplayUseDukePlayerDimensions();
-        int const skins = foreignLevel ? SW_CrossplaySkinCount() : SW_CrossplayLocalSkinCount();
-        int const custom = NNB_SkinIndex();
-        int const currentSkin = custom ? SLDR_PLAYERCOLORMAX + custom - 1
-                              : foreignLevel && !SW_CrossplaySkinIsCustom(gs.PlayerSkin) ? gs.PlayerSkin : gs.NetColor;
-
-        barwidth = skins;
-        offset = clamp<int>(currentSkin + dir, 0, skins - 1);
-
+        // A single Lo Wang choice. Colours have their own slider, so
+        // the first step always reaches an actual character.
+        int const choices = NNB_SkinChoices();
+        int const local = SW_CrossplayLocalSkinCount();
+        int const foreign = SW_CrossplayUseDukePlayerDimensions() ? SW_CrossplaySkinCount() - local : 0;
+        int const selected = NNB_SkinChoice();
+        int const currentSkin = !selected && foreign && SW_CrossplaySkinIsDuke(gs.PlayerSkin)
+                              ? choices + gs.PlayerSkin - local : selected;
+        barwidth = choices + foreign;
+        offset = clamp<int>(currentSkin + dir, 0, barwidth - 1);
         if (TEST(item->flags, mf_disabled))
             break;
-
         slidersettings[sldr_playerskin] = offset;
-
-        extra_text = (char *)(SW_CrossplaySkinIsCustom(offset)
-            ? NNB_SkinAt(offset - SLDR_PLAYERCOLORMAX + 1).label : SW_CrossplaySkinName(offset));
-        MNU_DrawString(OPT_XSIDE, item->y + OPT_YINC, extra_text, 1,
-                       (SW_CrossplaySkinIsDuke(offset) || SW_CrossplaySkinIsCustom(offset))
-                       ? 16 : PALETTE_PLAYER0 + SW_CrossplaySkinPalette(offset));
         if (dir)
-            NNB_SelectSkin(SW_CrossplaySkinIsCustom(offset) ? offset - SLDR_PLAYERCOLORMAX + 1 : 0);
-        gs.PlayerSkin = (uint8_t)offset;
-        if (offset < SLDR_PLAYERCOLORMAX)
-            gs.NetColor = slidersettings[sldr_playercolor] = offset;
+        {
+            NNB_SelectSkinChoice(offset < choices ? offset : 0);
+            gs.PlayerSkin = offset < choices ? gs.NetColor : local + offset - choices;
+        }
+
+        char const *label = !offset ? "Lo Wang" : offset < choices ? NNB_SkinChoiceLabel(offset)
+                                                                : SW_CrossplaySkinName(local + offset - choices);
+        MNU_DrawString(OPT_XSIDE, item->y + OPT_YINC, label, 1, 16);
         break;
     }
 
@@ -4573,13 +4575,10 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
         slidersettings[sldr_playercolor] = offset;
 
         extra_text = playercolors[offset];
-        MNU_DrawString(OPT_XSIDE+78, item->y, extra_text, 1, PALETTE_PLAYER0+offset);
+        MNU_DrawString(item[1].x + 78, item->y, extra_text, 1, PALETTE_PLAYER0 + offset);
         gs.NetColor = offset;
-        if (dir)
-        {
-            NNB_SelectSkin(0);
+        if (dir && !SW_CrossplaySkinIsDuke(gs.PlayerSkin))
             gs.PlayerSkin = offset;
-        }
         break;
 
     case sldr_videores:
@@ -5178,7 +5177,23 @@ MNU_DrawMenu(void)
     {
         MNU_DrawMenuContents();
         if (currentmenu == &playersetupgroup)
+        {
             MNU_DrawString(OPT_XS, 160, NNB_DropHint(true), 1, 16);
+            int pal = 0;
+            int const frame = (int)totalclock / 14;
+            int const id = NNB_LocalEnemy();
+            int tile;
+            if (id) tile = SW_EnemyPreview(id, frame, &pal);
+            else if (NNB_SkinIndex()) tile = NNB_SkinPreview(frame);
+            else if (SW_CrossplayUseDukePlayerDimensions() && SW_CrossplaySkinIsDuke(gs.PlayerSkin))
+                tile = SW_CrossplayPlayerSkinTile(gs.PlayerSkin, 1, frame, 1);
+            else
+            {
+                tile = PLAYER_NINJA_RUN_R1 + (frame & 3);
+                pal = PALETTE_PLAYER0 + gs.NetColor;
+            }
+            NNB_DrawSkinPreview(tile, pal, 264, 149, 56, 58);
+        }
         else if (currentmenu == &optiongroup || currentmenu == &inputsetupgroup)
             MNU_DrawString(OPT_XS, 191, NNB_DropHint(false), 1, 16);
     }

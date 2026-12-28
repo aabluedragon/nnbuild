@@ -158,7 +158,8 @@ ATTRIBUTE((flatten)) void timerUpdateClock(void)
     if (r_maxfps == -1 || r_maxfps > 0)
     {
         double const ms = EM_ASM_DOUBLE({ return Module['nnbFrameTime'] ? Module['nnbFrameTime']() : 0; });
-        time = NNB_BrowserClock(time, clockSlewLast, timerGetNanoTickRate(), ms);
+        static nnb_browserclock_t browserClock;
+        time = browserClock.sample(time, clockSlewLast, timerGetNanoTickRate(), ms);
     }
 #endif
 

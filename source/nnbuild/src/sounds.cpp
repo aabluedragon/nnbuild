@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "al_midi.h"
 #include "compat.h"
 #include "duke3d.h"
+#include "nnbdukevoice.h"
 #include "nnbfire.h"
 #include "nnbahead.h"   // NNBuild: the match run ahead (zero ping)
 #include "gameexec.h"
@@ -1276,9 +1277,13 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, SoundPla
         return -1;
     }
 
-    // Enemy skin: replace Duke's voice with the skin's when the speaking
-    // sprite is a skinned player.
-    if ((g_sounds[sndNum]->flags & SF_TALK) && sprite[spriteNum].picnum == APLAYER
+    // Keep the original sound ID for script queries and prediction. A
+    // custom recording takes precedence over a previously selected enemy.
+    auto const &original = *g_sounds[sndNum];
+    auto const custom = ambience || (original.flags & (SF_DTAG | SF_GLOBAL)) == SF_DTAG ? nnb_skinvoice_t{} :
+        NNB_DukeVoice(sndNum, original.flags, original.filename, FURY, spriteNum);
+    if (custom.muted) return -1;
+    if (!custom.data && (original.flags & SF_TALK) && sprite[spriteNum].picnum == APLAYER
         && (unsigned)sprite[spriteNum].yvel < MAXPLAYERS)
     {
         int32_t const skin = P_ValidateSkin(g_player[sprite[spriteNum].yvel].pskin);
@@ -1399,7 +1404,8 @@ error:
                     oldnet_predicting ? (int)g_dukePredict.cursor : (int)movefifoplc - 1, (unsigned)timerGetTicks());
     }
 
-    int const voice = FX_Play3D(snd->ptr, snd->len, loop ? FX_LOOP : FX_ONESHOT, pitch, sndang >> 4, sndist >> 6,
+    auto const clip = custom.orDefault(snd->ptr, snd->len);
+    int const voice = FX_Play3D(clip.data, clip.size, loop ? FX_LOOP : FX_ONESHOT, pitch, sndang >> 4, sndist >> 6,
         snd->priority, snd->volume, (sndNum * MAXSOUNDINSTANCES) + sndSlot);
 
     if (voice <= FX_Ok)
@@ -1512,6 +1518,9 @@ static int S_PlaySoundImpl(int num, int source, int requestedSound, SoundPlayMod
     int const pitch = S_GetPitch(num);
 
     bool const ambience = mode == SoundPlayMode::AmbientOneShot;
+    auto const custom = ambience || (ud.gm & MODE_MENU) ? nnb_skinvoice_t{} :
+        NNB_DukeVoice(num, snd->flags, snd->filename, FURY, source);
+    if (custom.muted) return -1;
     if (!FX_VoiceAvailable(snd->priority - ambience))
         return -1;
 
@@ -1529,9 +1538,10 @@ error:
     if (snd->flags & SF_TALK)
         g_dukeTalk = true;
 
+    auto const clip = custom.orDefault(snd->ptr, snd->len);
     int const voice = !ambience && (snd->flags & SF_LOOP) ? FX_Play(snd->ptr, snd->len, 0, -1, pitch, LOUDESTVOLUME, LOUDESTVOLUME,
         LOUDESTVOLUME, snd->len, snd->volume, (num * MAXSOUNDINSTANCES) + sndnum)
-        : FX_Play3D(snd->ptr, snd->len, FX_ONESHOT, pitch, 0, 255 - LOUDESTVOLUME, snd->priority, snd->volume,
+        : FX_Play3D(clip.data, clip.size, FX_ONESHOT, pitch, 0, 255 - LOUDESTVOLUME, snd->priority, snd->volume,
             (num * MAXSOUNDINSTANCES) + sndnum);
 
     if (voice <= FX_Ok)

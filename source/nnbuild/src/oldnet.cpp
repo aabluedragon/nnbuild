@@ -2964,7 +2964,10 @@ static void Net_ParsePackets_(void)
                         g_player[playerNum].ps->weaponswitch = weaponSwitch;
                         g_player[playerNum].ps->palookup = g_player[playerNum].pcolor = playerColor_getValidPal(color);
                         g_player[playerNum].pteam = team;
-                        g_player[playerNum].pskin = P_ValidateSkin(skin);
+                        // Late join can deliver the roster during sound precache,
+                        // before local ART and edition checks finish (notably Fury).
+                        // Keep the wire ID. Validate against local art at use time.
+                        g_player[playerNum].pskin = skin < MAXPLAYERSKINS ? skin : 0;
                         {
                             // NNBuild: the new colour on that player's body at once,
                             // as its own computer did (G_UpdatePlayerFromMenu), not
@@ -2974,7 +2977,7 @@ static void Net_ParsePackets_(void)
                                 sprite[body].pal = g_player[playerNum].pcolor;
                         }
 
-                        if (g_player[playerNum].pskin)
+                        if (P_ValidateSkin(g_player[playerNum].pskin))
                             LOG_F(INFO, "Player %d is using the %s skin", playerNum,
                                   P_SkinName(g_player[playerNum].pskin));
 

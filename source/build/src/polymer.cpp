@@ -1538,7 +1538,8 @@ void                polymer_drawsprite(int32_t snum)
     int const spritenum = tspr->owner;
     Bassert(spritenum < MAXSPRITES+MAXUNIQHUDID);
 
-    tileUpdatePicnum(&tspr->picnum, (unsigned)spritenum < MAXSPRITES ? spritenum+32768 : 0);
+    if (!(tsprflags & TSPR_FLAGS_NO_AUTOANIM))
+        tileUpdatePicnum(&tspr->picnum, (unsigned)spritenum < MAXSPRITES ? spritenum+32768 : 0);
 
     sec = (usectorptr_t)&sector[tspr->sectnum];
     calc_and_apply_fog(fogshade(tspr->shade, tspr->pal), sec->visibility, get_floor_fogpal((usectorptr_t)&sector[tspr->sectnum]));

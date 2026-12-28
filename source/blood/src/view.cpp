@@ -147,10 +147,11 @@ static nnb_poseaim_t poseAim;
 static nnb_drawaim_t cameraAim;
 static nnb_liveaim_t liveCameraAim;
 
-void viewRecordAimInput(fix16_t beforeYaw, fix16_t beforeLook, fix16_t yaw, fix16_t look, fix16_t mouseYaw)
+void viewRecordAimInput(fix16_t beforeYaw, fix16_t beforeLook, fix16_t yaw, fix16_t look, fix16_t mouseYaw, fix16_t mouseLook)
 {
     NNB_PredictAimInput(liveCameraAim, beforeYaw, yaw, beforeLook, look);
     liveCameraAim.mouse.add(mouseYaw);
+    liveCameraAim.tilt.add(mouseLook);
 }
 static nnb_predictease_t gBloodPredictEase;   // NNBuild: a correction of the predicted view, fading out
 
@@ -4163,7 +4164,13 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
                 s_netMotion.follow(nSprite, *pTSprite);
             pTSprite->ang = pPrevLoc->ang+mulscale16(((pTSprite->ang-pPrevLoc->ang+1024)&2047)-1024, worldSpriteRatio);
         }
-        if (!VanillaMode())
+        // Enemy appearances have already selected the camera-facing
+        // frame. Keep the normal game effects, shadows and team colours.
+        bool const skinned = (pTSprite->statnum == kStatDude || pTSprite->statnum == kStatThing)
+                          && Blood_DrawEnemySkin(pTSprite, nSprite, cX, cY);
+        if (skinned)
+            nTile = pTSprite->picnum;
+        else if (!VanillaMode())
         {
             if ((pTSprite->statnum == kStatItem) && (pTSprite->type == kItemTwoGuns) && (pTSprite->picnum == gPowerUpInfo[kPwUpTwoGuns].picnum) && gGameOptions.bQuadDamagePowerup)
                 pTSprite->picnum = nTile = 9300; // if quad damage is enabled, replace guns akimbo icon with quad damage icon from notblood.pk3/TILES099.ART
@@ -4174,7 +4181,7 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
             }
         }
         int nAnim = 0;
-        switch (picanm[nTile].extra & 7) {
+        if (!skinned) switch (picanm[nTile].extra & 7) {
             case 0:
                 //dassert(nXSprite > 0 && nXSprite < kMaxXSprites);
                 if (nXSprite <= 0 || nXSprite >= kMaxXSprites) break;
@@ -5394,7 +5401,7 @@ void viewDrawScreen(void)
                 NNB_PredictDrawGap(cameraGap, gBloodPredict.cursor, 1000. / kTicsPerSec,
                                    cX, cY, cZ, cA, q16horiz, nSectnum, !liveAim, 0,
                                    { gNetFifoTail, gMe->nSprite, body.x, body.y, body.z },
-                                   { predict.at50 - (double)predictOld.at50, predict.at54 - (double)predictOld.at54 });
+                                   { predict.at50 - (double)predictOld.at50, predict.at54 - (double)predictOld.at54, cameraRatio });
                 path.clip(cameraGap, cX, cY, cZ, nSectnum, [&](auto block) {
                     for (int p = connecthead; p >= 0; p = connectpoint2[p])
                         if (p != myconnectindex && !playerIsSpectator(p) && gPlayer[p].pSprite)
@@ -5436,7 +5443,9 @@ void viewDrawScreen(void)
                 cA = (int32_t)(((uint32_t)cA + (uint32_t)aim.pending[0]) & 0x7ffffff);
                 int64_t const target = (int64_t)q16look + 8LL * aim.pending[1];
                 q16look = (fix16_t)ClipRange(target, (int64_t)F16(-347), (int64_t)F16(289));
-                NNB_PredictLiveAim(liveCameraAim, timerGetClockSampleMs(), cA, q16look);
+                double const now = timerGetClockSampleMs();
+                NNB_PredictLiveAim(liveCameraAim, now, cA, q16look);
+                liveCameraAim.tilt.drawPitch(now, q16look, F16(-347), F16(289));
                 q16look = fix16_clamp(q16look, F16(-347), F16(289));
             }
             q16horiz = fix16_from_float(100.f * tanf(fix16_to_float(q16look) * fPI / 1024.f));

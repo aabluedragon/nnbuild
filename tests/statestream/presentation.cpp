@@ -531,6 +531,48 @@ static void testFlight()
     assert(NNB_FlightRatio(t, INT32_MIN, 0, 0, 150000, 1) == 131072);
 }
 
+static void testCameraArc()
+{
+    for (int sign : { -1, 1 })
+    {
+        nnb_cameraarc_t arc;
+        int x = 12000, y = 1000;
+        arc.draw(1, 0, { 180, -72. * sign, 32768 }, x, y, 0, 160);
+        arc.draw(2, 1, { 192, -32. * sign, 32768 }, x, y, 0, 160);
+        assert(x == 12000 && y == 1000);  // one change could be a collision
+        arc.draw(3, 2, { 200, 0, 0 }, x, y, 0, 160);
+        assert(x == 12000 && y == 1000);
+        arc.draw(3, 3, { 200, 0, 32768 }, x, y, 0, 160);
+        assert(x == 12000 && y == 1000 - 4 * sign);
+        y = 1000;
+        arc.draw(3, 3, { 200, 0, 65536 }, x, y, 0, 160);
+        assert(x == 12000 && y == 1000);
+
+        // Never bend across a wall or out of the current sector.
+        int wall = 8000, edge = 7008 - x + sign;
+        arc.draw(3, 3, { 200, 0, 32768 }, wall, y, 0, 160);
+        arc.draw(3, 3, { 200, 0, 32768 }, x, edge, 0, sign > 0 ? 160 : 14);
+        assert(wall == 8000 && y == 1000 && x == 12000 && edge == 7008 - x + sign);
+
+        // A bend smaller than half a map unit can still move the view
+        // across an integer boundary in the interpolated step.
+        auto small = arc;
+        small.draw(4, 3, { 200, 5. * sign, 16384 }, x, y, 0, 160);
+        assert(x == 12000 && y == 1000 - sign);
+        y = 1000;
+
+        for (auto step : { nnb_camerastep_t{ 0, 0, 32768 }, { 200, 0, 32768 },
+                           { 192, -36. * sign, 32768 }, { 0, 200. * sign, 32768 } })
+        {
+            auto copy = arc;
+            copy.draw(4, 3, step, x, y, 0, 160);
+            assert(x == 12000 && y == 1000);
+        }
+        arc.draw(5, 3, { 192, 36. * sign, 32768 }, x, y, 0, 160);
+        assert(x == 12000 && y == 1000);  // a skipped tick
+    }
+}
+
 static void testCameraEdge()
 {
     // At a fresh Duke spawn the movement tick has not set the cached
@@ -1386,6 +1428,131 @@ static void testCircleTurn()
     }
 }
 
+// Compare the middle frame of each triple with the line through its
+// neighbours. The movement underneath the turn is continuously interpolated,
+// even when the mouse only delivers a report every two to four pictures.
+static void testBatchedMouseTurns()
+{
+    for (int sign : {-1, 1})
+    for (int fps : {60, 75, 90, 120, 144, 165, 240})
+    for (int hz : {60, 125, 250, 1000})
+    for (bool vary : {false, true})
+    {
+        nnb_mouseturn_t mouse{};
+        int32_t input = -sign * (12 << 16), shown = input, lastStep = 0;
+        double const nominal = NNB_MouseFixed(20 * 1350, 32) / double(fps);
+        double total = 0.;
+        int samples = 0;
+        for (int i = 1; i <= 3 * fps; ++i)
+        {
+            double const seconds = (i * hz / fps) / double(hz);
+            int const counts = int(1350. * seconds + (vary ? 50. * std::sin(9. * seconds) : 0.));
+            int32_t const yaw = sign * (NNB_MouseFixed(20 * counts, 32) - (12 << 16));
+            mouse.add(yaw - input);
+            input = yaw;
+            int32_t next = input;
+            mouse.draw(i * 1000. / fps, next);
+            int32_t const step = sign * NNB_AimDifference(next, shown);
+            int32_t const held = sign * NNB_AimDifference(input, next);
+            assert(step >= 0 && held >= 0 && held <= (32 << 16));
+            if (i > fps / 2)
+            {
+                double const error = .5 * (step - lastStep) / nominal;
+                total += error * error;
+                ++samples;
+            }
+            shown = next;
+            lastStep = step;
+        }
+        assert(total < samples * .07 * .07);
+
+        // A wider buffer must never absorb a flick or move the endpoint.
+        auto flick = mouse;
+        int32_t end = input + sign * (160 << 16);
+        flick.add(end - input);
+        flick.draw(3005., end);
+        assert(!NNB_AimDifference(input + sign * (160 << 16), end));
+        end = input;
+        mouse.draw(3050., end);
+        assert(!NNB_AimDifference(input, end));
+    }
+}
+
+static void testSmoothedReports()
+{
+    // At 60 reports/s with cl_mousesmooth, half the motion arrives
+    // steadily from the previous poll and half arrives in one picture.
+    // At 120 FPS that makes the incoming steps alternate 1:3. At 240
+    // FPS the larger step is five times the size of the smaller ones.
+    for (int sign : {-1, 1})
+    for (int period : {2, 3, 4})
+    {
+        nnb_mouseturn_t mouse;
+        int32_t const advance = sign * (14 << 16);
+        int32_t input = 0, lastShown = 0;
+        double error = 0.;
+        for (int i = 1; i <= 180 * period; ++i)
+        {
+            int32_t const delta = advance / (2 * period) + (i % period == 0 ? advance / 2 : 0);
+            mouse.add(delta);
+            input += delta;
+            int32_t shown = input;
+            mouse.draw(i * 1000. / (60 * period), shown);
+            if (i > 60 * period)
+            {
+                double const speed = double(NNB_AimDifference(shown, lastShown)) * period / advance;
+                assert(speed > 0.);
+                error += std::fabs(speed - 1.);
+            }
+            lastShown = shown;
+        }
+        assert(error < .05 * 120 * period);
+    }
+}
+
+static void testMouseTilt()
+{
+    for (bool invert : {false, true})
+    for (int sign : {-1, 1})
+    {
+        int32_t const unit = 1 << 16;
+        int32_t const direction = invert ? -sign : sign;
+        nnb_tickmouse_t mouse;
+        int32_t previous = 0, pending = 0;
+        int clock = 0;
+        // A 60 Hz device on a 240 Hz display. Peek and poll alternate,
+        // with no new counts in the other three frames of each group.
+        for (int i = 1; i <= 192; ++i)
+        {
+            if (i % 4 == 0)
+                pending += sign * 64;
+            if (i % 8 == 0)
+            {
+                int32_t x = 0, y = pending;
+                mouse.sample(x, y, clock, clock+4, 4);
+                pending = 0;
+                clock += 4;
+            }
+            int32_t const target = direction * (i / 4) * unit;
+            int32_t pitch = target;
+            mouse.tilt.drawPitch(i * 1000. / 240., pitch, -50 * unit, 50 * unit, NNB_MouseFixed(pending, 64), invert);
+            assert(direction * (target - pitch) >= 0);
+            if (i > 120)
+                assert(direction * (pitch - previous) > 0);
+            previous = pitch;
+        }
+        assert(mouse.tilt.remaining > 0.);
+        int32_t pitch = direction * 50 * unit;
+        mouse.tilt.add(sign * 8 * unit);
+        mouse.tilt.drawPitch(810., pitch, -50 * unit, 50 * unit, 0, invert);
+        assert(pitch == direction * 50 * unit && !mouse.tilt.remaining);
+        pitch -= direction * unit;
+        mouse.tilt.add(-sign * unit);
+        mouse.tilt.drawPitch(815., pitch, -50 * unit, 50 * unit, 0, invert);
+        assert(pitch == direction * 49 * unit);
+    }
+}
+
 // A steady hand can move a single count every five or more pictures.
 // Check the angle on the pictures in between, not just the total turn.
 static void testSparseMouseTurns()
@@ -1457,6 +1624,24 @@ static void testSparseMouseTurns()
         }
     }
 
+    // At 57 counts/s the occasional empty 60 Hz report still falls
+    // inside a steady sweep. Shift the device clock relative to vsync.
+    {
+        nnb_mouseturn_t turn;
+        int32_t input = 0, previous = 0;
+        for (int i = 0; i <= 3 * 165; ++i)
+        {
+            int const reports = (i * 60 + 66) / 165;  // 0.4 report ahead
+            int32_t const yaw = NNB_MouseFixed(20 * (reports * 57 / 60), 32);
+            turn.add(yaw - input);
+            input = yaw;
+            int32_t shown = input;
+            turn.draw(i * 1000. / 165., shown);
+            assert(shown <= input && (i <= 165 || shown > previous));
+            previous = shown;
+        }
+    }
+
     // At 60 Hz a missed refresh can deliver two reports with the same
     // display timestamp. Keep turning through the following empty frames.
     nnb_mouseturn_t mouse{};
@@ -1484,6 +1669,20 @@ static void testSparseMouseTurns()
     assert(previous == input); // fresh start after a long frame
     frame(1208., 160 << 16);
     assert(previous == input); // flick on the very next report
+
+    // One count every four frames, followed by a missed refresh and
+    // a short frame. A long picture must not spend the entire tail.
+    mouse = {};
+    previous = input = 0;
+    for (int i = 0; i <= 80; ++i)
+        frame(7. * i, i % 4 ? 0 : count);
+    for (int ms : {7, 14, 21, 35, 37, 41})
+    {
+        int const step = frame(560. + ms, 0);
+        assert(step > 0);
+    }
+    frame(602., 0); // 1.5 * 28 ms after the final count
+    assert(previous == input);
 }
 
 static void testBrowserClock()
@@ -1491,6 +1690,7 @@ static void testBrowserClock()
     constexpr uint64_t rate = 1200000;
     for (int hz : {60, 120, 144, 240})
     {
+        nnb_browserclock_t browser;
         uint64_t last = rate;
         nnb_clockslew_t slew;
         slew.start(40000, rate);
@@ -1501,23 +1701,56 @@ static void testBrowserClock()
             uint64_t const expected = rate + i * rate / hz;
             // Alternating cheap and expensive polls within each picture.
             uint64_t const now = expected + rate / hz / (i % 2 ? 10 : 2);
-            uint64_t const sample = NNB_BrowserClock(now, last, rate, ms);
+            uint64_t const sample = browser.sample(now, last, rate, ms);
             assert(sample + 1 >= expected && sample <= expected + 1);
-            assert(NNB_BrowserClock(now + 500, sample, rate, ms) == sample);
+            assert(browser.sample(now + 500, sample, rate, ms) == sample);
             paid += slew.advance(sample - last);
             last = sample;
         }
         assert(last == 2 * rate && paid == 40000);
     }
 
+    nnb_browserclock_t browser;
     // Missing or hidden page, clock mismatch, missed refreshes, and a
     // return from the timeout partway through the next animation frame.
-    assert(NNB_BrowserClock(rate, 0, rate, 0) == rate);
-    assert(NNB_BrowserClock(rate, 0, rate, 1001.) == rate);
-    assert(NNB_BrowserClock(rate, 0, rate, 975.) == rate);
-    assert(NNB_BrowserClock(rate, rate - 100, rate, 995.) == rate - 100);
-    assert(NNB_BrowserClock(rate * 2, rate, rate, 1995.) == rate * 2 - 6000);
-    assert(NNB_BrowserClock(rate, rate + 1, rate, 995.) == rate);
+    assert(browser.sample(rate, 0, rate, 0) == rate);
+    assert(browser.sample(rate, 0, rate, 1001.) == rate);
+    assert(browser.sample(rate, 0, rate, 975.) == rate);
+    assert(browser.sample(rate, rate - 100, rate, 995.) == rate - 100);
+    assert(browser.sample(rate * 2, rate, rate, 1995.) == rate * 2 - 6000);
+    assert(browser.sample(rate, rate + 1, rate, 995.) == rate);
+
+    // A normal frame followed by a callback delivered 21 ms late. More
+    // input polls on that picture must not advance the interpolation.
+    uint64_t const ms = rate / 1000;
+    assert(browser.sample(rate, rate - 16 * ms, rate, 1000.) == rate);
+    uint64_t const late = rate + 16 * ms;
+    assert(browser.sample(late + 21 * ms, rate, rate, 1016.) == late);
+    assert(browser.sample(late + 31 * ms, late, rate, 1016.) == late);
+    uint64_t const timeout = late + 46 * ms;
+    assert(browser.sample(timeout, late, rate, 1016.) == late);
+    assert(browser.sample(timeout + ms, late, rate, 1016.) == late + ms);
+    assert(browser.sample(timeout + 2 * ms, late + ms, rate, 1048.) == late + 32 * ms);
+    assert(browser.sample(timeout + 3 * ms, late + 32 * ms, rate, 0.) == timeout + 3 * ms);
+
+    // At 30 Hz the browser can deliver every callback 14 ms after
+    // the compositor stamp. A timeout between frames must keep time
+    // moving without consuming any part of the next frame.
+    uint64_t last = 0;
+    for (int i = 0; i < 60; ++i)
+    {
+        uint64_t const frame = 2 * rate + i * (rate / 30), delivery = frame + 14 * ms;
+        double const stamp = frame * 1000. / rate;
+        auto const current = browser.sample(delivery, last, rate, stamp);
+        assert(current + 1 >= frame && current <= frame + 1);
+        last = browser.sample(delivery + 29 * ms, current, rate, stamp);
+        assert(last > current && last < frame + rate / 30);
+    }
+    assert(browser.sample(5 * rate, last, rate, 3967.) == 5 * rate);
+    // Both callbacks are late on resume. The first is stale, but the
+    // second timestamp has advanced and can be used again.
+    assert(browser.sample(5 * rate + 28 * ms, 5 * rate, rate, 5000.) == 5 * rate + 28 * ms);
+    assert(browser.sample(5 * rate + 61 * ms, 5 * rate + 28 * ms, rate, 5033.) == 5 * rate + 33 * ms);
 }
 
 static void testClockSlew()
@@ -2100,6 +2333,7 @@ int main()
     testAimDuringBurst();
     testAimBetweenFrames();
     testBloodMovementAim();
+    testCameraArc();
     testCameraEdge();
     testPlayerContact();
     testCameraContact();
@@ -2111,6 +2345,9 @@ int main()
     testMousePreview();
     testSparseMouseTurns();
     testCircleTurn();
+    testBatchedMouseTurns();
+    testSmoothedReports();
+    testMouseTilt();
     testScriptedLook();
 
     // Two changes to the same Fury grenade within one 120 ms fade. At the

@@ -2816,7 +2816,9 @@ rrbloodpool_fallthrough:
                 pSprite->xrepeat = sprite[spriteNum].xrepeat;
                 pSprite->yrepeat = sprite[spriteNum].yrepeat;
                 pSprite->shade   = sprite[spriteNum].shade;
-                pSprite->pal     = g_player[P_Get(spriteNum)].ps->palookup;
+                int const slot = P_Get(spriteNum);
+                pSprite->pal = g_player[slot].ps->palookup;
+                NNB_RecordSkinBody(newSprite, spriteNum, slot, NNB_PlayerEnemy(slot, myconnectindex));
             }
             fallthrough__;
         case DUKECAR__STATIC:
@@ -6084,6 +6086,12 @@ skip:
         if (RR && !RRRA && pSprite->picnum == SBMOVE)
             t->shade = -127;
 
+        // Change the rendered body before copying its shadow. Keep the
+        // script's original dispicnum (also used by effects on the actor).
+        int const playerPic = t->picnum;
+        bool const skinned = RR && (pSprite->picnum == APLAYER || pSprite->picnum == DUKELYINGDEAD) &&
+                             RR_DrawEnemySkin(t, ourx, oury, scrofs_action, curframe);
+
         // Fake floor shadow, implemented by inserting a new tsprite.
         if (pSprite->statnum == STAT_DUMMYPLAYER || A_CheckEnemySprite(pSprite) || A_CheckSpriteFlags(t->owner,SFLAG_SHADOW) || (pSprite->picnum == APLAYER && pSprite->owner >= 0))
             if ((!RR || (pSprite->cstat&48) == 0) && t->statnum != TSPR_TEMP && pSprite->picnum != EXPLOSION2 && (RR || pSprite->picnum != HANGLIGHT) && pSprite->picnum != DOMELITE && (RR || pSprite->picnum != HOTMEAT)
@@ -6403,7 +6411,7 @@ rrcoolexplosion1:
             break;
         }
 
-        actor[i].dispicnum = t->picnum;
+        actor[i].dispicnum = skinned ? playerPic : t->picnum;
 #if 0
         // why?
         if (sector[t->sectnum].floorpicnum == MIRROR)

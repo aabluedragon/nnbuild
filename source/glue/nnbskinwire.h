@@ -1,7 +1,7 @@
 #pragma once
 #include "nnbslots.h"
 
-// Optional tail on a scoreboard probe. Only locally installed ART is usable.
+// Optional tail on a scoreboard probe. Only locally installed skins are usable.
 // An echo contains one key. The server assigns the slot from the connection.
 #include <cstdint>
 #include <cstring>
@@ -9,6 +9,23 @@
 struct nnb_skinwire_t
 {
     enum { slots = NNB_MAX_SLOTS, offerSize = 7 + slots * 4, replySize = 8, timeoutMs = 5000 };
+
+    // Reserve 32 identifiers for native art. Stable game-specific IDs are
+    // independent of local menu order. Old servers with custom skins on
+    // already relay them as opaque keys. No packet sizes change.
+    enum { maxEnemies = 32 };
+    static constexpr uint32_t enemyKey(int id)
+    {
+        return id > 0 && id <= maxEnemies ? 0x4e4e5300u + id : 0;
+    }
+    static constexpr int enemyId(uint32_t key)
+    {
+        return key - enemyKey(1) < maxEnemies ? int(key - 0x4e4e5300u) : 0;
+    }
+    static constexpr uint32_t packKey(uint32_t key)
+    {
+        return enemyId(key) ? key ^ 0x80000000u : key;
+    }
 
     uint32_t keys[slots] = {};
     uint32_t changed[slots] = {};
@@ -43,15 +60,20 @@ struct nnb_skinwire_t
         if (room < offerSize)
             return 0;
         if (!allow)
-            *this = {};
+        {
+            // The server switch governs imported files, not stock actors.
+            if (!enemyId(local)) local = 0;
+            for (auto &key : keys)
+                if (!enemyId(key)) key = 0;
+        }
         out[0] = 'S'; out[1] = 'K'; out[3] = allow;
         // Offer v1 has two mask bytes. Only the sixteenth remote player
         // on a dedicated host needs the third byte of v2.
-        bool const wide = allow && (host == 16 ? local : get(16, now));
+        bool const wide = host == 16 ? local : get(16, now);
         out[2] = wide ? 2 : 1;
         uint32_t mask = 0;
         int n = wide ? 7 : 6;
-        for (int i = 0; allow && i < slots; ++i)
+        for (int i = 0; i < slots; ++i)
         {
             uint32_t const key = i == host ? local : get(i, now);
             if (!key)
@@ -76,8 +98,6 @@ struct nnb_skinwire_t
         if (wide && (size < 7 || data[6] != 1))
             return false;
         int const mask = data[4] | (data[5] << 8) | (wide ? 1 << 16 : 0);
-        if (!data[3] && mask)
-            return false;
 
         nnb_skinwire_t next = {};
         next.allowed = data[3] != 0;
@@ -89,6 +109,8 @@ struct nnb_skinwire_t
                 if (size - n < 4)
                     return false;
                 next.keys[i] = read(data + n);
+                if (!next.keys[i] || (!next.allowed && !enemyId(next.keys[i])))
+                    return false;
                 next.changed[i] = now;
                 n += 4;
             }
@@ -101,7 +123,7 @@ struct nnb_skinwire_t
 
     int reply(uint8_t *out, int room, uint32_t local) const
     {
-        if (!allowed || room < replySize)
+        if ((!allowed && local && !enemyId(local)) || room < replySize)
             return 0;
         std::memcpy(out, "SK\1\2", 4);
         put(out + 4, local);
@@ -112,7 +134,8 @@ struct nnb_skinwire_t
     {
         if ((unsigned)slot >= slots || len != replySize || std::memcmp(data, "SK\1\2", 4))
             return;
-        keys[slot] = allow ? read(data + 4) : 0;
+        uint32_t const key = read(data + 4);
+        keys[slot] = allow || enemyId(key) ? key : 0;
         changed[slot] = now;
     }
 };

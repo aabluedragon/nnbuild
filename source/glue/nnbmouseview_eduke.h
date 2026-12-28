@@ -17,7 +17,7 @@ static inline bool NNB_DrawLocalMouse(nnb_drawaim_t const &view, bool latest, in
         return false;
 
     ControlInfo info{};
-    CONTROL_PeekMouse(&info);
+    CONTROL_PeekMouse(&info, ratio);
     NNB_FilterMouse(info.mousex, info.mousey, deadZone, ud.config.MouseBias);
     auto const yawFor = [=](int counts) {
         int32_t const a = turn ? NNB_MouseFixed(counts, 32) : 0;
@@ -37,11 +37,16 @@ static inline bool NNB_DrawLocalMouse(nnb_drawaim_t const &view, bool latest, in
                      yawFor(m.x + info.mousex), pitchFor(m.y + info.mousey), yaw, pitch);
     // Both the peek and the next poll count raw yaw. Apply the game's
     // underwater turn scale only to the amount held for the next frame.
-    bool const finishingTurn = m.turn.remaining > 0.;
+    double const now = timerGetClockSampleMs();
+    bool const finishingTurn = m.turn.remaining > 0. || m.tilt.remaining > 0.;
     if (turn && latest)
-        m.turn.draw(timerGetClockSampleMs(), yaw, NNB_MouseFixed(m.x + info.mousex, 32), underwater ? .875 : 1.);
+        m.turn.draw(now, yaw, NNB_MouseFixed(m.x + info.mousex, 32), underwater ? .875 : 1.);
     else
         m.turn = {};
+    if (g_myAimMode && latest)
+        m.tilt.drawPitch(now, pitch, F16(HORIZ_MIN), F16(HORIZ_MAX), NNB_MouseFixed(m.y + info.mousey, 64), ud.mouseflip);
+    else
+        m.tilt = {};
 
     // A snapshot can skip several rows, including a nonzero sample
     // followed by a zero one. Keep the final fraction of a slow turn

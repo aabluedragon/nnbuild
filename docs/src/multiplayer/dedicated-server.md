@@ -65,11 +65,16 @@ by default. Type `sv_allow_custom_skins 0` in the server console to turn them
 off for everyone in a running match. Use `sv_allow_custom_skins 1` to restore
 the players' choices. Allow a few seconds for the change to reach everyone.
 
-To start with skins disabled, add `--cmd "sv_allow_custom_skins 0"` for
+The switch applies to imported packs and their voices. Players can
+still choose [built-in characters](playing-online.md#skins) from their
+game data. Blood's Caleb-only match rule still applies.
+
+To start with custom skins disabled, add `--cmd "sv_allow_custom_skins 0"` for
 the Duke family or `-cmd "sv_allow_custom_skins 0"` for Shadow Warrior,
 Blood, Redneck Rampage and PowerSlave. Put the option before the network
 arguments. The server relays a short identifier for each player's choice.
-It never needs a skin pack or sends the file to players.
+The policy covers both player artwork and voices. The server needs no skin
+files. Players share the ZIP directly with one another outside the game.
 
 ## Updating an empty server
 

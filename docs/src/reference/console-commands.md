@@ -530,12 +530,14 @@ skin <name|number|default>
 playerskin "custom:My Skin"
 ```
 
-`skin` and `playerskin` select how other players see you. Use the
-`custom:` prefix if a pack shares its name with a built-in choice.
-Blood offers Caleb and Cultist. Redneck Rampage and Shadow Warrior
-use their own player colors. PowerSlave has a single stock appearance.
-Ion Fury offers Shelly and its own enemies. The following numbers apply
-to Duke Nukem 3D.
+`skin` and `playerskin` select how other players see you. All games
+offer [built-in characters](../multiplayer/playing-online.md#skins).
+Use `listskins` to see names and numbers for the loaded edition.
+Quote names with spaces, as in `skin "Girl Ninja"` in full Shadow Warrior.
+Use the `custom:` prefix if a pack shares a name with a built-in choice.
+`skin default` restores the regular player.
+
+The following numbers apply to Duke Nukem 3D.
 
 | Value | Skin |
 | --- | --- |
@@ -550,18 +552,19 @@ to Duke Nukem 3D.
 | `8` | Lo Wang |
 | `9` | Shelly |
 
-If the art for a skin is not in the loaded game data, you appear as Duke. The
-Alien Beast, for example, is not part of the 1.3D data. Lo Wang and Shelly
-need the data of their own games to be loaded.
+Choices that require missing art are hidden. For example, Alien Beast
+requires Atomic Edition or later. Lo Wang and Shelly need their own
+game data. If a viewer lacks a required frame, they see Duke.
 
 ```text
 skin 6
 ```
 
-To set a skin when you start the game:
+You can also select a skin at launch.
 
 ```sh
-nnbuild --game duke --cmd "skin 6"
+nnbuild --game duke --skin "Pig Cop"
+nnbuild --game sw --skin Babe
 ```
 
 ## Input

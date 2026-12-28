@@ -40,6 +40,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 #include "panel.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
+#include "nnbskinvoice.h"
 #include "game.h"
 #include "sounds.h"
 #include "ai.h"
@@ -782,6 +783,50 @@ static int SoundSpriteOf(const int *x)
     return -1;
 }
 
+static nnb_skinvoice_t SW_PlayerVoice(int num, int const *x)
+{
+    using Cue = NNB_SkinCue;
+    int const i = SoundSpriteOf(x);
+    if ((unsigned)i >= MAXSPRITES || !User[i] || !User[i]->PlayerP || User[i]->PlayerP->PlayerSprite != i)
+        return {};
+    int const slot = User[i]->PlayerP - Player;
+    int const pack = SW_CustomPlayerPack(slot);
+    if (!pack) return {};
+    Cue cue;
+    if (num >= DIGI_PLAYERPAIN1 && num <= DIGI_PLAYERPAIN5)
+        cue = Cue::Pain;
+    else if (num >= DIGI_HURTBAD1 && num <= DIGI_HURTBAD5)
+        cue = User[i]->Health <= 0 ? Cue::Death : Cue::Pain;
+    else if (num >= DIGI_PLAYERYELL1 && num <= DIGI_PLAYERYELL3)
+        cue = Cue::Yell;
+    else switch (num)
+    {
+        case DIGI_FALLSCREAM: cue = Cue::Fall; break;
+        case DIGI_HITGROUND: cue = Cue::Land; break;
+        case DIGI_GASHURT: case DIGI_STEPONCALTROPS: case DIGI_DUKE_LONGTERM_PAIN: cue = Cue::Pain; break;
+        case DIGI_DROWN: case DIGI_SCREAM1: case DIGI_SCREAM2: case DIGI_SCREAM3:
+        case DIGI_BODYBURNSCREAM: case DIGI_IMPALED: cue = Cue::Death; break;
+        case DIGI_AHH: case DIGI_SURFACE: case DIGI_WANGDROWNING: cue = Cue::Gasp; break;
+        case DIGI_SEARCHWALL: case DIGI_OOF1: cue = Cue::Grunt; break;
+        case DIGI_JG9009: // Heart attack quip
+        case DIGI_DUKE_WHIPYOURASS: case DIGI_DUKE_RIPHEADNECK: case DIGI_DUKE_MAP_TIP2:
+        case DIGI_DUKE_MAP_DUKE_KILLED5: case DIGI_DUKE_PISSRELIEF: cue = Cue::OneLiner; break;
+        default:
+        {
+            // Wang's sprite interactions use a later group of voice files.
+            // Trains, alarms and bosses share the priority of spoken lines.
+            bool const line = (num >= DIGI_TAUNTAI1 && num <= DIGI_ZILLAREGARDS) ||
+                              (num >= DIGI_JG41001 && num <= DIGI_JG46010);
+            if (!line || (voc[num].priority != PRI_PLAYERVOICE && voc[num].priority != PRI_PLAYERDEATH) ||
+                num == DIGI_TRAIN1 || num == DIGI_TRAINR02 || num == DIGI_BODYFALL2 ||
+                num == DIGI_MDALARM || num == DIGI_INTRO_SLASH || num == DIGI_SERPTAUNTWANG)
+                return {};
+            cue = Cue::OneLiner;
+        }
+    }
+    return NNB_SkinVoice(pack, slot, cue, voc[num].name);
+}
+
 // A sound of the match run ahead, now (glue/nnbahead.h): at sprite <i> if it
 // is there, else where it was heard.
 static bool s_swAheadGiving;   // SW_PlayAheadSound is playing it (NNB_SOUNDLOG)
@@ -1065,10 +1110,8 @@ PlaySound(int num, int *x, int *y, int *z, Voc3D_Flags flags)
         fprintf(stderr, "sound started: %d sprite %d by %s tick %d at %u ms\n", num, x ? SoundSpriteOf(x) : -1,
                 s_swAheadGiving ? "early" : g_swSimDepth ? "match" : "other", (int)movefifoplc - 1, (unsigned)timerGetTicks());
 
-    if (!gs.FxOn)
+    if (!gs.FxOn || (unsigned)num >= DIGI_MAX)
         return -1;
-
-    PRODUCTION_ASSERT(num >= 0 && num < DIGI_MAX);
 
     // Reset voice
     voice = -1;
@@ -1090,6 +1133,11 @@ PlaySound(int num, int *x, int *y, int *z, Voc3D_Flags flags)
         }
     }
 
+
+    // Drop a silenced line before reserving a voice or a 3D list entry.
+    auto const custom = TEST(flags, v3df_ambient) || (voc[num].voc_flags & vf_loop)
+        ? nnb_skinvoice_t{} : SW_PlayerVoice(num, x);
+    if (custom.muted) return -1;
 
     // Call queue management to add sound to play list.
     // 3D sound manager will update playing sound 10x per second until
@@ -1213,6 +1261,7 @@ PlaySound(int num, int *x, int *y, int *z, Voc3D_Flags flags)
     }
 
     LockSound(num);
+    auto const clip = custom.orDefault((char *)vp->data, vp->datalen);
 
     if (sound_dist < 5)
         angle = 0;
@@ -1257,13 +1306,13 @@ PlaySound(int num, int *x, int *y, int *z, Voc3D_Flags flags)
     //if(!flags & v3df_init)  // If not initing sound, play it
     if (tx==0 && ty==0 && tz==0)     // It's a non-inlevel sound
     {
-        voice = FX_Play((char *)vp->data, vp->datalen, -1, -1, pitch, 255, 255, 255, priority, fix16_one, num); // [JM] And here !CHECKME!
+        voice = FX_Play(clip.data, clip.size, -1, -1, pitch, 255, 255, 255, priority, fix16_one, num);
     }
     else     // It's a 3d sound
     {
         if (sound_dist < 255)
         {
-            voice = FX_Play3D((char *)vp->data, vp->datalen, FX_ONESHOT, pitch, angle, sound_dist, priority, fix16_one, num); // [JM] And here !CHECKME!
+            voice = FX_Play3D(clip.data, clip.size, FX_ONESHOT, pitch, angle, sound_dist, priority, fix16_one, num);
         }
         else
             voice = -1;

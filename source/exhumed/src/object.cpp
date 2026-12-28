@@ -547,7 +547,7 @@ int CheckSectorSprites(short nSector, int nVal)
                         sprite[nSprite].x,
                         sprite[nSprite].y,
                         sprite[nSprite].z,
-                        sprite[nSprite].sectnum | 0x4000);
+                        sprite[nSprite].sectnum | 0x4000, nSprite);
                 }
             }
             nSprite = nextspritesect[nSprite];

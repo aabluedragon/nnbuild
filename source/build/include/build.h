@@ -590,6 +590,7 @@ enum
     TSPR_FLAGS_INVISIBLE_WITH_SHADOW = 1u<<3u,
     TSPR_FLAGS_SLAB = 1u<<4u,
     TSPR_FLAGS_NO_GLOW = 1u<<5u,
+    TSPR_FLAGS_NO_AUTOANIM = 1u<<6u,  // already selected an exact animation frame
 };
 
 EXTERN int32_t guniqhudid;

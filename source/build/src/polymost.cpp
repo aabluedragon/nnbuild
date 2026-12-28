@@ -8449,7 +8449,8 @@ void polymost2_drawsprite(int32_t snum)
     int32_t spritenum = tspr->owner;
     auto const tsprflags = tspr->clipdist;
 
-    tileUpdatePicnum(&tspr->picnum, spritenum + 32768);
+    if (!(tsprflags & TSPR_FLAGS_NO_AUTOANIM))
+        tileUpdatePicnum(&tspr->picnum, spritenum + 32768);
 
     globalpicnum = tspr->picnum;
     globalshade = tspr->shade;
@@ -9045,7 +9046,7 @@ void polymost_drawsprite(int32_t snum)
 
     auto const tsprflags = tspr->clipdist;
 
-    if (!(tsprflags & TSPR_FLAGS_SLAB))
+    if (!(tsprflags & (TSPR_FLAGS_SLAB | TSPR_FLAGS_NO_AUTOANIM)))
         tileUpdatePicnum(&tspr->picnum, spritenum + 32768);
 
     globalpicnum = tspr->picnum;

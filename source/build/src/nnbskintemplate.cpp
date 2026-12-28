@@ -2,7 +2,7 @@
 #include "compat.h"
 #include "nnbskin.h"
 #include "../../glue/nnbskinart.h"
-#include "../../glue/nnbzipread.h"
+#include "nnbvoicepack.h"
 #include "log.h"
 #include "timer.h"
 #include <cerrno>
@@ -12,6 +12,7 @@
 #endif
 
 namespace {
+using nnbvoice::File;
 
 char const instructions[] =
     "NNBuild player skin\r\n"
@@ -35,6 +36,18 @@ char const instructions[] =
     " 1134-1159   spare\r\n"
     " 1160        defeated\r\n"
     "\r\n"
+    "Voice (optional)\r\n"
+    "Set OneLiners=off in voice.ini to silence quips and taunts. Pain,\r\n"
+    "movement and death sounds are independent. Unchanged events keep the\r\n"
+    "game sounds. Each game plays only the events it normally makes.\r\n"
+    "Put recordings in sounds/ or beside this file. Supported names are\r\n"
+    "pain.wav, death.wav, grunt.wav, jump.wav, land.wav, fall.wav,\r\n"
+    "gasp.wav, yell.wav and oneliner.wav. Add numbered takes such as\r\n"
+    "pain2.wav or oneliner3.wav. Use 8 or 16 bit PCM WAV, mono or stereo,\r\n"
+    "8-48 kHz, up to 10 seconds and 2 MB per clip, 64 clips and 8 MB total.\r\n"
+    "Classic Shadow Warrior voice files such as SWPAIN03.VOC also work.\r\n"
+    "Import the whole ZIP to keep the voice. A BMP alone has no audio.\r\n"
+    "\r\n"
     "Choose Import skin in multiplayer player settings or drop the edited\r\n"
     "Sprites.bmp or the ZIP containing it into the game window. The sheet\r\n"
     "takes priority over the old ART. Each changed version gets a new name.\r\n"
@@ -42,13 +55,8 @@ char const instructions[] =
     "nnbuild --skin-pack NAME to build skins/NAME.zip from the edited sheet.\r\n"
     "Move any previous ZIP aside first. Restart to load the new version.\r\n"
     "Alternatively, edit the ART directly in a Build art editor. In that case\r\n"
-    "ZIP the ART and PALETTE.DAT together without running --skin-pack.\r\n"
+    "ZIP the ART, PALETTE.DAT and voice files without running --skin-pack.\r\n"
     "Other players need the same pack installed. Servers can turn skins off.\r\n";
-
-struct File
-{
-    std::string name, data;
-};
 
 // Both the output folder and files must be new, including on repeated
 // menu clicks. Never truncate someone's artwork or follow a file link.
@@ -182,11 +190,24 @@ bool NNB_SkinTemplate(char const *requested, bool live, bool pack)
     {
         files.push_back({"Sprites.bmp", sheet.bitmap()});
         files.push_back({"README.txt", instructions});
+        files.push_back({"voice.ini", "# Set to off to silence spoken quips and taunts.\r\nOneLiners=on\r\n"});
+        files.push_back({"sounds/README.txt",
+                         "Place your own PCM WAV recordings here. Start with pain.wav, death.wav\r\n"
+                         "and oneliner.wav. See ../README.txt for all names and audio limits.\r\n"
+                         "Set OneLiners=off in ../voice.ini for a character who skips quips.\r\n"});
+    }
+    else
+    {
+        nnbvoice::Pack voice;
+        if (auto const error = voice.readFolder(root)) return fail(error);
+        voice.append(files);
     }
     if (folder)
     {
         if (Bmkdir(root.c_str(), 0755) != 0)
             return fail("Cannot create a new folder under skins/.");
+        if (Bmkdir((root + "/sounds").c_str(), 0755) != 0)
+            return fail("Cannot create the skin's sounds folder.");
         for (auto const &file : files)
             if (!saveNew(root + "/" + file.name, file.data))
                 return fail("Could not save all files. Check folder permissions and available space.");
@@ -242,7 +263,8 @@ std::string skinStem(std::string const &filename)
 
 // Read only skin data. No archive paths, scripts or other files are installed.
 // An edited template normally still contains the original, now stale ART.
-char const *readSkin(std::ifstream &input, std::string const &filename, std::string &sheet, File &art, std::string &palette)
+char const *readSkin(std::ifstream &input, std::string const &filename, std::string &sheet, File &art,
+                     std::string &palette, nnbvoice::Pack &voice)
 {
     auto const dot = filename.find_last_of('.');
     auto const ext = dot == std::string::npos ? "" : nnbzip::lowerPath(filename.substr(dot));
@@ -288,7 +310,7 @@ char const *readSkin(std::ifstream &input, std::string const &filename, std::str
         *dst = bytes.str();
         if (isArt) art.name = base;
     }
-    return nullptr;
+    return voice.readZip(input, entries, central);
 }
 
 } // namespace
@@ -299,7 +321,8 @@ char const *NNB_ImportSkin(char const *path, char const *filename)
     if (!input) return "Cannot open that skin file.";
     File art;
     std::string bitmap, palette;
-    if (auto const error = readSkin(input, filename, bitmap, art, palette))
+    nnbvoice::Pack voice;
+    if (auto const error = readSkin(input, filename, bitmap, art, palette, voice))
         return error;
     if (!bitmap.empty())
     {
@@ -307,21 +330,30 @@ char const *NNB_ImportSkin(char const *path, char const *filename)
         std::istringstream bytes(bitmap);
         if (!sheet.load(bytes))
             return "Use a 624 x 576 uncompressed 24-bit or 32-bit BMP.";
-        if (!sheet.compile(art.data, palette))
+        std::string compiled, colors;
+        if (!sheet.compile(compiled, colors))
             return "Use 1 to 255 colors plus magenta for transparency.";
-        // Editing only a color can leave the indexed pixel bytes unchanged.
-        // Include the palette in the wire identity and keep that identity
-        // independent of local filename collisions on another player's PC.
-        char internal[32];
-        Bsnprintf(internal, sizeof(internal), "Skin-%08x.ART", (unsigned)mz_crc32(0, (unsigned char const *)palette.data(), palette.size()));
-        art.name = internal;
+        // A voice-only edit to a template must also match copies installed
+        // directly under skins/. Keep its ART name when the sheet agrees.
+        if (art.data != compiled || palette != colors)
+        {
+            art.data = std::move(compiled);
+            palette = std::move(colors);
+            // Editing only a color can leave the indexed pixel bytes unchanged.
+            // Include the palette in the wire identity and keep that identity
+            // independent of local filename collisions on another player's PC.
+            char internal[32];
+            Bsnprintf(internal, sizeof(internal), "Skin-%08x.ART", (unsigned)mz_crc32(0, (unsigned char const *)palette.data(), palette.size()));
+            art.name = internal;
+        }
     }
     if (art.data.empty())
         return "Skin ZIP needs Sprites.bmp or a player ART.";
     if (!palette.empty() && palette.size() < 768)
         return "Incomplete skin palette.";
-    uint32_t const key = artCrossplaySkinBufferKey(art.data.data(), (int32_t)art.data.size(), art.name.c_str(), 1094);
-    if (!key) return "Invalid player ART. It must include standing tile 1094.";
+    uint32_t const artKey = artCrossplaySkinBufferKey(art.data.data(), (int32_t)art.data.size(), art.name.c_str(), 1094);
+    if (!artKey) return "Invalid player ART. It must include standing tile 1094.";
+    uint32_t const key = voice.key(artKey);
 
     for (int i = 1; i <= NNB_SkinCount(); ++i)
         if (NNB_SkinAt(i).key == key)
@@ -351,6 +383,7 @@ char const *NNB_ImportSkin(char const *path, char const *filename)
     std::vector<File> files;
     files.push_back(std::move(art));
     if (!palette.empty()) files.push_back({"PALETTE.DAT", std::move(palette)});
+    voice.append(files);
     auto const data = archive(files);
     if (data.empty() || !saveNew(dest, data))
         return "Could not save the skin. Check its size and folder permissions.";

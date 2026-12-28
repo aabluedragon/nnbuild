@@ -38,6 +38,13 @@
 #           Install a test ART on two clients, toggle the server policy and
 #           join with a third client without the pack. Set NNB_TEST_SKIN to
 #           exercise a local .art or .zip pack instead of generated frames.
+#           SKIN_VOICE=on or off tests Duke quips and injury sounds.
+#           SKIN_ENEMY="Babe,Ninja" tests a built-in and a live switch with no
+#           installed packs. SKIN_ABSENT="Girl Ninja" checks edition filtering.
+#           SKIN_SECOND=Name tests a different built-in on the observer too.
+#           SKIN_MISSING_TILE=N removes one required tile on the late observer.
+#           SKIN_POSES=1 drives a single SKIN_ENEMY through combat (Linux SDL2).
+#           SKIN_WEB=1 joins as SKIN_ENEMY from a real web build (Chrome).
 #   once    the player spoils its own random numbers once (NNB_DESYNC_AT).
 #           Nobody may be told anything, and a few ticks later the player
 #           must be the host's again.
@@ -60,6 +67,7 @@
 # Environment:
 #   NNB_DATA  a folder with the free versions: duke3d-shareware/DUKE3D.GRP,
 #             sw-shareware/SW.GRP, blood-shareware/, rr-demo/, exhumed-demo/
+#   NNB_RR_DATA, NNB_BLOOD_DATA, NNB_PS_DATA  override one edition folder
 #   NNB_FURY  folder with fury.grp and fury.grpinfo
 #   NNB_SW_FULL  registered SW.GRP folder, required for more than three
 #                Shadow Warrior clients (shareware allows four slots total)
@@ -127,10 +135,10 @@ link_data() {   # <game> <dir>
                 python3 "$ROOT/tests/lagcomp/room.py" "$2/pit.map" --fury-pit || exit 1
             fi;;
         sw) ln -sf "${NNB_SW_FULL:-$D/sw-shareware}/SW.GRP" "$2/";;
-        blood) for f in "$D"/blood-shareware/*; do ln -sf "$f" "$2/"; done
+        blood) for f in "${NNB_BLOOD_DATA:-$D/blood-shareware}"/*; do ln -sf "$f" "$2/"; done
                [ -f "$ROOT/eduke32.dat" ] && ln -sf "$ROOT/eduke32.dat" "$2/";;
-        rr) for f in "$D"/rr-demo/*; do ln -sf "$f" "$2/"; done;;
-        exhumed) for f in "$D"/exhumed-demo/*; do ln -sf "$f" "$2/"; done;;
+        rr) for f in "${NNB_RR_DATA:-$D/rr-demo}"/*; do ln -sf "$f" "$2/"; done;;
+        exhumed) for f in "${NNB_PS_DATA:-$D/exhumed-demo}"/*; do ln -sf "$f" "$2/"; done;;
     esac
 }
 
@@ -654,7 +662,7 @@ run() {   # <game> <mode>
         rr)    host=(--game rr -nosetup --headless -name HOST -server -port $port --startnow --latejoin --volume 1 --level 1);;
         exhumed)
             local initial=()
-            if [[ ${ROTATE_USERMAP:-0} == 1 ]]; then
+            if [[ ${ROTATE_USERMAP:-0} == 1 || $mode == skins ]]; then
                 mkdir -p "$T/host/maps"
                 python3 -I "$ROOT/tests/lagcomp/room.py" "$T/host/maps/first.map" --exhumed-contact || exit 2
                 initial=(-map maps/first.map)
@@ -675,7 +683,7 @@ run() {   # <game> <mode>
         join_cmd VIEWER $((port + 2)) "$port"
         local viewer=("${ma[@]}" "${join[@]}")
         join_cmd FALLBACK $((port + 3)) "$port"
-        if python3 "$HERE/skins.py" "$T" "$B" "$g" "${ma[@]}" "${host[@]}" --wearer "${wearer[@]}" \
+        if SKIN_PORT="$port" python3 "$HERE/skins.py" "$T" "$B" "$g" "${ma[@]}" "${host[@]}" --wearer "${wearer[@]}" \
                 --viewer "${viewer[@]}" --fallback "${ma[@]}" "${join[@]}"; then
             echo "PASS $g skins ($T)"
         else echo "FAIL $g skins ($T)"; fail=1; fi

@@ -1637,7 +1637,7 @@ PlayerInitFlashBomb(PLAYERp pp)
                     choosesnd = RANDOM_RANGE(MAX_PAIN);
 
                     PlayerSound(PlayerLowHealthPainVocs[choosesnd],&pp->posx,
-                                &pp->posy,&pp->posy,v3df_dontpan|v3df_doppler|v3df_follow,pp);
+                                &pp->posy,&pp->posz,v3df_dontpan|v3df_doppler|v3df_follow,pp);
                 }
                 SetFadeAmt(hu->PlayerP, damage, 1);     // White flash
             }
@@ -1697,7 +1697,7 @@ InitFlashBomb(int16_t SpriteNum)
                     choosesnd = RANDOM_RANGE(MAX_PAIN);
 
                     PlayerSound(PlayerLowHealthPainVocs[choosesnd],&pp->posx,
-                                &pp->posy,&pp->posy,v3df_dontpan|v3df_doppler|v3df_follow,pp);
+                                &pp->posy,&pp->posz,v3df_dontpan|v3df_doppler|v3df_follow,pp);
                 }
                 SetFadeAmt(hu->PlayerP, damage, 1);     // White flash
             }

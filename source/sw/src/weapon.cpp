@@ -5322,7 +5322,7 @@ ActorChooseDeath(short SpriteNum, short Weapon)
 
                             if (pp && pp == Player+myconnectindex)
                                 PlayerSound(TauntAIVocs[choosesnd],&pp->posx,
-                                            &pp->posy,&pp->posy,v3df_dontpan|v3df_follow,pp);
+                                            &pp->posy,&pp->posz,v3df_dontpan|v3df_follow,pp);
                         }
                     }
                 }
@@ -6026,7 +6026,7 @@ DoDamage(short SpriteNum, short Weapon)
                     {
                         choosesnd=RANDOM_RANGE(MAX_TAUNTAI);
                         PlayerSound(TauntAIVocs[choosesnd],&pp->posx,
-                                    &pp->posy,&pp->posy,v3df_dontpan|v3df_follow,pp);
+                                    &pp->posy,&pp->posz,v3df_dontpan|v3df_follow,pp);
                     }
                     SpawnShrap(SpriteNum, Weapon);
                     SetSuicide(SpriteNum);
@@ -22321,6 +22321,7 @@ int QueueLoWangs(short SpriteNum)
     SET(sp->extra, SPRX_BREAKABLE);
     SET(sp->cstat, CSTAT_SPRITE_BLOCK_HITSCAN);
 
+    SW_RememberSkinBody(LoWangsQueueHead, NewSprite, User[SpriteNum]);
     LoWangsQueueHead = (LoWangsQueueHead+1) & (MAX_LOWANGS_QUEUE-1);
 
     return SpriteNum;

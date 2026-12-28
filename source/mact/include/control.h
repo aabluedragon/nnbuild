@@ -202,7 +202,7 @@ void CONTROL_ClearAssignments( void );
 // void CONTROL_GetFunctionInput( void );
 void CONTROL_GetInput( ControlInfo *info );
 void CONTROL_PumpEvents(void);
-void CONTROL_PeekMouse(ControlInfo *info);
+void CONTROL_PeekMouse(ControlInfo *info, int ratio);
 void CONTROL_ClearButton( int whichbutton );
 void CONTROL_ClearAllButtons( void );
 bool CONTROL_Startup(controltype which, int32_t ( *TimeFunction )( void ), int32_t ticspersecond);

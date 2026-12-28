@@ -4019,11 +4019,9 @@ static void SW_CrossplayCaptureDukeSectorSpeeds(void)
 // ---------------------------------------------------------------------------
 // Player skins.
 //
-// Shadow Warrior dresses its player by palette -- eight colours of Lo Wang --
-// and Duke dresses its own by art, carrying a list that already includes Duke,
-// the stock enemies, Lo Wang and Shelly.  On a Duke level both sets are on offer,
-// so the list here is Shadow Warrior's colours followed by whichever of Duke's
-// skins the loaded game data can actually draw.
+// Preserve the original crossplay and demo indices for the eight Lo Wang
+// colours, installed packs and Duke profiles. Native enemy choices have
+// their own stable IDs and never depend on the local pack count.
 // ---------------------------------------------------------------------------
 #define NNB_CROSSPLAY_SW_SKIN_COUNT 8
 #define NNB_CROSSPLAY_ALL_SKIN_MAX (NNB_CROSSPLAY_SW_SKIN_COUNT + NNB_SKIN_MAX + 16)
@@ -4065,6 +4063,8 @@ static void SW_CrossplayBuildSkinList(void)
     }
 
     // Duke's own skins, but only the ones whose art is actually present.
+    if (!SW_CrossplayUseDukePlayerDimensions())
+        return;
     for (int32_t skin = 0; skin < NNB_DukeAI_PlayerSkinCount(); ++skin)
     {
         if ((size_t)g_swCrossplaySkinCount >= ARRAY_SIZE(g_swCrossplaySkinNames) ||
@@ -4181,9 +4181,11 @@ void SW_CrossplaySendPlayerSkin(void)
                    : foreignLevel && !SW_CrossplaySkinIsCustom(gs.PlayerSkin)
                    ? clamp<int>(gs.PlayerSkin, 0, max(0, g_swCrossplaySkinCount - 1))
                    : clamp<int>(gs.NetColor, 0, NNB_CROSSPLAY_SW_SKIN_COUNT - 1);
-    int const kind = g_swCrossplaySkinIsCustom[skin] ? 2 :
+    int const enemy = NNB_LocalEnemy();
+    int const kind = enemy ? 3 : g_swCrossplaySkinIsCustom[skin] ? 2 :
                (foreignLevel && g_swCrossplaySkinIsDuke[skin] ? 1 : 0);
-    int const value = kind == 2 ? skin : (kind == 1 ? g_swCrossplaySkinValue[skin] : SW_CrossplaySkinPalette(skin));
+    int const value = enemy ? enemy : kind == 2 ? skin :
+                      (kind == 1 ? g_swCrossplaySkinValue[skin] : SW_CrossplaySkinPalette(skin));
     uint32_t const skinKey = kind == 2 ? g_swCrossplaySkinKey[skin] : 0;
 
     if ((unsigned)myconnectindex < MAXPLAYERS)
@@ -4210,11 +4212,22 @@ void SW_CrossplayReceivePlayerSkin(int pnum, int kind, int value, uint32_t skinK
     if ((unsigned)pnum >= MAXPLAYERS)
         return;
 
-    // A Duke skin this computer cannot draw shows as Lo Wang.
-    if (kind == 1)
+    // A skin this edition cannot draw keeps the player's ordinary uniform.
+    if (kind == 3)
     {
         skinKey = 0;
-        if (!NNB_DukeAI_PlayerSkinUsable(value))
+        if (!NNB_EnemyName(value)[0])
+            kind = 0, value = 0;
+    }
+    else if (kind == 1)
+    {
+        skinKey = 0;
+        // Membership was checked against the installed edition when
+        // building the list. Never probe foreign archives on a packet.
+        int const count = SW_CrossplaySkinCount();
+        int i = SW_CrossplayLocalSkinCount();
+        while (i < count && g_swCrossplaySkinValue[i] != value) ++i;
+        if (i == count)
             kind = 0, value = 0;
     }
     else if (kind == 2)
@@ -4241,10 +4254,30 @@ void SW_CrossplayReceivePlayerSkin(int pnum, int kind, int value, uint32_t skinK
     g_swCrossplayPlayerSkin[pnum] = { 1, (int8_t)kind, (uint8_t)value, skinKey };
 }
 
+// SW carries its own combined palette, crossplay character and pack list.
+// Both the voice and the body must use the same local pack index.
+int SW_CustomPlayerPack(int pnum)
+{
+    if (!g_swServerAllowsCustomSkins || (unsigned)pnum >= MAXPLAYERS)
+        return 0;
+    auto const &skin = g_swCrossplayPlayerSkin[pnum];
+    if (!skin.known || skin.kind != 2 || skin.value < NNB_CROSSPLAY_SW_SKIN_COUNT ||
+        skin.value >= g_swCrossplaySkinCount || !g_swCrossplaySkinIsCustom[skin.value])
+        return 0;
+    return skin.value - NNB_CROSSPLAY_SW_SKIN_COUNT + 1;
+}
+
 // Works out which of the bridge's animation states the player is in, from the
 // flags Shadow Warrior already keeps, and swaps the drawn sprite for the skin's
 // own art.  The world sprite is left alone: Duke's enemies aim at that.
-void SW_CrossplayApplyPlayerSkin(tspriteptr_t tsp, USERp tu)
+int SW_PlayerEnemy(int slot)
+{
+    if ((unsigned)slot >= MAXPLAYERS) return 0;
+    auto const &s = g_swCrossplayPlayerSkin[slot];
+    return s.known && s.kind == 3 ? s.value : 0;
+}
+
+void SW_CrossplayApplyPlayerSkin(tspriteptr_t tsp, USERp tu, int viewx, int viewy)
 {
     if (tsp == NULL || tu == NULL || tu->PlayerP == NULL)
         return;
@@ -4260,16 +4293,21 @@ void SW_CrossplayApplyPlayerSkin(tspriteptr_t tsp, USERp tu)
     int const kind = g_swCrossplayPlayerSkin[pnum].kind;
     int const value = g_swCrossplayPlayerSkin[pnum].value;
 
+    if (kind == 3)
+    {
+        SW_DrawEnemySkin(tsp, tu, value, pnum, viewx, viewy);
+        return;
+    }
+
     if (kind == 2)
     {
-        int32_t const skin = value;
-        if (g_swServerAllowsCustomSkins && (unsigned)skin < (unsigned)g_swCrossplaySkinCount)
+        if (int const index = SW_CustomPlayerPack(pnum))
         {
-            auto const &pack = NNB_SkinAt(skin - NNB_CROSSPLAY_SW_SKIN_COUNT + 1);
+            auto const &pack = NNB_SkinAt(index);
             int16_t const tile = artCrossplayLoadCustomPlayerTile(pack.key, pack.path, pack.art, tsp->picnum);
             if (tile >= 0)
             {
-                NNB_TraceSkin(pnum, skin - NNB_CROSSPLAY_SW_SKIN_COUNT + 1, tsp->picnum, tilesiz[tile].y * tsp->yrepeat);
+                NNB_TraceSkin(pnum, index, tsp->picnum, tilesiz[tile].y * tsp->yrepeat);
                 tsp->picnum = tile;
                 tsp->pal = 0;
             }
@@ -4345,20 +4383,22 @@ void SW_CrossplayApplyPlayerSkin(tspriteptr_t tsp, USERp tu)
 // A player's skin in one number, for a demo (demo.cpp).
 int SW_CrossplayPlayerSkinGet(int pnum)
 {
-    auto const &skin = g_swCrossplayPlayerSkin[pnum & (MAXPLAYERS - 1)];
-    return skin.known ? (0x200 | (skin.kind == 1 ? 0x100 : skin.kind == 2 ? 0x400 : 0) | skin.value) : 0;
+    if ((unsigned)pnum >= MAXPLAYERS) return 0;
+    auto const &skin = g_swCrossplayPlayerSkin[pnum];
+    return skin.known ? (0x200 | (skin.kind == 1 ? 0x100 : skin.kind == 2 ? 0x400 :
+                                skin.kind == 3 ? 0x800 : 0) | skin.value) : 0;
 }
 
 void SW_CrossplayPlayerSkinPut(int pnum, int value)
 {
-    int const kind = (value & 0x400) ? 2 : ((value & 0x100) ? 1 : 0);
+    if ((unsigned)pnum >= MAXPLAYERS) return;
+    int const kind = (value & 0x800) ? 3 : (value & 0x400) ? 2 : (value & 0x100) ? 1 : 0;
     int const skinValue = value & 0xff;
     uint32_t skinKey = 0;
     SW_CrossplaySkinCount();
     if (kind == 2 && (unsigned)skinValue < (unsigned)g_swCrossplaySkinCount)
         skinKey = g_swCrossplaySkinKey[skinValue];
-    g_swCrossplayPlayerSkin[pnum & (MAXPLAYERS - 1)] = { (int8_t)((value >> 9) & 1), (int8_t)kind,
-                                                         (uint8_t)skinValue, skinKey };
+    g_swCrossplayPlayerSkin[pnum] = { (int8_t)((value >> 9) & 1), (int8_t)kind, (uint8_t)skinValue, skinKey };
 }
 
 int SW_CrossplayPlayerSkinTile(int index, int state, int frame, int direction)
@@ -19738,7 +19778,7 @@ InitGame(int32_t argc, char const * const * argv)
     OSD_SetParameters(0, 0, 0, 4, 2, 4, "^14", "^14", "^14", 0);
 
     SW_RegisterControls();
-    NNB_ConfigureSkins({NNB_CROSSPLAY_SW_SKIN_COUNT + 16,
+    NNB_ConfigureSkins({NNB_CROSSPLAY_SW_SKIN_COUNT + (SW_CrossplayUseDukePlayerDimensions() ? 16 : 0),
         [](int i) -> char const * {
             if (i < NNB_CROSSPLAY_SW_SKIN_COUNT)
                 return swColours[i];
@@ -19753,7 +19793,7 @@ InitGame(int32_t argc, char const * const * argv)
                 gs.PlayerSkin = gs.NetColor = i;
             else
                 gs.PlayerSkin = i + NNB_SkinCount();
-        }});
+        }}, true);
     InitSetup();
 
     timerInit(120);
@@ -19914,7 +19954,6 @@ InitGame(int32_t argc, char const * const * argv)
     // Whichever Duke GRP was handed over decides which episodes exist, so the
     // level table is built before anything reads it.
     SW_CrossplayBuildDukeLevelTable();
-    SW_CrossplaySkinCount();
 
     char const * const deffile = G_DefFile();
     uint32_t stime = timerGetTicks();
@@ -19932,6 +19971,10 @@ InitGame(int32_t argc, char const * const * argv)
         SW_FatalEngineError();
 
     palettePostLoadLookups();
+
+    // Validate the final tile set, including additions or removals from DEFs.
+    SW_CrossplaySkinCount();
+    SW_ConfigureEnemySkins();
 
     // precache as much stuff as you can
     if (UserMapName[0] == '\0')
@@ -20608,6 +20651,7 @@ InitLevel(void)
     MONO_PRINT("LoadintLevelScreen");
 
     artCrossplayResetLevel();
+    SW_ClearSkinBodies();
     {
         // UserMapName is emptied above when the map turned out to be one of
         // the game's own levels.
@@ -24816,6 +24860,7 @@ getinput(SW_PACKET *loc, SWBOOL tied, int rows)
     if (gs.MouseInvert)
         q16aimvel = -q16aimvel;
 
+    fix16_t const mousePitch = q16aimvel;
     q16aimvel = fix16_ssub(q16aimvel, stickTurn(info.dpitch, turnamount));
     svel -= clamp(info.dx * keymove / CONTROL_ANALOGFULL, -keymove, keymove);
     vel -= clamp(info.dz * keymove / CONTROL_ANALOGFULL, -keymove, keymove);
@@ -24929,10 +24974,14 @@ getinput(SW_PACKET *loc, SWBOOL tied, int rows)
             testTurn = ((movefifoplc / 60) & 1) ? -fix16_from_int(24) : fix16_from_int(24);
         else if (testFace && !dead)
         {
+            // Keep the test camera on the chosen actor if a late join
+            // puts another player on a nearer team spawn.
+            static int const testSlot = getenv("NNB_TESTFACE_SLOT") ? atoi(getenv("NNB_TESTFACE_SLOT")) : -1;
             int best = -1, bestDist = INT32_MAX;
             short o;
             TRAVERSE_CONNECT(o)
             {
+                if (testSlot >= 0 && o != testSlot) continue;
                 PLAYERp const op = Player + o;
                 int const spr = op->PlayerSprite;
                 if (o == myconnectindex || (unsigned)spr >= MAXSPRITES || sprite[spr].statnum == MAXSTATUS || !User[spr]
@@ -25005,8 +25054,8 @@ getinput(SW_PACKET *loc, SWBOOL tied, int rows)
         if (packetHeading)
         {
             s_packetHeading.observe(prevcamq16ang, pp->camq16ang);
-            if (mouseTurn && !TEST(pp->Flags, PF_TURN_180) && !testTurn)
-                PredictMouseTurn(SW_LiveTurn(mouseTurn));
+            int32_t const yaw = mouseTurn && !TEST(pp->Flags, PF_TURN_180) && !testTurn ? SW_LiveTurn(mouseTurn) : 0;
+            PredictMouseTurn(yaw, TEST(pp->Flags2, PF2_INPUT_CAN_AIM) ? mousePitch : 0);
         }
     }
 

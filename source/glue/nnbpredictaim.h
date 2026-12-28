@@ -118,7 +118,7 @@ static inline void NNB_PredictDrawAim(nnb_drawaim_t &v, int32_t tick, double now
 struct nnb_liveaim_t
 {
     nnb_drawaim_t view{};
-    nnb_mouseturn_t mouse{};
+    nnb_mouseturn_t mouse{}, tilt{};
     int32_t yawTravel = 0, pitchTravel = 0;
 };
 

@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "typedefs.h"
 #include "sequence.h"
+#include "nnbskin.h"
 #include "engine.h"
 #include "exhumed.h"
 #include "sound.h"
@@ -704,6 +705,61 @@ int seq_PlotArrowSequence(short nSprite, short nSeq, int nVal)
     return ChunkPict[nFrameBase];
 }
 
+// Read complete actions from this SEQ only. Absent files share an offset
+// with the next file and the demo contains SEQs with missing ART.
+int seq_ActorFrames(int file, int action, int *height)
+{
+    if (!seq_IsLoaded(file) || action < 0) return 0;
+    int const end = file + 1 < kMaxSEQFiles ? SeqOffsets[file + 1] : sequences;
+    int const seq = SeqOffsets[file] + action;
+    if (seq >= end || SeqBase[seq] < 0 || SeqBase[seq] + SeqSize[seq] > frames) return 0;
+    int count = 0;
+    for (int i = 0; i < SeqSize[seq]; ++i)
+    {
+        int const frame = SeqBase[seq] + i;
+        int const first = FrameBase[frame], n = FrameSize[frame];
+        if (!n) continue; // a death effect can end with empty frames
+        if (count != i || first < 0 || n < 0 || first + n > chunks) return 0;
+        int top = INT_MAX, bottom = INT_MIN;
+        for (int j = first; j < first + n; ++j)
+        {
+            int const tile = ChunkPict[j];
+            if ((unsigned)tile >= MAXTILES || !tilesiz[tile].x || !tilesiz[tile].y) return 0;
+            int const y = ChunkYpos[j] + NNB_SkinBottom(tile, true);
+            top = min(top, y - tilesiz[tile].y);
+            bottom = max(bottom, y);
+        }
+        if (height && !count) *height = bottom - top;
+        ++count;
+    }
+    return count;
+}
+
+// Change the whole composition once. Keep the SEQ's own per-piece offsets,
+// flips, muzzle flashes and layering, even on multi-part death frames.
+int seq_PlotPlayer(int index, int sequence, int frame, int xr, int yr, int foot)
+{
+    int const f = SeqBase[sequence] + frame;
+    int const start = FrameBase[f], n = FrameSize[f];
+    if (n <= 0 || spritesortcnt + n > maxspritesonscreen) return -1;
+    int bottom = INT_MIN;
+    for (int i = start; i < start + n; ++i)
+    {
+        int const tile = ChunkPict[i];
+        if ((unsigned)tile >= MAXTILES || !tilesiz[tile].y || !tilesiz[tile].x) return -1;
+        bottom = max(bottom, ChunkYpos[i] + NNB_SkinBottom(tile, true));
+    }
+    auto &t = tsprite[index];
+    t.cstat &= ~(CSTAT_SPRITE_XFLIP | CSTAT_SPRITE_YFLIP);
+    t.xrepeat = clamp(xr, 1, 255);
+    t.yrepeat = clamp(yr, 1, 255);
+    t.z = foot - bottom * 4 * t.yrepeat;
+    t.clipdist |= TSPR_FLAGS_NO_AUTOANIM;
+    int const first = spritesortcnt;
+    seq_PlotSequence(index, sequence, frame, 1); // already selected the correct view
+    return first;
+}
+
 int seq_PlotSequence(short nSprite, short edx, short nFrame, short ecx)
 {
     tspriteptr_t pTSprite = &tsprite[nSprite];
@@ -772,6 +828,7 @@ int seq_PlotSequence(short nSprite, short edx, short nFrame, short ecx)
         tsp->sectnum = pTSprite->sectnum;
         tsp->cstat   = pTSprite->cstat |= 0x80;
         tsp->statnum = esi;
+        tsp->clipdist = pTSprite->clipdist & TSPR_FLAGS_NO_AUTOANIM;
 
         if (ChunkFlag[nBase] & 1)
         {
@@ -783,7 +840,15 @@ int seq_PlotSequence(short nSprite, short edx, short nFrame, short ecx)
             tsp->xoffset = -ChunkXpos[nBase];
         }
 
-        tsp->yoffset = -ChunkYpos[nBase];
+        // Some Lava Man chunks exceed the sprite's signed 8-bit
+        // yoffset. Preserve the full SEQ offset in the rendered Z.
+        if (tsp->clipdist & TSPR_FLAGS_NO_AUTOANIM)
+        {
+            tsp->yoffset = 0;
+            tsp->z += ChunkYpos[nBase] * 4 * tsp->yrepeat;
+        }
+        else
+            tsp->yoffset = -ChunkYpos[nBase];
         tsp->picnum = ChunkPict[nBase];
 
         nBase++;

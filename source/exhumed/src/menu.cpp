@@ -1729,7 +1729,7 @@ void menu_Multiplayer()
         char name[32];
         Bsnprintf(name, sizeof(name), "Name  %s", ExNet_PlayerName());
         char pack[32];
-        Bsnprintf(pack, sizeof(pack), "Skin  %s", NNB_SkinAt(NNB_SkinIndex()).label);
+        Bsnprintf(pack, sizeof(pack), "Skin  %s", NNB_SkinChoiceLabel(NNB_SkinChoice()));
         const char *options[8];
         int actions = 0;
         options[actions++] = name;
@@ -1763,6 +1763,13 @@ void menu_Multiplayer()
                 const char *label = i < actions ? options[i] : ExNet_MenuServer(i - actions, false);
                 overwritesprite(55, y, kMenuBlankTitleTile, i == selected ? 0 : 20, 2, kPalNormal);
                 NetworkMenuText(y + 8, label, width, i == selected ? -8 : 0);
+            }
+            if (selected == skinRow)
+            {
+                int const id = NNB_LocalEnemy();
+                int const frame = (int)totalclock / 5;
+                int const tile = id ? Ex_EnemyPreview(id, frame) : NNB_SkinPreview(frame / 3);
+                NNB_DrawSkinPreview(tile, 0, 20, 150, 32, 52);
             }
             int const markerY = 54 + (selected - first)*22;
             overwritesprite(35, markerY, kMenuCursorTile, 0, 2, kPalNormal);
@@ -1807,8 +1814,8 @@ void menu_Multiplayer()
                     NNB_SkinTemplate();
                 else if (selected == skinRow)
                 {
-                    int const choices = NNB_SkinCount() + 1;
-                    NNB_SelectSkin((NNB_SkinIndex() + (left ? choices - 1 : 1)) % choices);
+                    int const choices = NNB_SkinChoices();
+                    NNB_SelectSkinChoice((NNB_SkinChoice() + (left ? choices - 1 : 1)) % choices);
                 }
                 else if (selected == 0 || selected == 1)
                 {

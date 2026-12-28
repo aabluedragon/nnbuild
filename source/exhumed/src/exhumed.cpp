@@ -2735,7 +2735,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
     Xfree(setupFileName);
 	*/
 
-    NNB_ConfigureSkins();
+    NNB_ConfigureSkins({}, true);
     OSD_Exec(CONFIG_CvarsFilename());
     CONFIG_RestoreKeyOrder();
     OSD_Exec(APPBASENAME "_autoexec.cfg");
@@ -2861,6 +2861,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
     LoadFX();
     setCDaudiovolume(MusicVolume);
     seq_LoadSequences();
+    Ex_ConfigureEnemySkins();
     InitStatus();
     InitTimer();
 

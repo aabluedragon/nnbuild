@@ -246,12 +246,10 @@ the VS Code adapter contract.
      variant's value is the rejoin/late-join fixes, which depend on the mid-game
      path above. A full swap of SW's sync model is a large, risky rewrite with
      little upside since SW's own lockstep already syncs cleanly.
-   - [N/A] Enemy skins. ASSESSED not applicable: Duke's feature draws a PLAYER as a
-     stock ENEMY tile (`P_SkinBaseTile`→NEWBEAST, `P_GetSkinFrame`, `P_ValidateSkin`)
-     via its CON/actor art. SW has no CON, entirely different enemy art, and already
-     differentiates multiplayer players by team-color palette swap
-     (`pp->SpriteP->pal = PALETTE_PLAYER0 + pp->TeamColor`, network.cpp:497). Re-homing
-     Duke's mechanic would be inventing a new SW feature, not porting ours — out of scope.
+   - [x] Enemy skins. `playerskins.cpp` maps player states to Shadow
+     Warrior art. The menu filters incomplete sets after loading DEFs.
+     Skin IDs stay stable across editions, independently of team color.
+     See [the multiplayer checks](../../tests/statestream/README.md#built-in-player-skins).
 
 ## Reference: game data
 SW GRP: `/Users/alonamir/games/Shadow Warrior Complete/Sw.grp` (+ WT.GRP world tour).

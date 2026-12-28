@@ -68,17 +68,18 @@ static inline int32_t NNB_AimFraction(int32_t delta, int ratio)
 // A live view sees whole mouse reports. Each picture may get several,
 // one or none at all. Spread a sustained turn across the pictures while
 // showing the first report, reversals and flicks immediately. This only
-// affects the local view of mouse yaw.
+// affects the local view. Track the two axes independently so a vertical
+// adjustment doesn't interrupt a horizontal sweep.
 struct nnb_mouseturn_t
 {
     int64_t taken = 0;
     double lastMs = -1., motionMs = -1.;
-    double lastDelta = 0., lastGap = 0., period = 0.;
+    double lastDelta = 0., lastGap = 0., period = 0., holdLimit = normalLimit;
     double speed = 0., drawSpeed = 0., tailMs = 0., remaining = 0.;
 
-    void add(int32_t yaw) { taken += yaw; }
+    void add(int32_t motion) { taken += motion; }
 
-    void draw(double now, int32_t &angle, int32_t preview = 0, double scale = 1.)
+    int32_t hold(double now, int32_t preview = 0, double scale = 1.)
     {
         // A peek becomes part of a later poll. Count it once, even when
         // several polls (or none) happen before the next picture.
@@ -108,62 +109,125 @@ struct nnb_mouseturn_t
             // When the hand slows down the last count can run out
             // early. If there is time for another picture, slow down
             // with it. Never extend the deadline for a stopped mouse.
-            if (!delta && remaining <= drawSpeed * dt && tailMs > fastTailMs && gap + dt < tailMs)
-                drawSpeed = remaining / (tailMs - gap);
-            remaining = std::fmax(0., std::fmin(limit, remaining - drawSpeed * dt));
-            int32_t const held = (int32_t)std::copysign(remaining * scale, lastDelta);
-            angle = ((uint32_t)angle - held) & ((2048u << 16) - 1);
+            if (!delta && remaining <= drawSpeed * dt && dt < period && tailMs > fastTailMs && gap < tailMs)
+            {
+                // A late frame can be longer than the time left. Spend
+                // most of the count now but keep a fraction for a short
+                // frame that can still arrive before the deadline.
+                double const left = tailMs - gap;
+                drawSpeed = remaining / std::fmax(left, dt + left / 8.);
+            }
+            remaining = std::fmax(0., std::fmin(holdLimit, remaining - drawSpeed * dt));
+            return (int32_t)(std::copysign(remaining, lastDelta) * scale);
         }
+        return 0;
+    }
+
+    void draw(double now, int32_t &angle, int32_t preview = 0, double scale = 1.)
+    {
+        int32_t const held = hold(now, preview, scale);
+        if (held)
+            angle = ((uint32_t)angle - held) & ((2048u << 16) - 1);
+    }
+
+    // Pitch can't wrap. Discard excess travel at the stop so that a
+    // continued push into the limit cannot move the view back off it.
+    void drawPitch(double now, int32_t &pitch, int32_t low, int32_t high, int32_t preview = 0, bool invert = false)
+    {
+        if (pitch <= low || pitch >= high)
+            *this = {};
+        else
+            pitch -= hold(now, preview, invert ? -1. : 1.);
     }
 
 private:
-    static constexpr double limit = 4 << 16;  // 0.7 degrees
+    static constexpr double normalLimit = 4 << 16;  // 0.7 degrees
     static constexpr double fastTailMs = 18.;
     static constexpr double responseMs = 120.;
 
     void resetSweep()
     {
         lastDelta = lastGap = period = speed = drawSpeed = tailMs = remaining = 0.;
+        holdLimit = normalLimit;
     }
 
     void report(double amount, double gap, double dt)
     {
         // One mouse count every 35 ms spans five pictures at 144 Hz.
         // Measure the rate between nonzero samples. Start with the smaller
-        // of the first two so a sudden flick still exceeds the limit below.
+        // of the first two so a sudden flick still exceeds the threshold below.
+        double const previous = std::fabs(lastDelta);
         period = period ? period + (gap - period) / 4. : gap;
         if (!speed)
-            speed = std::fmin(amount, std::fabs(lastDelta)) / gap;
+            speed = std::fmin(amount, previous) / gap;
 
-        // Keep travel for the intervening pictures, with an extra
-        // eighth of that time plus 6 ms for variation in delivery.
-        double const advance = speed * dt;
-        double const reserve = std::fmin(.75 * limit, speed * (6. + 1.125 * std::fmax(0., period - dt)));
-        double const error = remaining + amount - advance - reserve;
-        if (std::fabs(error) > std::fmax(1.6 * limit, .8 * advance))
+        // With mouse smoothing, a large report can alternate with only
+        // the previous poll's half-step. A batch that fits the variation
+        // already seen on this sweep is not a flick. Check before widening
+        // the allowance so a sudden flick still goes straight through.
+        if (amount > holdLimit && amount > std::fmax(1.6 * normalLimit, 2.5 * std::fmax(previous, speed * gap)))
         {
             resetSweep();  // flick
             return;
         }
 
-        // Adapt quickly if the hand changes speed. Use a pair of reports
-        // so that alternating short and long intervals average out.
+        // At 145 degrees/s a 125 Hz mouse delivers about 6.6 Build
+        // units at once. A fixed four-unit cap forces a jump followed
+        // by a short frame. Measure the variation in delivered travel,
+        // discounting changes in frame length. An empty frame needs
+        // coverage for a whole report. Allow at least 5 ms at speed.
+        double const extraTime = lastGap ? gap - lastGap : 0.;
+        double const spread = gap > dt ? std::fmax(previous, amount)
+                                       : std::fabs(amount - previous - speed * extraTime);
+        double const step = std::fmax(spread, 5. * speed);
+        // Keep room for acceleration above the target reserve. Let
+        // the peak decay between batches instead of clipping the next
+        // frame back to the normal limit as soon as its input is small.
+        double const allowance = step > normalLimit ? std::fmin(32 << 16, 2. * step) : normalLimit;
+        holdLimit = std::fmax(allowance, holdLimit * (1. - gap / 700.));
+        double const reserve = std::fmin(.55 * holdLimit, speed * (7. + 1.125 * std::fmax(0., period - dt)));
+        double const error = remaining + amount - speed * dt - reserve;
+
+        // Adapt quickly if the hand changes speed. At high refresh rates
+        // a pair of frames can fit between device reports. Don't restart
+        // the speed estimate on just the previous poll's half-steps.
         double const span = lastGap + gap;
-        double const travel = std::fabs(lastDelta) + amount;
-        if (lastGap >= .5 && gap >= .5 && (speed * span > 2. * travel || travel > 2. * speed * span))
+        double const travel = previous + amount;
+        if (lastGap >= .5 && gap >= .5 && span >= fastTailMs &&
+            (speed * span > 2. * travel || travel > 2. * speed * span))
         {
             speed = travel / span;
             period = span * .5;
         }
         lastGap = gap;
 
-        // Correct phase and rate at report time. Allow up to one and
-        // a half report intervals to finish a count. Slowdowns can
-        // make the latest interval longer than the running average.
+        // Set the deadline at report time. Slowdowns can make the latest
+        // interval longer than the average. At close to one count per
+        // poll the device can skip a whole report (e.g. 57 counts/s at
+        // 60 Hz). Allow for that gap on slow turns up to two 18 ms polls.
         remaining += amount;
         tailMs = std::fmax(fastTailMs, std::fmin(100., 1.5 * std::fmax(period, gap)));
-        drawSpeed = std::fmax(speed + error / responseMs, remaining / (dt + tailMs));
-        speed += (amount - gap * speed) / responseMs;
+        double response = responseMs;
+        if (speed * fastTailMs <= normalLimit)
+        {
+            tailMs = std::fmax(tailMs, 2. * std::fmin(period, fastTailMs));
+            drawSpeed = speed + error / response;
+        }
+        else
+        {
+            // A fast turn can hit either end of the buffer long before
+            // the slow-count estimate catches up. Track changes over a
+            // few frames, damping the effect of individual large reports.
+            // Bound that interval too. Four frames at 60 Hz would take
+            // longer than the buffer can cover when the hand slows down.
+            response = std::fmax(tailMs, std::fmin(4. * dt, 2. * fastTailMs));
+            if (!drawSpeed)
+                drawSpeed = speed;
+            double const target = speed + error / response;
+            drawSpeed += .75 * (target - drawSpeed) * (gap / response);
+        }
+        drawSpeed = std::fmax(drawSpeed, remaining / (dt + tailMs));
+        speed += (amount - gap * speed) / response;
     }
 };
 
@@ -175,7 +239,7 @@ struct nnb_pollaim_t
 {
     int32_t yaw = 0, pitch = 0;
     bool active = false;
-    nnb_mouseturn_t mouse{};
+    nnb_mouseturn_t mouse{}, tilt{};
 
     void draw(int ratio, int32_t mouseYaw, int32_t &angle, int32_t &horizon) const
     {
@@ -361,7 +425,7 @@ struct nnb_tickmouse_t
     int32_t x = 0, y = 0;
     int32_t lastX = 0, lastY = 0;
     bool active = false, moved = false;
-    nnb_mouseturn_t turn{};
+    nnb_mouseturn_t turn{}, tilt{};
 
     template <typename Clock>
     void sample(int32_t &mouseX, int32_t &mouseY, Clock const &last, Clock const &now, uint32_t step)
@@ -378,6 +442,7 @@ struct nnb_tickmouse_t
         {
             x = y = 0;
             turn = {};
+            tilt = {};
         }
         next = clock + step;
         int const due = elapsed > 0 ? (int)(elapsed / step) : 1;
@@ -386,6 +451,7 @@ struct nnb_tickmouse_t
         lastX = mouseX;
         lastY = mouseY;
         turn.add(NNB_MouseFixed(mouseX, 32));
+        tilt.add(NNB_MouseFixed(mouseY, 64));
         moved |= mouseX != 0 || mouseY != 0;
         active = true;
     }

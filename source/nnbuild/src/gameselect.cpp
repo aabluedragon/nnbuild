@@ -1816,17 +1816,9 @@ static char const **gs_filterArgv(int argc, char const * const * argv, int *outA
         // retained in the original argv for a dedicated server restart.
         if (!Bstrcasecmp(argv[i], "--server-auto-update"))
             continue;
-        const char *inlineValue = NULL;
-        if (gs_option(argv[i], "--skin", "-skn", "-skin", &inlineValue))
-        {
-            if (!inlineValue && i + 1 < argc && argv[i+1][0] != '-')
-                inlineValue = argv[++i];
-            if (!inlineValue || !inlineValue[0])
-                LOG_F(WARNING, "--skin requires a built-in number or name, custom pack name, or default.");
-            else
-                NNB_RequestSkin(inlineValue);
+        if (i && NNB_SkinOption(argc, argv, &i))
             continue;
-        }
+        const char *inlineValue = NULL;
         // Duke's legacy -l/-v parser only understands attached numbers.
         // Present a single canonical form for every public spelling:
         // -l1, -l 1, --level1, --level 1 (and the volume equivalents).

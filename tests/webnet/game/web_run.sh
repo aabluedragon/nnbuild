@@ -10,9 +10,10 @@
 #
 # Environment:
 #   WEB_GAME   the game: duke (default), ionfury (NNB_GRP: Ion Fury: Aftershock's fury.grp), ionfury-base
-#              (the fury.grp of Ion Fury without Aftershock), sw, blood, rr or exhumed. It decides the name the data file
-#              is served under and where the web build is looked for
+#              (the fury.grp of Ion Fury without Aftershock), nam, ww2gi, sw, blood, rr or exhumed.
+#              This sets the data filename and the default web build directory.
 #   NNB_GRP    the data file to serve next to the page (the shareware one will do); "none" serves none.
+#              NAM also needs GAME.CON next to NAM.GRP.
 #              For Blood, the files of its folder that the game uses are served with it
 #   WEB_DIR    the folder holding the web build (default: dist/web of this source tree,
 #              dist/web-sw for Shadow Warrior)
@@ -39,7 +40,11 @@ case "${WEB_GAME:-duke}" in
     rr)   dist=web-rr; data=REDNECK.GRP ;;
     exhumed) dist=web-exhumed; data=STUFF.DAT ;;
     ionfury|ionfury-base) dist=web; data=fury.grp; WEB_QUERY="game=$WEB_GAME${WEB_QUERY:+&$WEB_QUERY}" ;;   # Duke's program, Ion Fury's page
-    *)    echo "WEB_GAME: duke, ionfury, ionfury-base, sw, swinduke, blood, rr or exhumed"; exit 1 ;;
+    nam|ww2gi)
+        dist=web
+        if [ "$WEB_GAME" = nam ]; then data=NAM.GRP; else data=WW2GI.GRP; fi
+        WEB_QUERY="game=$WEB_GAME${WEB_QUERY:+&$WEB_QUERY}" ;;
+    *)    echo "WEB_GAME: duke, ionfury, ionfury-base, nam, ww2gi, sw, swinduke, blood, rr or exhumed"; exit 1 ;;
 esac
 WEB_DIR="${WEB_DIR:-$ROOT/dist/$dist}"
 GRP="${NNB_GRP:?set NNB_GRP to the game data file, $data (or to none)}"
@@ -56,6 +61,7 @@ if [ "$GRP" != none ] && [ "${WEB_GAME:-duke}" = blood ]; then
         esac
     done
 fi
+[ "$GRP" != none ] && [ "${WEB_GAME:-duke}" = nam ] && ln -sf "$(dirname "$GRP")/GAME.CON" "$T/site/GAME.CON"
 [ "$GRP" != none ] && [ "${WEB_GAME:-duke}" = swinduke ] && ln -sf "$(dirname "$GRP")/DUKE3D.GRP" "$T/site/DUKE3D.GRP"
 PORT=${WEB_PORT:-$((8400 + RANDOM % 400))}
 WEB_HOST="${WEB_HOST:-127.0.0.1}"

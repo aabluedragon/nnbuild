@@ -667,7 +667,7 @@ def spawn_reversal(frames):
     return min(left, right)
 
 
-def check_circles(frames, keys, out, strafe_only=False):
+def check_circles(frames, keys, out, strafe_only=False, sweep=False):
     """Measure the displayed camera, including both sides of tick boundaries."""
     events = keys[1] if keys else []
     if [what for _, what in events] != ["start", "stop", "start", "stop"]:
@@ -685,21 +685,30 @@ def check_circles(frames, keys, out, strafe_only=False):
         interval = med([b[0] - a[0] for a, b in zip(run, run[1:])])
         if interval <= 0 or run[-1][0] <= run[0][0]:
             return False
+        angle = sum(ang_deg(wrapdiff(a[5], b[5])) for a, b in zip(run, run[1:]))
+        # A fast, steady sweep in SW at 60 fps travels about 151 units
+        # per picture and turns 3.4 degrees. Even a perfect circle puts
+        # the middle point 4.5 units off the chord. Use the mean turn
+        # over the entire run so irregular individual steps still show up.
+        omega = math.radians(angle) / (run[-1][0] - run[0][0]) if sweep else 0
         xy, turns = [], []
         for a, b, c in zip(run, run[1:], run[2:]):
             dt, next_dt = b[0] - a[0], c[0] - b[0]
             if not (.6 * interval <= min(dt, next_dt) and max(dt, next_dt) <= 1.6 * interval):
                 continue
             k = dt / (dt + next_dt)
-            xy.append(math.hypot(*(b[j] - a[j] - k * (c[j] - a[j]) for j in (2, 3))))
+            dx, dy = c[2] - a[2], c[3] - a[3]
+            bend = .5 * omega * k * next_dt
+            xy.append(math.hypot(b[2] - a[2] - k * dx - bend * dy,
+                                 b[3] - a[3] - k * dy + bend * dx))
             turns.append(abs(ang_deg(wrapdiff(a[5], b[5]) - k * wrapdiff(a[5], c[5]))))
         if len(turns) < len(run) / 2:
             return False
-        angle = sum(ang_deg(wrapdiff(a[5], b[5])) for a, b in zip(run, run[1:]))
         distance = sum(math.hypot(b[2] - a[2], b[3] - a[3]) for a, b in zip(run, run[1:]))
         p90 = int(.90 * len(turns))
         yaw, motion = sorted(turns)[p90], sorted(xy)[p90]
-        out.append(f"{kind} {'right' if side == SR else 'left'} {angle:.1f}deg, p90 {yaw:.3f}deg/{motion:.1f}u")
+        out.append(f"{kind} {'right' if side == SR else 'left'} {angle:.1f}deg, p90 {yaw:.3f}deg/{motion:.1f}u"
+                   + (" from arc" if sweep else ""))
         direction = -1 if side == SR else 1
         if strafe_only:
             # At a high refresh rate even the 90th percentile angular
@@ -717,7 +726,7 @@ def check_circles(frames, keys, out, strafe_only=False):
         # The default 250 Hz mouse and 120 FPS cap used to give 0.11
         # degrees on Duke. Slower frames cover longer angular steps.
         valid &= (angle * direction > (2 if strafe_only else 20) and distance > 6000 and
-                  yaw < max(.045, .07 * abs(angle) / len(run)) and motion < 5)
+                  yaw < max(.045, .07 * abs(angle) / len(run)) and motion < (2 if sweep else 5))
     error = mouse_return(frames, keys)
     out.append(f"{kind} return {error:.2f}deg")
     return valid and error < 1

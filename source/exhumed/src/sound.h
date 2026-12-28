@@ -138,9 +138,9 @@ int LoadSound(const char* sound);
 void BendAmbientSound();
 void CheckAmbience(short nSector);
 
-short PlayFX2(unsigned short nSound, short nSprite);
+short PlayFX2(unsigned short nSound, short nSprite, int source = -1);
 bool ExSound_PlayAhead(int num, int i, int32_t x, int32_t y, int32_t z, int sect);   // NNBuild: a sound the match run ahead gives (net_ahead.cpp)
-short PlayFXAtXYZ(unsigned short nSound, int x, int y, int z, int nSector);
+short PlayFXAtXYZ(unsigned short nSound, int x, int y, int z, int nSector, int source = -1);
 short D3PlayFX(unsigned short nSound, short nSprite);
 void StopSpriteSound(short nSprite);
 // NNBuild, state sync: around a state taken in place (save.cpp).

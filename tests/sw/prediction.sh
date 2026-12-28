@@ -31,6 +31,8 @@
 #   PR_VOICES   count successful local pistol sounds in the wall test (needs audio)
 #   PR_ARC_WAIT seconds before the first turn in the arc test (default 1)
 #   PR_MOUSE_RATE counts per second for each sweep (circle 600, strafe 28)
+#   PR_MOUSE_HZ mouse reports per second, independent of PR_FPS (default 250)
+#   PR_MOUSE_SMOOTH set cl_mousesmooth to 0 or 1 on the measured side
 #   PR_LOAD_MS  extra milliseconds per loading picture before the view opens
 #   PR_FRAME_MS extra milliseconds per presented frame on the measured side (default 0)
 #   PR_HITCH_MS one extra frame delay after the first control event
@@ -102,6 +104,14 @@ if [[ ! ${PR_ARC_WAIT:-1} =~ ^[1-9][0-9]?$ ]]; then
 fi
 if [[ ! ${PR_MOUSE_RATE:-600} =~ ^[1-9][0-9]{0,3}$ ]]; then
     echo "PR_MOUSE_RATE must be between 1 and 9999 counts per second" >&2
+    exit 2
+fi
+if [[ ! ${PR_MOUSE_HZ:-250} =~ ^[1-9][0-9]{0,3}$ || ${PR_MOUSE_HZ:-250} -gt 8000 ]]; then
+    echo "PR_MOUSE_HZ must be between 1 and 8000 reports per second" >&2
+    exit 2
+fi
+if [[ ! ${PR_MOUSE_SMOOTH:-0} =~ ^[01]$ ]]; then
+    echo "PR_MOUSE_SMOOTH must be 0 or 1" >&2
     exit 2
 fi
 if [[ ! ${PR_TAP_GAP:-1} =~ ^[0-9]+([.][0-9]+)?$ ]]; then
@@ -477,6 +487,7 @@ run() { # game delay
         exhumed) startup="$T/$me/kexhumed_autoexec.cfg" ;;
     esac
     echo "r_maxfps $FPS" > "$startup"
+    if [[ -n ${PR_MOUSE_SMOOTH:-} ]]; then echo "cl_mousesmooth $PR_MOUSE_SMOOTH" >> "$startup"; fi
     [[ ${PR_SCRIPT:-keys} != swing && ${PR_SCRIPT:-keys} != lift ]] || echo "bind E gamefunc_Open" >> "$startup"
     local hostenv=() hostkeys=() playerenv=() playerkeys=()
     local -n menv="${me}env" mkeys="${me}keys"
@@ -517,7 +528,7 @@ run() { # game delay
         if [[ $game == sw ]]; then playerenv+=(NNB_AHEADLOG=1 NNB_TSWATCH=2100,24)
         else playerenv+=(NNB_AHEADLOG=2 NNB_TSWATCH=2329,290); fi  # picture time, smoke and directional RPG frames
     fi
-    mkeys=(LD_PRELOAD="$KEYS_LIB" NNB_KEYS="$(script 14 "$game")")
+    mkeys=(LD_PRELOAD="$KEYS_LIB" NNB_KEYS="$(script 14 "$game")" NNB_TEST_MOUSE_HZ="${PR_MOUSE_HZ:-250}")
     if [[ ${PR_LOAD_MS:-0} != 0 ]]; then mkeys+=(NNB_TEST_LOAD_MS="$PR_LOAD_MS"); fi
     if [[ ${PR_FRAME_MS:-0} != 0 ]]; then mkeys+=(NNB_TEST_FRAME_MS="$PR_FRAME_MS"); fi
     if [[ ${PR_HITCH_MS:-0} != 0 ]]; then

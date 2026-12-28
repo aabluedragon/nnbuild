@@ -248,6 +248,7 @@
     <ClCompile Include="..\..\source\sw\src\draw.cpp" />
     <ClCompile Include="..\..\source\sw\src\eel.cpp" />
     <ClCompile Include="..\..\source\sw\src\game.cpp" />
+    <ClCompile Include="..\..\source\sw\src\playerskins.cpp" />
     <ClCompile Include="..\..\source\sw\src\girlninj.cpp" />
     <ClCompile Include="..\..\source\sw\src\goro.cpp" />
     <ClCompile Include="..\..\source\sw\src\grpscan.cpp" />

@@ -1838,7 +1838,7 @@ void Net_EaseCamera(vec3_t *pos, int ratio, fix16_t &ang, fix16_t &horiz, int16_
         NNB_PredictDrawGap(s_cameraGap, g_rrPredict.cursor, 1000. / REALGAMETICSPERSEC,
                            pos->x, pos->y, pos->z, ang, horiz, sect, !liveMouse, 0,
                            { (int32_t)movefifoplc, p->i, p->pos.x, p->pos.y, p->pos.z },
-                           { mypos.x - (double)omypos.x, mypos.y - (double)omypos.y });
+                           { mypos.x - (double)omypos.x, mypos.y - (double)omypos.y, ratio });
         path.clip(s_cameraGap, pos->x, pos->y, pos->z, sect, [&](auto block) {
             for (bssize_t PLAYING_PLAYERS(i))
             {

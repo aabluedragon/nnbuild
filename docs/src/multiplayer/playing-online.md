@@ -487,41 +487,67 @@ You can also set the first four from the console or at launch:
 
 ### Skins
 
-A skin changes how other players see you. The first seven after Duke are
-enemies from Duke Nukem 3D. The last two are characters from other games.
+Open **Multiplayer → Player Setup → Skin**. In PowerSlave the **Skin**
+row is directly in **Multiplayer**. Use the left and right arrows to
+preview a choice. In Shadow Warrior, one step right from Lo Wang selects
+Ninja. **Color** has its own slider. You can switch during a match.
 
-| Number | Skin |
-| --- | --- |
-| 0 | Duke |
-| 1 | Assault Trooper |
-| 2 | Assault Captain |
-| 3 | Octabrain |
-| 4 | Assault Commander |
-| 5 | Enforcer |
-| 6 | Pig Cop |
-| 7 | Alien Beast |
-| 8 | Lo Wang |
-| 9 | Shelly |
+The console command `listskins` shows names and numbers for the loaded
+game data. An asterisk marks your selection. Use quotes for multiword
+names, or replace spaces with hyphens. To restore your regular player
+use `skin default`.
 
-- An enemy skin can be chosen only when the game data contains that enemy's
-  art. Alien Beast needs the Atomic Edition.
-- Lo Wang needs Shadow Warrior data and Shelly needs Ion Fury data.
-- A skin that is not available falls back to Duke.
+```text
+listskins
+skin Babe
+skin "Girl Ninja"
+skin default
+```
 
-At launch you can give the number or the name. Spaces, hyphens and capital
-letters in the name do not matter.
+You can also select a character at launch.
 
 ```sh
-nnbuild --skin pigcop --net /n0 203.0.113.10:23513
-nnbuild --skin "Assault Commander" --net /n0 203.0.113.10:23513
+nnbuild --game sw --skin "Wash Babe"
+nnbuild --game blood --skin "Axe Zombie"
+nnbuild --game duke --skin pigcop --net /n0 203.0.113.10:23513
 ```
+
+Each client uses its own game data. For example, Shadow Warrior
+shareware has **Babe** and **Wash Babe**. The full game also has
+**Girl Ninja**, **Guardian**, **Ripper**, **Car Babe**, **Mechanic** and
+**Sailor**. Parental lock hides the civilian choices. A client missing
+required frames shows the regular player. You can use these characters
+on a server with custom skin files disabled.
+
+| Game | Built-in enemies and characters, depending on edition |
+| --- | --- |
+| Duke Nukem 3D and World Tour | Assault Trooper, Assault Captain, Octabrain, Assault Commander, Enforcer, Pig Cop, Alien Beast |
+| Ion Fury and Aftershock | Cultist, Shotgunner, Greater Cultist, Deacon, Wenteko, Mutant, GDF Mutant |
+| NAM and NAPALM | Rifleman, Guerrilla |
+| WWII GI | Rifleman, Officer, Captain, SS Trooper, SS Officer |
+| Shadow Warrior | Ninja, Girl Ninja, Coolie, Coolie Ghost, Guardian, Ripper, Ripper 2, Hornet, Eel, Bunny, Babe, Wash Babe, Car Babe, Mechanic, Sailor |
+| Blood | Cultist, Fanatic, Axe Zombie, Butcher, Gargoyle, Phantasm, Hell Hound, Hand, Brown Spider, Red Spider, Black Spider, Gill Beast, Bone Eel, Bat, Rat |
+| Blood with Plasma Pak | Also Tesla Cultist, TNT Cultist, Beast, Beast Cultist and Tiny Caleb |
+| Redneck Rampage | Billy Ray, Coot, Sheriff, Vixen, Dog, Minion, Pig. Rides Again also has Biker, Cheer and Rabbit. |
+| PowerSlave / Exhumed | Anubis, Mummy, Lion, Roach, Lava Man, Spider, Wasp, Fish, Rat |
+
+Skin numbers belong to a game. Duke retains the original numbers 1
+through 7 in the order shown above. Lo Wang (8) and Shelly (9) are
+crossplay profiles requiring the corresponding game's data.
+
+A skin changes how others see your player. It keeps your collision
+size and abilities. When an actor lacks a pose, NNBuild uses its closest
+matching art. For example, Shadow Warrior's stationary women use their
+own attack pictures and a falling animation made from the idle picture.
 
 ### Custom player skins
 
-All games can use Shadow Warrior player ART packs. Each player keeps a
-local copy. A player who has the same pack sees your character. Anyone
-without it sees the usual game art. The host can turn custom skins off,
-and the dedicated server itself needs no artwork.
+All games can use Shadow Warrior player ART packs with optional voices.
+Players with the same pack installed see your character and hear its
+recordings. Other players see and hear the usual character for the game.
+The server sends only a pack identifier. It never uploads your recordings
+or downloads files from another player. The host can disable custom skins
+and voices together with `sv_allow_custom_skins 0`.
 
 1. Open multiplayer player settings and choose **Import skin**.
    In PowerSlave, scroll down on **Multiplayer**.
@@ -542,10 +568,10 @@ skin AKAGEPRE
 skin default
 ```
 
-Use `skin default` to return to the game's player art. To check
+Use `skin default` to restore the game's player art and sounds. To check
 your appearance, use the game's third-person view where available.
-A skin changes the visible player sprite. It leaves weapon sounds, hit
-detection, movement and the first-person weapon unchanged.
+Skins leave weapon sounds, hit detection, movement and the first-person
+weapon unchanged.
 
 Packs use the five-direction Shadow Warrior player layout with a standing
 frame at tile 1094. A ZIP can contain the ART in a subfolder. If the
@@ -578,7 +604,48 @@ The command-line tool works without any game data.
    Move the previous `skins/Pilot.zip` aside before running the command.
 
 Build ART editors can work directly with the supplied ART and
-`PALETTE.DAT`. ZIP those two files together if you take that route.
+`PALETTE.DAT`. Include both files in the ZIP if you take that route.
+
+### Give a skin a voice
+
+1. Open a skin template. In a browser, unzip the downloaded template first.
+2. Add recordings to `sounds/`. For example, use `pain.wav` for taking a hit
+   and `oneliner.wav` for a spoken quip. To give an event several takes,
+   add `pain2.wav`, `pain3.wav` and so on. NNBuild cycles through them.
+3. In `voice.ini` beside the artwork, keep `OneLiners=on` for quips or set
+   `OneLiners=off` to silence character one-liners and taunts. This works
+   even with no recordings. Pain, exertion and death sounds still play.
+4. ZIP the whole folder and choose **Import skin**. Importing the BMP or
+   ART alone leaves the voice behind. On desktop you can also use
+   `nnbuild --skin-pack Pilot` for a template in `skins/Pilot/`.
+   Share the updated ZIP with other players, even if only the voice changed.
+
+| Filename | When the game plays it |
+| --- | --- |
+| `pain.wav` | Injury |
+| `death.wav` | Death |
+| `grunt.wav` | Exertion or a short grunt |
+| `jump.wav` | Jump, falling back to `grunt.wav` |
+| `land.wav` | Landing |
+| `fall.wav` | Falling scream, falling back to `death.wav` |
+| `gasp.wav` | Breathing or surfacing |
+| `yell.wav` | Battle cry |
+| `oneliner.wav` | A quip or taunt when one-liners are enabled |
+
+A skin replaces only sounds its game already plays. Missing recordings
+use the usual game sounds. Game voice settings still apply. The switch
+leaves announcers, map ambience, written chat and RTS soundboards alone.
+
+Use uncompressed PCM WAV, 8 or 16 bits, mono or stereo at 8–48 kHz.
+Stereo recordings mix down to mono so the sound follows the player.
+Keep each recording within 10 seconds and 2 MiB. A pack can include
+64 recordings and up to 8 MiB of voice files, within the 16 MiB ZIP
+import limit. Single-block PCM VOC files and common Shadow Warrior
+voice names such as `SWPAIN03.VOC` also work. In older ART packs the
+recordings can sit next to the ART in its own folder or ZIP.
+
+Use `listskins` in the console to check for `custom voice` or
+`one-liners off` next to a skin.
 
 ### Bring your settings
 
@@ -693,7 +760,7 @@ means the code of that runtime does not contain the feature.
 | Files sent to you | Mod packs and custom maps, checked against what you have | Files the host names with `--netfile`, and the custom map | Files the host names with `--netfile` | Files the host names with `--netfile`, and the custom map | Files the host names with `--netfile`, and the custom map |
 | Lag countdown and F9 vote | Yes | No | No | No | No. A silent player is removed after 12 seconds. |
 | Brought back in sync by the host, and to the present when far behind | Yes | Yes | Yes | Yes | Yes |
-| Built-in enemy skins | Yes | No | No | No | No |
+| [Built-in enemy skins](#skins) | Yes | Yes | Yes | Yes | Yes |
 | [Custom player skins](#custom-player-skins) | Yes | Yes | Yes | Yes | Yes |
 | Own shots shown at once (`--zeroping`) | Yes | Yes | Yes | Yes | Yes |
 | Projectiles and what you do to the world shown at once (`--zeroping=all`) | Yes | Yes | Yes | Yes | Yes |

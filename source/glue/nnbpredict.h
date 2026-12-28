@@ -333,6 +333,69 @@ static inline bool NNB_PredictVisiblePoint(int32_t x, int32_t y, int32_t z, int1
     return true;
 }
 
+struct nnb_camerastep_t
+{
+    double x, y;
+    int ratio = 0;
+};
+
+// Linear interpolation around a circle changes direction only at the
+// simulation rate. At 60 fps in Duke, the view alternates between a
+// straight step and the entire 30 Hz turn. Fit the small lateral bend
+// from consecutive strides. Both tick endpoints remain exact.
+struct nnb_cameraarc_t
+{
+    double dx = 0., dy = 0., bend = 0.;
+    bool turning = false;
+
+    void draw(int32_t tick, int32_t last, nnb_camerastep_t step, int32_t &x, int32_t &y, int32_t z, int16_t sect)
+    {
+        if (tick != last || dx != step.x || dy != step.y)
+        {
+            double const length2 = step.x * step.x + step.y * step.y;
+            double const forward = dx * step.x + dy * step.y;
+            double turn = 0.;
+            // Require similar speeds, a shallow angle and two consecutive
+            // bends in the same direction. A snap, stop or slide along a
+            // wall should use the original straight segment.
+            if (tick == (int64_t)last + 1 && length2 > 0. && forward > .8 * length2 && forward < 1.2 * length2)
+            {
+                double const side = (dx * step.y - dy * step.x) / length2;
+                if (fabs(side) <= .25 && side * side * length2 <= 64. * 64.)
+                    turn = side;
+            }
+            turning = turn * bend > 0.;
+            bend = turn;
+            dx = step.x;
+            dy = step.y;
+        }
+        if (!turning || step.ratio <= 0 || step.ratio >= 65536 || sect < 0)
+            return;
+
+        // Interpolate the perpendicular part of acceleration only.
+        // t(1-t)/2 peaks at 1/8, at most eight units off the chord.
+        double const t = step.ratio / 65536.;
+        double const k = .5 * t * (1. - t) * bend;
+        // The game has already drawn the integer part of each straight
+        // step (mulscale16). Round the combined path once. Rounding the
+        // bend separately introduces another one-unit jump at high FPS.
+        auto offset = [t](double stride, double adjustment) {
+            double const along = t * stride;
+            return (int32_t)floor(along - floor(along) + adjustment);
+        };
+        int64_t const nx = (int64_t)x + offset(dx, k * dy), ny = (int64_t)y + offset(dy, -k * dx);
+        if ((nx == x && ny == y) || nx < INT32_MIN || nx > INT32_MAX || ny < INT32_MIN || ny > INT32_MAX)
+            return;
+        int16_t to = sect;
+        updatesectorz((int32_t)nx, (int32_t)ny, z, &to);
+        if (to == sect && cansee(x, y, z, sect, (int32_t)nx, (int32_t)ny, z, to))
+        {
+            x = (int32_t)nx;
+            y = (int32_t)ny;
+        }
+    }
+};
+
 // A snapshot can skip both ends of the interpolation. Bridge that gap from
 // the last displayed camera while continuing to apply the player's new input.
 // Normal successive ticks and ordinary late frames keep their normal timing.
@@ -345,6 +408,7 @@ struct nnb_drawgap_t
     bool aroundPlayer = false;
     double sampleMs = 0, startMs = 0, duration = 0;
     double vx = 0, vy = 0, yawRate = 0;
+    nnb_cameraarc_t arc{};
 };
 
 // On the first picture of a bridge, advance by the motion already
@@ -363,11 +427,6 @@ static inline double NNB_GapProgress(double dx, double dy, double vx, double vy,
 // to the corrected position says nothing about the next walking step. Keep
 // only motion shared by the old view and the new prediction. A stop, reversal
 // or blocked step leaves the ordinary correction in place.
-struct nnb_camerastep_t
-{
-    double x, y;
-};
-
 static inline void NNB_ContinueCameraStep(nnb_drawgap_t &g, nnb_camerastep_t step, double elapsed, double tickMs,
                                           int32_t x, int32_t y, int32_t z, int16_t sect)
 {
@@ -493,6 +552,7 @@ static inline void NNB_PredictDrawGap(nnb_drawgap_t &g, int32_t tick, double tic
     }
     if (g.duration > 0 && now - g.startMs < g.duration)
     {
+        g.arc = {};
         double const t = (now - g.startMs) / g.duration;
         double const k = 1 - t * t * (3 - 2 * t);
         int32_t sx = x + (int32_t)(k * g.offset[0]), sy = y + (int32_t)(k * g.offset[1]), sz = z + (int32_t)(k * g.offset[2]);
@@ -508,6 +568,10 @@ static inline void NNB_PredictDrawGap(nnb_drawgap_t &g, int32_t tick, double tic
         else
             g.duration = 0;
     }
+    else if (relocated || elapsed < 0 || elapsed > 150)
+        g.arc = {};
+    else
+        g.arc.draw(tick, g.tick, step, x, y, z, (int16_t)sect);
     double const rate = !relocated && g.tick >= 0 && elapsed >= 1 && elapsed <= 150 ? 1. / elapsed : 0.;
     // Retain the last displayed position for close contact. Never
     // connect the old and new views across teleports or long pauses.
