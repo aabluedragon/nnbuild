@@ -8,6 +8,26 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Hosts can set `--timelimit 10 --fraglimit 20` to end a deathmatch at
+  ten minutes or 20 net frags, whichever comes first. Team games use team
+  scores. Use `0` to turn off either limit, or try `--timelimit 90s` for
+  a short match.
+- Players and spectators see the winner or draw, final scores and an
+  eight-second countdown before the next map. Joining or leaving during
+  the countdown cannot change the result.
+- When a map or mod is missing, NNBuild checks NukemNet's database before
+  downloading from the game server. The progress display identifies the
+  file and source. Verified downloads go into `netcache`, keeping your
+  own same-named maps safe, including in Redneck Rampage.
+- Player shadows follow the selected skin between shots. Ion Fury and
+  Aftershock use the game's intended shadow height and palette.
+- Server scripts can welcome a player privately with `playerJoined`'s
+  `reply` function. A delayed greeting stays with the original connection.
+- Multiplayer still uses protocol 23. Update the host and clients to see
+  the new results screen.
+
+## Also in 1.0.96
+
 - Multiplayer movement stays smoother when a server correction arrives
   near a door or corner. The camera follows a clear path while you aim.
 - The web client filters sudden cursor jumps during a steady turn and
