@@ -57,7 +57,7 @@
 #               history (chat still visible in the console after HUD expiry),
 #               launch (Duke RPG or SW stars), throw (Duke or RR),
 #               contact (all games, SW requires the full game), ride (WWII GI), boarding (SW),
-#               lift (all games, SW requires the full game), subway/swing (Duke or RR), sway (Ion Fury), chase (Exhumed, host or player)
+#               lift (all games, SW requires the full game), subway/swing (Duke or RR), marker (Duke), sway (Ion Fury), chase (Exhumed, host or player)
 #               or menu (pause and resume)
 #   PR_SECONDS  client duration in seconds (default 50 for menu and 111 otherwise)
 #   PR_VERBOSE  1: also a line for every stretch of one key
@@ -202,6 +202,11 @@ script() { # first game
     fi
     if [[ ${PR_SCRIPT:-keys} == sway ]]; then
         echo "s6 waitview s2 hold:W:1.55 s2.2 hold:S:1.65 s2.2 hold:W:1.6 s2.2 hold:S:1.7 s2.2"
+        return
+    fi
+    if [[ ${PR_SCRIPT:-keys} == marker ]]; then
+        # Let late-join catch-up finish before triggering the pickup.
+        echo "s4 waitview s2 hold:W:0.22 s0.15 hold:S:0.23 s8"
         return
     fi
     if [[ ${PR_SCRIPT:-keys} == ride || ${PR_SCRIPT:-keys} == subway ]]; then
@@ -378,7 +383,16 @@ if [[ ${PR_SCRIPT:-keys} == lift ]]; then
     python3 -I "$HERE/../lagcomp/$generator" "$PR_MAP" "$variant" || exit 2
     SECONDS_RUN=${PR_SECONDS:-26}
 fi
-if [[ ${PR_SCRIPT:-keys} == subway || ${PR_SCRIPT:-keys} == swing || ${PR_SCRIPT:-keys} == pickup ]]; then
+if [[ ${PR_SCRIPT:-keys} == marker ]]; then
+    if [[ $which != duke || $ROLE != player ]]; then
+        echo "Use PR_SCRIPT=marker with a Duke client" >&2
+        exit 2
+    fi
+    # A loopback pickup can reach the player before the predicted sprite exists.
+    DELAYS=${PR_DELAYS:-55}
+    PR_HOSTOPT=${PR_HOSTOPT:---zeroping=all --respawn 2}
+fi
+if [[ ${PR_SCRIPT:-keys} =~ ^(subway|swing|pickup|marker)$ ]]; then
     if [[ ( $which != duke && $which != rr ) || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
         echo "Use PR_SCRIPT=$PR_SCRIPT with duke or rr on the generated map" >&2
         exit 2
@@ -492,6 +506,7 @@ run() { # game delay
     local hostenv=() hostkeys=() playerenv=() playerkeys=()
     local -n menv="${me}env" mkeys="${me}keys"
     menv=(NNB_VIEWTRACE="$T/trace.txt" NNB_KEYLOG="$T/keys.txt")
+    if [[ ${PR_SCRIPT:-keys} == marker ]]; then playerenv+=(NNB_AHEADLOG=2 NNB_TSWATCH=3190,29); fi
     if [[ ${PR_SCRIPT:-keys} =~ ^(stairs|cobra|wheel)$ ]]; then
         playerenv+=(NNB_STREAMLOG=1 NNB_BOBLOG=1 NNB_VIEWLOG=1 NNB_SOUNDLOG=2)
         if [[ $PR_SCRIPT == wheel ]]; then playerenv+=(NNB_WEAPONLOG=1); fi
@@ -818,6 +833,7 @@ run() { # game delay
     [[ ${PR_SCRIPT:-keys} != boarding ]] || options+=(--check-boarding)
     [[ ${PR_SCRIPT:-keys} != chase ]] || options+=(--check-chase)
     [[ ${PR_SCRIPT:-keys} != pickup ]] || options+=(--check-pickup)
+    [[ ${PR_SCRIPT:-keys} != marker ]] || options+=(--check-marker)
     [[ ${PR_SCRIPT:-keys} != lift ]] || options+=(--check-lift)
     [[ ${PR_SCRIPT:-keys} != swing ]] || options+=(--check-swing)
     if [[ ${PR_SCRIPT:-keys} == ride || ${PR_SCRIPT:-keys} == subway ]]; then

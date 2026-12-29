@@ -659,9 +659,6 @@ static void checkSnapshotFlight()
     g_nnbAhead = 1;
 }
 
-// The train turns between muzzle time, the next simulated pose and the
-// visible frame. Blending world samples first would launch this rocket
-// thousands of units away and make it reverse at confirmation.
 static void checkPickupView()
 {
     auto &view = NNB_Ahead().pickupView;
@@ -687,6 +684,63 @@ static void checkPickupView()
     assert(!view.valid);
 }
 
+// A respawn marker can be predicted for several seconds after the pickup.
+// On release, only movement relative to its car should be eased away.
+static void checkTrainHandover()
+{
+    auto &a = NNB_Ahead();
+    NNB_AheadReset();
+    NNB_ZpReset();
+    walltype points[2] = {};
+    wall = points;
+    numwalls = 2;
+    wall[0].x = 100;
+    wall[0].y = 200;
+    wall[1].x = 1100;
+    wall[1].y = 200;
+    nnb_aheadgame_t g = {};
+    g.train = [](int sect) {
+        return sect == 1 ? nnb_carframe_t{ 0, 1, { 100, 200 }, { 1000, 0 } } : nnb_carframe_t{};
+    };
+    a.game = &g;
+    constexpr int marker = 75;
+    auto &m = sprite[marker];
+    m = {};
+    m.sectnum = m.statnum = 1;
+    m.picnum = 3190;
+    m.x = 400;
+    m.y = 250;
+    auto release = [&](vec3_t pos, nnb_carframe_t car) {
+        a.runFrom = 100;
+        a.touchedSprite[marker] = 100;
+        a.numTouched = 1;
+        a.endSprite[marker] = { pos, car, 1, 3190, 0 };
+        NNB_AheadLetGo(a, 100 + NNB_AHEAD_KEEP_TICKS + 1);
+        assert(!a.numTouched);
+    };
+    release({ 1936, 250, 0 }, { 0, -1, { 1636, 200 }, {} });
+    assert(!g_nnbZp.numCatch); // six steps at 256 units, stationary on the car
+    nnb_carframe_t const bend{ 0, 1, { 5000, 7000 }, { 0, 1000 } };
+    release({ 4950, 7300, 0 }, bend);
+    assert(!g_nnbZp.numCatch);
+    release({ 4950, 7340, 20 }, bend);
+    auto const &offset = g_nnbZp.catchup[0];
+    assert(g_nnbZp.numCatch == 1 && offset.dx == 40 && !offset.dy && offset.dz == 20);
+    NNB_ZpReset();
+    m.sectnum = 2; // no train in the new sector, even though the old car uses wall zero
+    release({ 480, 250, 0 }, bend);
+    assert(g_nnbZp.numCatch == 1 && offset.dx == 80 && !offset.dy && !offset.dz);
+    m = {};
+    a.game = nullptr;
+    wall = nullptr;
+    numwalls = 0;
+    NNB_AheadReset();
+    NNB_ZpReset();
+}
+
+// The train turns between muzzle time, the next simulated pose and the
+// visible frame. Blending world samples first would launch this rocket
+// thousands of units away and make it reverse at confirmation.
 static void checkTrainLaunch()
 {
     auto &a = NNB_Ahead();
@@ -1043,6 +1097,7 @@ int main()
     checkDelayedVolley();
     checkSnapshotFlight();
     checkPickupView();
+    checkTrainHandover();
     checkTrainLaunch();
     checkTrainImpact();
     checkTrails();

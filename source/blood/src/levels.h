@@ -211,6 +211,7 @@ LEVELINFO * levelGetInfoPtr(int nEpisode, int nLevel);
 char * levelGetFilename(int nEpisode, int nLevel);
 char * levelGetMessage(int nMessage);
 char * levelGetTitle(void);
+char * levelGetTitle(int nEpisode, int nLevel);
 char * levelGetAuthor(void);
 void levelSetupOptions(int nEpisode, int nLevel);
 void levelLoadMapInfo(IniFile *pIni, LEVELINFO *pLevelInfo, const char *pzSection);

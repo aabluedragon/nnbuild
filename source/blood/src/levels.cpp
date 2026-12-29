@@ -267,8 +267,13 @@ char * levelGetMessage(int nMessage)
 
 char * levelGetTitle(void)
 {
-    int nEpisode = gGameOptions.nEpisode;
-    int nLevel = gGameOptions.nLevel;
+    return levelGetTitle(gGameOptions.nEpisode, gGameOptions.nLevel);
+}
+
+char * levelGetTitle(int nEpisode, int nLevel)
+{
+    if ((unsigned)nEpisode >= kMaxEpisodes || (unsigned)nLevel >= kMaxLevels)
+        return nullptr;
     char *pTitle = gEpisodeInfo[nEpisode].levelsInfo[nLevel].Title;
     if (*pTitle == 0)
         return NULL;

@@ -174,7 +174,7 @@ void netSendServerText(int nDest, bool bCommand, const char *pzText);  // a "!co
 void bloodScriptPacket(int nFrom, bool bCommand, const char *pzText);   // one of those arrived
 bool bloodScriptChatCommand(const char *pzText);                         // this player typed a chat line: one for the script?
 void bloodScriptInit(void);                                              // game services and the runtime
-void netWaitForEveryone(char a1, bool changingLevel = false);
+void netWaitForEveryone(char a1, char const *destination = nullptr, bool loaded = false);
 void netBroadcastFrag(const char *pzString);
 void netGetPackets(void);
 // NNBuild: for the player list (Show_Scoreboard): each player's ping as the

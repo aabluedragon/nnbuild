@@ -269,6 +269,11 @@ static inline const char *NNB_SpectatorPlay(const char *address, Game &g, bool m
            " states, " + std::to_string(differences) + " corrections.").c_str());
 #ifdef __EMSCRIPTEN__
     mmulti_webrestart("menu", error ? error : "");
+#else
+    // Esc / Leave closes only the viewer. A regular player still goes
+    // back to the menu after watching a server.
+    if (g_nnbServerViewer)
+        exit(error ? EXIT_FAILURE : EXIT_SUCCESS);
 #endif
     return nullptr;
 }

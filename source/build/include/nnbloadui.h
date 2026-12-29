@@ -9,6 +9,13 @@
 void NNB_LevelProgress(char const *name, int32_t done, int32_t total, uint32_t started, bool bytes,
                        char const *map = nullptr);
 
+// Keep the meter on the waiting screen too. A peer can take longer than
+// the local cache pass. Never make a finished local load go back to zero.
+static inline void NNB_MapWaitProgress(char const *map, bool loaded, uint32_t started)
+{
+    NNB_LevelProgress(loaded ? "Map ready" : "Opening map", loaded ? 1 : 0, 1, started, false, map);
+}
+
 static inline void NNB_DownloadMeter(char const *name, int32_t done, int32_t total, uint32_t started)
 {
     NNB_LevelProgress(name, done, total, started, true);

@@ -97,13 +97,18 @@ static void G_DemoLoadScreen(const char* statustext, int const loadScreenTile, i
     videoNextPage();
 }
 
+char const *G_LoadMapTitle(int volume, int level)
+{
+    if (boardfilename[0] && volume == 0 && level == 7)
+        return G_MapDisplayName(boardfilename);
+    if ((unsigned)volume < MAXVOLUMES && (unsigned)level < MAXLEVELS)
+        return g_mapInfo[volume * MAXLEVELS + level].name;
+    return nullptr;
+}
+
 static void G_LoadMeter(const char *stage, int done, int total, uint32_t start)
 {
-    char const *title = nullptr;
-    if (boardfilename[0] && (FURY || (ud.level_number == 7 && ud.volume_number == 0)))
-        title = G_MapDisplayName(boardfilename);
-    else if ((unsigned)ud.volume_number < MAXVOLUMES && (unsigned)ud.level_number < MAXLEVELS)
-        title = g_mapInfo[ud.volume_number * MAXLEVELS + ud.level_number].name;
+    char const *title = G_LoadMapTitle(ud.volume_number, ud.level_number);
     // Fury's scripted screen can suppress the title behind the meter.
     NNB_LevelProgress(FURY && title ? title : stage, done, total, start, false, title);
 }
@@ -517,7 +522,7 @@ void G_CacheMapData(void)
     int cnt = 0;
     int i = 0;
     uint32_t const texturesStarted = timerGetTicks();
-    nnb_loadprogress_t progress{ texturesStarted - 50, 50 };
+    nnb_loadprogress_t progress{ texturesStarted - 50, 50, numplayers > 1 && !g_forceHeadless };
 
     while (cnt < g_precacheCount)
     {
@@ -1633,7 +1638,7 @@ void G_MakeNewGamePreparations(int vn, int ln, int sk)
     S_Cleanup();
 
     ready2send = 0;
-    Net_WaitForPlayers((ud.gm & MODE_GAME) != 0);
+    Net_WaitForPlayers((ud.gm & MODE_GAME) != 0, G_LoadMapTitle(vn, ln));
 
     if (ud.m_recstat != 2 && ud.last_level >= 0 && ud.multimode > 1 && (ud.coop&GAMETYPE_SCORESHEET))
         G_BonusScreen(1);
@@ -2518,7 +2523,7 @@ int G_EnterLevel(int g)
     G_ClearGametypeStats();
     DukeBot_ResetAll();
 
-    Net_WaitForPlayers();
+    Net_WaitForPlayers(false, G_LoadMapTitle(ud.volume_number, ud.level_number), true);
 
     // Do not draw the first world frame from inside level setup. The main loop
     // draws it immediately after G_EnterLevel() returns, once render state and

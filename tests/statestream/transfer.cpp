@@ -4,6 +4,24 @@
 #include <cassert>
 #include <cstring>
 
+static void checkHotCache()
+{
+    // At multiplayer level changes a fully cached map can finish before
+    // the next scheduled redraw. Still show an intermediate measurement.
+    nnb_loadprogress_t progress{ 0, 80, true };
+    auto ticks = [] { return 80u; };
+    int pictures = 0;
+    auto draw = [&](int percent) {
+        assert(percent == pictures * 50);
+        ++pictures;
+    };
+    for (int tile = 0; tile <= 2048; ++tile)
+        progress.update(tile, 2048, ticks, draw, tile == 2048);
+    progress.update(2048, 2048, ticks, draw, true);
+    assert(pictures == 3);
+    puts("PASS multiplayer loading progress on a hot cache");
+}
+
 static void checkSlowDisplay()
 {
     uint32_t now = UINT32_MAX - 25;
@@ -120,6 +138,7 @@ int main()
         assert(Bcrc32(payload+i, 9-i, Bcrc32(payload, i, 0)) == 0xcbf43926u);
     checkReports();
     checkSlowDisplay();
+    checkHotCache();
     nnb_xferin_t incoming{};
     nnb_xferoffer_t offer{};
     offer.id = 1;

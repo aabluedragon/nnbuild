@@ -234,6 +234,8 @@ void adduserquote(const char *daquote)
     Bstrncpyz(user_quote[0], daquote, sizeof(user_quote[0]));
     if (CommEnabled)
         OSD_RememberMessage(user_quote[0]);
+    if (g_forceHeadless)
+        OSD_Printf("%s\n", user_quote[0]);
     quoteStarted[0] = timerGetTicks();
     user_quote_time[0] = 180;
 }

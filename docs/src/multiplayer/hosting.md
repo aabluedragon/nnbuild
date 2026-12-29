@@ -500,13 +500,14 @@ nnbuild --name ARENA --startnow --coop 1 --grp arena.pk3 --volume 1 --level 1 --
 - Each player's game checks every pack by name, size and checksum, downloads
   the ones it lacks, and loads the same packs before it reads the game's
   scripts and art.
-- A custom map given with `--map` is sent in the same way, together with the
-  files that share its name: a map-hack file (`.mhk`), map music, and map art
-  such as `arena_00.art`.
+- A custom map selected by `--map` or `--mapcycle-start` includes the
+  associated music, map hack and art banks. Put `arena.mid` or `arena.ogg`,
+  `arena.mhk` and `arena_00.art` next to `arena.map`. A single `arena.art`
+  is offered as `arena_00.art`. Additional banks start with `arena_01.art`.
 - The base game data is never sent. Every player needs their own copy of the
   same edition.
-- Only packs are shared. Files that the host loads loose from a folder are not
-  sent, so put a mod's files into one pack.
+- Put other files the mod needs in a pack. Unrelated loose files in the
+  server directory stay on the host.
 
 The base game can be given with `--grp` as well, for example
 `--grp ~/games/duke3d/DUKE3D.GRP`. NNBuild recognises it as game data and does

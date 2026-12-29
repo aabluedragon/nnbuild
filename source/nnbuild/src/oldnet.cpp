@@ -6,6 +6,8 @@
 #include "crc32.h"
 #include "grpscan.h"
 #include "oldnet.h"
+#include "nnbloadui.h"
+#include "premap.h"
 #include "nnbfire.h"
 #include "net_predict.h"
 #include "viewtrace.h"
@@ -35,6 +37,7 @@ extern int g_nnbNoLagComp; // mmulti.cpp: --nolagcomp
 # include <unistd.h>   // execv
 #endif
 #include <sys/stat.h>
+#include <algorithm>
 #include <deque>
 #include "../../glue/nnbround.h"
 
@@ -4091,6 +4094,14 @@ static int32_t Net_LateJoinStreamSlot(void)
     return (ljs.stage >= 2 && lateJoinPending >= 0) ? lateJoinPending : -1;
 }
 
+// Once the current map files have been offered, the snapshot and the tick
+// admitting this player must still belong to that map. An async GO precedes
+// the tick that adds the slot to the recipients of the next map transfer.
+bool Net_MapChangeWaitingForJoin(void)
+{
+    return g_lateJoinFreeze || (lateJoinPending >= 0 && ljs.stage != 0) || lateJoinGoSlot >= 0;
+}
+
 static void Net_LateJoinStreamFree(void)
 {
     free(ljs.snap);
@@ -5586,7 +5597,7 @@ char const *Net_LaunchDirectory(void)
 }
 
 #ifdef _WIN32
-intptr_t Net_StartContentProcess(const char *const *args, const char *workingDirectory)
+intptr_t Net_StartContentProcess(const char *const *args, const char *workingDirectory, bool inheritHandles)
 {
     std::string command;
     for (int i = 0; args[i]; ++i)
@@ -5613,7 +5624,7 @@ intptr_t Net_StartContentProcess(const char *const *args, const char *workingDir
     STARTUPINFOA startup = {};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process;
-    if (!CreateProcessA(args[0], &command[0], nullptr, nullptr, TRUE, 0, nullptr, workingDirectory, &startup, &process))
+    if (!CreateProcessA(args[0], &command[0], nullptr, nullptr, inheritHandles, 0, nullptr, workingDirectory, &startup, &process))
         return -1;
     CloseHandle(process.hThread);
     return reinterpret_cast<intptr_t>(process.hProcess);
@@ -5670,7 +5681,22 @@ static void Net_ExecContent(const char *statePath)
         auto const process = Net_StartContentProcess(args.data());
         if (process != -1)
         {
-            CloseHandle(reinterpret_cast<HANDLE>(process));
+            HANDLE const child = reinterpret_cast<HANDLE>(process);
+            // The replacement is a Windows GUI application. Keep our console
+            // alive until it has attached, even if this is its only owner.
+            DWORD mode;
+            if (statePath && g_forceHeadless && GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode))
+            {
+                DWORD const pid = GetProcessId(child);
+                for (int n = 0; n < 300 && WaitForSingleObject(child, 10) == WAIT_TIMEOUT; ++n)
+                {
+                    DWORD ids[16];
+                    DWORD const count = GetConsoleProcessList(ids, ARRAY_SIZE(ids));
+                    if (!count || count > ARRAY_SIZE(ids) || std::find(ids, ids + count, pid) != ids + count)
+                        break;
+                }
+            }
+            CloseHandle(child);
             Bexit(EXIT_SUCCESS);
         }
 #else
@@ -6099,8 +6125,8 @@ void Net_CheckPlayerQuit(int i)
     g_player[myconnectindex].ps->ftq = QUOTE_RESERVED2, g_player[myconnectindex].ps->fta = 180;
 }
 
-// The title screen with "WAITING FOR PLAYERS", drawn but not yet shown.
-static void Net_DrawWaitingScreen(void)
+// The level being prepared can differ from both the old board and the menu.
+static void Net_DrawWaitingScreen(char const *destination = nullptr, bool loaded = false, uint32_t started = 0)
 {
     videoClearScreen(0);
 
@@ -6114,11 +6140,11 @@ static void Net_DrawWaitingScreen(void)
     char status[96];
     if (!Net_FileProgress(status, sizeof(status)))
     {
-        char const *name = boardfilename;
-        if (!name[0] && (unsigned)ud.m_volume_number < MAXVOLUMES && (unsigned)ud.m_level_number < MAXLEVELS)
-            name = g_mapInfo[ud.m_volume_number * MAXLEVELS + ud.m_level_number].name;
+        char const *name = destination ? destination : G_LoadMapTitle(ud.m_volume_number, ud.m_level_number);
         Bsnprintf(status, sizeof(status), "Entering %.40s", name && name[0] ? name : "multiplayer match");
     }
+    if (destination)
+        NNB_MapWaitProgress(destination, loaded, started);
     gametext(160, 182, status, 14, 2);
 }
 
@@ -6228,7 +6254,7 @@ struct DukeBarrier
     }
 };
 
-void Net_WaitForPlayers(bool changingLevel)
+void Net_WaitForPlayers(bool changingLevel, char const *destination, bool loaded)
 {
     if (numplayers < 2)
         return;
@@ -6250,7 +6276,7 @@ void Net_WaitForPlayers(bool changingLevel)
         if (!engineFPSLimit())
             continue;
 
-        Net_DrawWaitingScreen();
+        Net_DrawWaitingScreen(destination, loaded, barrier.start);
 
         if (myconnectindex == connecthead)
         {

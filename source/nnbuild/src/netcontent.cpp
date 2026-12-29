@@ -256,8 +256,17 @@ std::vector<MapAsset> mapAssets(std::string const &path, bool cached)
     std::string const prefixes[] = { "tiles", gameStem + "_", mapStem + "_" };
     struct ArtBank { int family, bank; std::string name; };
     std::vector<ArtBank> banks;
+    std::string const singleArt = mapStem + ".art";
     for (auto const &name : siblings)
     {
+        // A loose single-bank map often ships as arena.map + arena.art.
+        // Stage it under the engine's per-map naming convention, before
+        // any numbered overrides. Never rename the operator's files.
+        if (!Bstrcasecmp(name.c_str(), singleArt.c_str()) && artBankNumber(name, "tiles", true) < 0)
+        {
+            banks.push_back({2, -1, name});
+            continue;
+        }
         for (int family = ARRAY_SIZE(prefixes) - 1; family >= 0; --family)
         {
             int const bank = artBankNumber(name, prefixes[family], family == 0);

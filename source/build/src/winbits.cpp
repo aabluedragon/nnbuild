@@ -12,6 +12,7 @@
 #include "renderlayer.h"
 
 #include <avrt.h>
+#include <io.h>
 #include <mmsystem.h>
 #include <winnls.h>
 #include <winternl.h>
@@ -278,6 +279,50 @@ int windowsCheckAlreadyRunning(void)
     return (WaitForSingleObject(g_singleInstanceSemaphore,0) != WAIT_TIMEOUT);
 }
 
+// The game is a Windows GUI executable. A desktop launch supplies no
+// console, and cmd.exe can already be reading its next command when the
+// game starts. Give an interactive host its own input queue. Leave a
+// supervisor's input pipe or file and any redirected output alone.
+void windowsSetupServerConsole(bool resume)
+{
+    auto const input = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD const inputType = GetFileType(input);
+    if (inputType != FILE_TYPE_UNKNOWN && !(resume && inputType == FILE_TYPE_CHAR))
+        return;
+
+    auto const out = GetStdHandle(STD_OUTPUT_HANDLE);
+    auto const err = GetStdHandle(STD_ERROR_HANDLE);
+    bool const keepOut = GetFileType(out) != FILE_TYPE_UNKNOWN;
+    bool const keepErr = GetFileType(err) != FILE_TYPE_UNKNOWN;
+    // A mod change replaces the server process. Rejoin its terminal
+    // while the outgoing host still has the console open.
+    if (!(resume && AttachConsole(ATTACH_PARENT_PROCESS)) &&
+        !AllocConsole() && GetLastError() != ERROR_ACCESS_DENIED)
+        return;
+
+    // The CRT has already initialized its FILEs without a console. Bind
+    // both representations: the logger uses stderr, OSD uses Win32 stdin.
+    auto bindStream = [](DWORD id, FILE *stream, const char *device, const char *mode) {
+        if (freopen(device, mode, stream))
+        {
+            SetStdHandle(id, reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stream))));
+            setvbuf(stream, nullptr, _IONBF, 0);
+        }
+    };
+    bindStream(STD_INPUT_HANDLE, stdin, "CONIN$", "r");
+    // Selecting text in a legacy console in Quick Edit mode can block
+    // the next write, freezing the match until the operator presses Enter.
+    DWORD mode;
+    HANDLE const console = GetStdHandle(STD_INPUT_HANDLE);
+    if (GetConsoleMode(console, &mode))
+        SetConsoleMode(console, (mode | ENABLE_EXTENDED_FLAGS | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT |
+                                 ENABLE_PROCESSED_INPUT) & ~ENABLE_QUICK_EDIT_MODE);
+    if (keepOut) SetStdHandle(STD_OUTPUT_HANDLE, out);
+    else bindStream(STD_OUTPUT_HANDLE, stdout, "CONOUT$", "w");
+    if (keepErr) SetStdHandle(STD_ERROR_HANDLE, err);
+    else bindStream(STD_ERROR_HANDLE, stderr, "CONOUT$", "w");
+    SetConsoleTitleA("NNBuild dedicated server");
+}
 
 typedef void (*dllSetString)(const char*);
 
@@ -310,7 +355,10 @@ int windowsPreInit(void)
     }
 #endif
 
-    g_singleInstanceSemaphore = CreateSemaphore(NULL, 1,1, WindowClass);
+    // Running a server must not prevent a local client or another host
+    // from starting. A headless process cannot answer the GUI prompt.
+    if (!g_forceHeadless)
+        g_singleInstanceSemaphore = CreateSemaphore(NULL, 1,1, WindowClass);
 
     return 0;
 }

@@ -16,7 +16,7 @@ World Tour, NAM, NAPALM, World War II GI and Ion Fury). See
 Start NNBuild with `--headless` (short `-hl`) or `--dedicated` (short `-dd`).
 In the Duke Nukem 3D family the two options do the same thing:
 
-- **The server is headless.** Headless means it has no window, no graphics and
+- **The server is headless.** Headless means it has no game window, no graphics and
   no sound, and it does not look for game controllers. It skips the intro. It needs only a
   terminal, so it runs on a machine without a screen and over SSH.
 - **The server reads commands from its terminal.** Whatever you type on its
@@ -47,6 +47,16 @@ As on the hosting page, `--net` and what follows it must come last.
 
 ## The admin console
 
+On a Windows desktop, launching a dedicated server from a shortcut or
+batch file opens a terminal. On Linux and macOS, launch NNBuild from a
+terminal and use that terminal. You do not need to press the in-game
+console key. Wait for `Server console ready`. Player chat, join and leave
+messages, and command results appear in the terminal.
+
+If a launcher supplies a pipe for standard input, send commands through
+that pipe. A Windows service runs outside the signed-in desktop. For
+unattended hosts, see [Control through MCP](#control-through-mcp).
+
 Type a command in the server's terminal and press Enter. The answer is printed
 in the same terminal and written to the log.
 
@@ -62,6 +72,48 @@ which is left out here.
 
 A line you type can be up to 4096 characters long. The commands are described
 in [Administering a server](server-admin.md).
+
+### Watch the match from the server
+
+Type `spectate` with no arguments in the dedicated terminal. NNBuild starts
+a separate window on this computer and connects to the server's own port
+as a spectator. This works in all games. The terminal stays interactive.
+Use the arrow keys to change players and Esc to close the viewer. You can
+also close its window and run `spectate` again. The server keeps running.
+The viewer writes its own `nnbuild-spectator.log`.
+
+The viewer needs a desktop, a free spectator slot and a server that accepts
+spectators. If the server has no display, run `nnbuild --game duke --spectator host:port`
+on your desktop, substituting the game and server address.
+
+### Choose the first map
+
+In the Duke family, put `maplist.txt` in the server's working directory.
+For example, to start on a custom map and play Red Light District next,
+use this file.
+
+```text
+"maps/User Arena.map"
+E1L2
+E1L3
+```
+
+```sh
+nnbuild -usecwd --game duke --dedicated --startnow --name ARENA --mapcycle-start 1 --net /p23513 /n0:9
+```
+
+`--mapcycle-start 1` loads the first entry and enables sequential rotation.
+Entries are numbered from 1, ignoring comments and blank lines. Use
+`--mapcycle-start 2` to begin on the second entry. On a running server,
+type `mapcycle list`, then `mapcycle start 2` to move there immediately.
+`nextmap` advances from the chosen entry.
+
+For a single starting map you can use `-map "maps/User Arena.map"` in
+place of `--mapcycle-start 1`. Use one of these options per launch.
+Put the accompanying files alongside the map, for example
+`maps/User Arena.mid` and `maps/User Arena_00.art`. NNBuild also accepts
+`User Arena.art` for one art bank. The host offers these files to joining
+players automatically. See [Mods and custom maps](hosting.md#mods-and-custom-maps).
 
 ## Custom player skins
 
@@ -294,7 +346,7 @@ This example goes from an empty directory to a public server for Duke Nukem
 
    ```sh
    ./nnbuild -usecwd --game duke --headless --startnow \
-     --name "ARENA ONE" --coop 1 --volume 1 --level 1 \
+     --name "ARENA ONE" --coop 1 --mapcycle-start 1 \
      --advertise lobby.example.org \
      --cmd-file startup.txt \
      --net /p23513 /n0:9
@@ -304,11 +356,11 @@ This example goes from an empty directory to a public server for Duke Nukem
    | --- | --- |
    | `-usecwd` | Keep the settings file, the ban list and downloads in this directory. |
    | `--game duke` | Run Duke Nukem 3D without asking. |
-   | `--headless` | No window, graphics or sound. Read commands from the terminal. The server does not play. |
+   | `--headless` | Read commands from the terminal. The server runs without a game window or sound. |
    | `--startnow` | Start the match at once and let players join at any time. |
    | `--name "ARENA ONE"` | The server's name, as players see it. At most 10 characters. |
    | `--coop 1` | Dukematch. |
-   | `--volume 1 --level 1` | Start on episode 1, level 1. |
+   | `--mapcycle-start 1` | Start on the first entry of `maplist.txt`. |
    | `--advertise lobby.example.org` | Put the server on this lobby's list. Leave it out for a server that players reach by address only. |
    | `--cmd-file startup.txt` | Run the startup commands. |
    | `--net /p23513 /n0:9` | Listen on UDP port 23513 with room for eight players and eight spectators. |
@@ -351,7 +403,7 @@ entry may stay on the list until it expires, 30 seconds after the last update.
 
 ## Other games
 
-- **Exhumed.** `--headless` or `--dedicated` starts a server without a window.
+- **Exhumed.** `--headless` or `--dedicated` starts a server without a game window.
   It reads console commands from its terminal. It starts
   the match by itself once enough players are connected. `--nplayers <n>` sets
   that number (2 if you do not say), and `--wait` turns the automatic start
@@ -359,19 +411,19 @@ entry may stay on the list until it expires, 30 seconds after the last update.
   and `changelevel <level>` takes every player to that level. Its own player
   only watches: it cannot be seen, hit or touched, it sets nothing off,
   monsters never go after it, and the score bar leaves it out.
-- **Redneck Rampage.** `--headless` or `--dedicated` starts a server without a
-  window that waits in the pre-game lobby. It starts the match by itself once
+- **Redneck Rampage.** `--headless` or `--dedicated` starts a server that
+  waits in the pre-game lobby. It starts the match by itself once
   enough players are connected. `--nplayers <n>` sets that number (2 if you do
   not say), and `--wait` turns the automatic start off. Its own player only
   watches: it cannot be seen, hit or touched, aiming at it shows no name,
   monsters never go after it, and the map and the frag bar leave it out.
-- **Blood.** `--headless` or `--dedicated` opens no window, draws nothing and
+- **Blood.** `--headless` or `--dedicated` opens no game window, draws nothing and
   plays no sound. Together with `-server <players> --startnow` it is a server
   that starts a match alone and takes players at any time. The server
   has no player body. It accepts console commands from its terminal. See
   [Blood](../games/blood.md#joining-a-running-match).
 - **Shadow Warrior.** It accepts `--headless` and `--dedicated` and then opens
-  no window. With `--startnow` it starts the match alone and takes players at
+  no game window. With `--startnow` it starts the match alone and takes players at
   any time. Use `/n0:5` for four shareware players and a headless host.
   The console command `changelevel <level>` takes every player to
   that level.

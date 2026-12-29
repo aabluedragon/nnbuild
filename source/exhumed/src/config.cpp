@@ -37,6 +37,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "view.h"
 
 #include "config.h"
+#include "nnbspectator.h"
 
 #include <string.h>
 //#include <io.h>
@@ -1075,6 +1076,8 @@ void CONFIG_WriteSettings(void) // save binds and aliases to <cfgname>_settings.
 
 void CONFIG_WriteSetup(uint32_t flags)
 {
+    if (g_nnbServerViewer)
+        return;
     char buf[256];
     if (!setupread) return;
 

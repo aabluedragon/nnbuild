@@ -35,6 +35,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "music.h"
 #include "blood.h"
 #include "config.h"
+#include "nnbspectator.h"
 #include "gamedefs.h"
 #include "globals.h"
 #include "screen.h"
@@ -1202,6 +1203,8 @@ void CONFIG_WriteSettings(void) // save binds and aliases to <cfgname>_settings.
 
 void CONFIG_WriteSetup(uint32_t flags)
 {
+    if (g_nnbServerViewer)
+        return;
     char buf[128];
     if (!setupread) return;
 

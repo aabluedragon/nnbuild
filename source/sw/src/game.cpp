@@ -21344,7 +21344,13 @@ IntroAnimLevel(void)
 char const *SW_DrawNetworkMapStatus(int level, int y, const char *status)
 {
     char const *name = UserMapName;
-    if (!name[0] && level > 0 && (unsigned)level < ARRAY_SIZE(LevelInfo))
+    if (name[0])
+    {
+        for (auto s = name; *s; ++s)
+            if (*s == '/' || *s == '\\')
+                name = s + 1;
+    }
+    else if (level > 0 && (unsigned)level < ARRAY_SIZE(LevelInfo))
         name = LevelInfo[level].Description;
     char title[96], transfer[96] = {};
     Bsnprintf(title, sizeof(title), "Entering %s", name && name[0] ? name : "multiplayer match");
@@ -21626,7 +21632,7 @@ LoadingLevelScreen(void)
     if (CommEnabled && !SW_DemoWatching())
     {
         auto const title = SW_DrawNetworkMapStatus(Level);
-        NNB_LevelProgress("Opening map", 0, 1, timerGetTicks(), false, title);
+        NNB_MapWaitProgress(title, false, timerGetTicks());
         videoNextPage();
         return;
     }
@@ -22657,7 +22663,7 @@ void InitRunLevel(void)
     {
         DrawLoadLevelScreen();
         auto const title = SW_DrawNetworkMapStatus(Level);
-        NNB_LevelProgress("Map ready", 1, 1, timerGetTicks(), false, title);
+        NNB_MapWaitProgress(title, true, timerGetTicks());
         videoNextPage();
     }
 

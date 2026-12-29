@@ -147,8 +147,15 @@ struct nnb_traindraw_t
 
     bool place(tspritetype &t, spritetype const &s) const
     {
-        if (!active || g_nnbAhead || s.xvel || s.statnum == STAT_PROJECTILE || s.statnum == STAT_PLAYER
-            || NNB_TrainInSector(s.sectnum) < 0 || !cars[s.sectnum].valid())
+        if ((!active && !g_nnbAhead) || s.xvel || s.statnum == STAT_PROJECTILE || s.statnum == STAT_PLAYER
+            || NNB_TrainInSector(s.sectnum) < 0)
+            return false;
+        // The predictor records this sprite with the current simulation
+        // walls, then places it in the drawn car. Its first pose must use
+        // those walls too. bpos would add a second train step at birth.
+        if (g_nnbAhead)
+            return true;
+        if (!cars[s.sectnum].valid())
             return false;
         cars[s.sectnum].placeSprite(t);
         return true;

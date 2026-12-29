@@ -39,6 +39,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "fx_man.h"
 #include "sounds.h"
 #include "config.h"
+#include "nnbspectator.h"
 #include "common.h"
 #include "common_game.h"
 
@@ -859,6 +860,8 @@ static void CONFIG_WriteCvars()
 
 void CONFIG_WriteSetup(void)
 {
+    if (g_nnbServerViewer)
+        return;
     int32_t dummy;
     char buf[80];
 

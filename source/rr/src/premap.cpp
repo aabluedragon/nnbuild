@@ -470,7 +470,7 @@ static void G_PrecacheSprites(void)
     }
 }
 
-static void G_LoadMeter(const char *stage, int done, int total, uint32_t start)
+char const *G_LoadMapTitle(void)
 {
     char const *title = nullptr;
     if (boardfilename[0] && ud.level_number == 7 && ud.volume_number == 0)
@@ -484,7 +484,12 @@ static void G_LoadMeter(const char *stage, int done, int total, uint32_t start)
         title = "CLOSE ENCOUNTERS";
     else if ((unsigned)ud.volume_number < MAXVOLUMES && (unsigned)ud.level_number < MAXLEVELS)
         title = g_mapInfo[ud.volume_number * MAXLEVELS + ud.level_number].name;
-    NNB_LevelProgress(stage, done, total, start, false, title);
+    return title;
+}
+
+static void G_LoadMeter(const char *stage, int done, int total, uint32_t start)
+{
+    NNB_LevelProgress(stage, done, total, start, false, G_LoadMapTitle());
 }
 
 static void G_DoLoadScreen(const char *statustext, int32_t percent)
@@ -631,7 +636,7 @@ void G_CacheMapData(void)
 
     j = 0;
     bool const network = (g_netClient || numplayers > 1) && !g_forceHeadless;
-    nnb_loadprogress_t progress{ timerGetTicks(), network ? 80u : 250u };
+    nnb_loadprogress_t progress{ timerGetTicks(), network ? 80u : 250u, network };
 
     for (i=0; i<MAXTILES; i++)
     {

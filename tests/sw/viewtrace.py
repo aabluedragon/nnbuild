@@ -53,6 +53,7 @@ turn; the mouse shows as a turn with no key):
 Prints one summary line; with -v also each stretch.
 """
 import bisect, math, statistics, sys
+from pathlib import Path
 
 FWD, BACK, SL, SR, TL, TR, JUMP, CROUCH = 1, 2, 4, 8, 16, 32, 64, 128
 KINDS = {FWD: "walk", BACK: "walk", SL: "strafe", SR: "strafe", TL: "turn", TR: "turn",
@@ -965,6 +966,43 @@ def check_lift(path, out):
     return min(up, down) >= 90 * 256 and p95 <= 2 * 256 and max(errors) < 5 * 256
 
 
+def check_marker(path, out):
+    # Match the rendered sprite to the car wall from that picture, not
+    # to the next tick or to the time spent drawing the rest of the scene.
+    times, walls, sample = [], [], None
+    with open(path) as trace:
+        for line in trace:
+            p = line.split()
+            if len(p) == 3 and p[0] == "T":
+                sample = float(p[2])
+            if sample is not None and len(p) == 6 and p[:2] == ["E", "0"]:
+                x, y, x1, y1 = map(int, p[2:])
+                times.append(sample)
+                walls.append((complex(x, y), complex(x1 - x, y1 - y)))
+    release, picture, samples = None, None, []
+    with open(Path(path).with_name("player") / "out.txt", errors="replace") as log:
+        for line in log:
+            if line.startswith("ahead: picture at "):
+                picture = float(line.split()[3])
+            elif line.startswith("ahead: sprite ") and "(tile 3190) let go" in line:
+                release = float(line.split()[-2])
+            elif picture is not None and line.startswith("tswatch: at "):
+                k = bisect.bisect_left(times, picture - .25)
+                if k < len(times) and abs(times[k] - picture) <= .25:
+                    origin, edge = walls[k]
+                    pos = complex(*map(int, line.split()[7:9]))
+                    samples.append((picture, 6000 * (pos - origin) / edge))
+    if (release is None or len(samples) < 100 or
+            not any(-150 < t - release < 0 for t, _ in samples) or
+            not any(0 <= t - release < 100 for t, _ in samples)):
+        out.append("missing respawn marker handover")
+        return False
+    center = complex(statistics.median(z.real for _, z in samples), statistics.median(z.imag for _, z in samples))
+    drift = max(abs(z - center) for _, z in samples)
+    out.append(f"marker drift {drift:.1f} units in {len(samples)} frames")
+    return drift < 14
+
+
 def check_subway(path, out, host):
     # Compare against a wall as drawn. A smooth world-space trace alone
     # misses the player sliding off a car as it takes a bend.
@@ -1051,7 +1089,7 @@ def check_ride(frames, out):
 def main():
     args = [a for a in sys.argv[1:] if a not in ("-v", "--steady-turn", "--check-turn", "--check-menu", "--check-rest",
                                                 "--check-mouse", "--check-walk", "--check-arc", "--check-circle", "--check-strafe", "--fixed-turn", "--check-contact",
-                                                "--check-ride", "--check-subway", "--check-riders", "--check-sway", "--check-boarding",
+                                                "--check-ride", "--check-subway", "--check-marker", "--check-riders", "--check-sway", "--check-boarding",
                                                 "--check-swing", "--check-lift", "--check-pickup", "--check-charge", "--check-chase")]
     verbose = "-v" in sys.argv
     path = args[0]
@@ -1190,6 +1228,7 @@ def main():
     failed_ride = "--check-ride" in sys.argv and not check_ride(frames, out)
     failed_ride |= "--check-boarding" in sys.argv and not check_boarding(path, out)
     failed_ride |= "--check-pickup" in sys.argv and not check_pickup(path, out)
+    failed_ride |= "--check-marker" in sys.argv and not check_marker(path, out)
     failed_ride |= "--check-lift" in sys.argv and not check_lift(path, out)
     failed_ride |= "--check-swing" in sys.argv and not check_swing(frames, out)
     failed_ride |= "--check-chase" in sys.argv and not check_chase(path, frames, args[2], out)

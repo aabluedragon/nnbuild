@@ -634,7 +634,7 @@ void DoTheCache(void)
     PreCacheOverride();
 
     int total = 0;
-    nnb_loadprogress_t progress{ started, 80 };
+    nnb_loadprogress_t progress{ started, 80, network };
     if (network)
         for (i = 0; i < MAXTILES; ++i)
             if (TEST(gotpic[i>>3], 1<<(i&7)) && !waloff[i])

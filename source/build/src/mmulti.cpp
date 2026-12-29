@@ -1849,10 +1849,14 @@ int initmultiplayersparms(int argc, const char * const *argv)
         EM_ASM({ Module['nnbNetKind'] = $0; }, webKind);
 #else
     // A host also takes players who join from a web browser, on the same port.
-    if (networkmode == MMULTI_MODE_MS && net_imhost() && !nnbots::local && mmulti_webplayersallowed())
+    if (networkmode == MMULTI_MODE_MS && net_imhost() && !nnbots::local)
     {
-        enet_webnet_attach(nethost);
-        printf("mmulti: players can also join from a web browser (WebRTC and WebTransport)\n");
+        NNB_SpectatorListen(nethost);
+        if (mmulti_webplayersallowed())
+        {
+            enet_webnet_attach(nethost);
+            printf("mmulti: players can also join from a web browser (WebRTC and WebTransport)\n");
+        }
     }
 #endif
 

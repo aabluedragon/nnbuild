@@ -11,14 +11,16 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/bots"))
+sys.path.insert(0, str(ROOT / "tests/rounds"))
 import run as match
+from loading import check_loading
 
 
 def web_guest(game, folder, args):
     runtime, _, _, archive = match.GAMES[game]
     web_game = {"atomic": "duke", "aftershock": "ionfury", "ionfury": "ionfury-base"}.get(game, game)
     dist = "web-" + runtime if runtime in ("sw", "rr", "blood", "exhumed") else "web"
-    query = f"net=wt&join=127.0.0.1%3A{args.port}&args=-name%20Guest&bits={args.web}"
+    query = f"net=wt&env=NNB_LOADLOG=1&join=127.0.0.1%3A{args.port}&args=-name%20Guest&bits={args.web}"
     env = dict(os.environ, WORK=str(folder / "browser"), WEB_GAME=web_game,
                NNB_GRP=str((folder / archive).resolve()), WEB_DIR=str((args.dist / dist).resolve()),
                WEB_QUERY=query, WEB_EXPECT_BITS=str(args.web), WEB_SECS="65")
@@ -100,7 +102,8 @@ def play(game, folder, args):
                 raise ValueError(f"browser {seen} disagrees with host {published}")
             check_solo(seen)
             check_welcome(server, client)
-            print(f"{game} WASM{args.web}: both rounds and private welcome passed", flush=True)
+            title = check_loading(client.split("Round: client ", 2)[1])
+            print(f"{game} WASM{args.web}: both rounds, private welcome and loading {title} passed", flush=True)
             return
         match.launch(folder / "peer", guest, processes)
         start = time.monotonic()

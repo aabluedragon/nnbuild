@@ -776,6 +776,34 @@ void sdlayer_sethints()
 #endif
 }
 
+// Decide before logging and before any SDL, GTK or setup window can
+// open. The game parses these switches later for its network and sound.
+static void sdlayer_detectHeadless(int argc, char const *const *argv)
+{
+    bool server = false, tool = false, stdioOwned = false, resume = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        char const *a = argv[i];
+        if (!a || *a != '-') continue;
+        while (*a == '-') ++a;
+        server |= !Bstrcasecmp(a, "headless") || !Bstrcasecmp(a, "hl") || !Bstrcasecmp(a, "console") ||
+                  !Bstrcasecmp(a, "dedicated") || !Bstrcasecmp(a, "dd");
+        tool |= !Bstrcasecmp(a, "skin-template") || !Bstrncasecmp(a, "skin-template=", 14) ||
+                !Bstrcasecmp(a, "skin-pack") || !Bstrncasecmp(a, "skin-pack=", 10);
+        stdioOwned |= !Bstrcasecmp(a, "content-probe") || !Bstrcasecmp(a, "mcp-stdio") ||
+                      !Bstrcasecmp(a, "editor-mcp");
+        resume |= !Bstrcasecmp(a, "server-resume");
+    }
+    g_forceHeadless = server || tool;
+#ifdef _WIN32
+    if (server && !tool && !stdioOwned)
+        windowsSetupServerConsole(resume);
+#else
+    UNREFERENCED_PARAMETER(stdioOwned);
+    UNREFERENCED_PARAMETER(resume);
+#endif
+}
+
 #ifdef _WIN32
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrevInst, LPSTR lpCmdLine, int nCmdShow)
 #elif defined __ANDROID__
@@ -812,6 +840,7 @@ int main(int argc, char *argv[])
     signal(SIGFPE, sighandler);
 #endif
 
+    sdlayer_detectHeadless(argc, argv);
     engineSetupLogging(argc, argv);
 
 #if SDL_VERSION_ATLEAST(2, 0, 8)
@@ -856,30 +885,6 @@ int main(int argc, char *argv[])
 #ifdef __ANDROID__
     SDL_SetEventFilter(sdlayer_mobilefilter, NULL);
 #endif
-
-    // Detect headless/console/dedicated mode before any window is created. The
-    // game layer parses these again for its own setup (muting sound etc.), but
-    // the startup/setup window is opened here, before app_main() parses the
-    // command line, so we must recognize them up front to suppress that too.
-    // A dedicated server has no operator at a screen, so it never needs a window
-    // or an OpenGL/graphics context - run it fully headless.
-    // (Before SDL's video starts for GTK, just below: that connects to the desktop
-    // of whoever starts the server, and the "dummy" driver initsystem() asks for
-    // came too late. The server then had a window, and took keys pressed in it.)
-    for (int ha = 1; ha < argc; ha++)
-    {
-        if (!argv[ha] || argv[ha][0] != '-') continue;
-        const char *a = argv[ha];
-        while (*a == '-') a++;                          // accept --headless and -hl
-        if (!Bstrcasecmp(a, "skin-template") || !Bstrncasecmp(a, "skin-template=", 14) ||
-            !Bstrcasecmp(a, "skin-pack") || !Bstrncasecmp(a, "skin-pack=", 10) ||
-            !Bstrcasecmp(a, "headless") || !Bstrcasecmp(a, "hl") ||
-            !Bstrcasecmp(a, "console") || !Bstrcasecmp(a, "dedicated") || !Bstrcasecmp(a, "dd"))
-        {
-            g_forceHeadless = 1;
-            break;
-        }
-    }
 
 #ifdef _WIN32
     UNREFERENCED_PARAMETER(hInst);
@@ -1067,7 +1072,12 @@ int32_t initsystem(void)
         // software path since the dummy driver has no OpenGL, and skip all
         // drawing in the game loop. The net effect is a terminal-only server.
         LOG_F(INFO, "Headless mode: no window or graphics (dedicated console server).");
+        // Do not export the dummy driver to the spectator process.
+#ifdef SDL_HINT_VIDEODRIVER
+        SDL_SetHintWithPriority(SDL_HINT_VIDEODRIVER, "dummy", SDL_HINT_OVERRIDE);
+#else
         SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
+#endif
         if (SDL_WasInit(SDL_INIT_VIDEO) == SDL_INIT_VIDEO)   // with another driver, by something before this
             SDL_QuitSubSystem(SDL_INIT_VIDEO);
 #ifdef USE_OPENGL

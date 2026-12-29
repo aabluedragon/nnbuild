@@ -42,6 +42,7 @@ bool probingLaunch;
 
 std::vector<ServerLevel> cycle;
 int cycleIndex = -1;
+int startCycleIndex = -1;
 bool cycleLoaded, rotateRequested;
 ServerLevel nextLevel;
 int nextCycleIndex = -1;
@@ -73,6 +74,19 @@ bool validCycleEntry(ServerLevel const &entry)
 bool hostCanSwitch(void)
 {
     return myconnectindex == connecthead && numplayers > 1 && g_networkBroadcastMode == NETMODE_MASTERSLAVE;
+}
+
+// Numbers shown by "mapcycle list" are one-based.
+int cycleNumber(const char *text)
+{
+    unsigned n = 0;
+    for (; *text; ++text)
+    {
+        if (*text < '0' || *text > '9') return -1;
+        n = n * 10 + (*text - '0');
+        if (n > maxCycleEntries) return -1;
+    }
+    return static_cast<int>(n) - 1;
 }
 
 bool parseEpisodeLevel(std::string const &name, int &volume, int &level)
@@ -156,6 +170,8 @@ void readCycle(void)
     while (cycle.size() < maxCycleEntries && std::getline(file, line))
     {
         ++lineNumber;
+        if (lineNumber == 1 && line.compare(0, 3, "\xef\xbb\xbf") == 0)
+            line.erase(0, 3);  // UTF-8 BOM from Windows text editors
         std::istringstream input(line);
         input >> std::ws;
         int const first = input.peek();
@@ -352,7 +368,7 @@ bool Net_ServerLevelChangePending(void)
 
 void Net_RunServerLevelChange(void)
 {
-    if (g_lateJoinFreeze)
+    if (Net_MapChangeWaitingForJoin())
         return;
 
     if (contentProbe != -1)
@@ -409,8 +425,7 @@ void Net_RunServerLevelChange(void)
         return;
     }
 
-    if (nextCycleIndex >= 0)
-        cycleIndex = nextCycleIndex;
+    cycleIndex = nextCycleIndex;
     nextCycleIndex = -1;
     nextFromEndOfLevel = false;
     ud.m_volume_number = volume;
@@ -482,9 +497,11 @@ static void checkRoundLimits()
 
 void Net_CheckMapRotation(void)
 {
-    if (!rotateRequested && !Net_ServerLevelChangePending() && !g_lateJoinFreeze)
+    if (Net_MapChangeWaitingForJoin())
+        return;
+    if (!rotateRequested && !Net_ServerLevelChangePending())
         checkRoundLimits();
-    if (!rotateRequested || Net_ServerLevelChangePending() || g_lateJoinFreeze)
+    if (!rotateRequested || Net_ServerLevelChangePending())
         return;
 
     rotateRequested = false;
@@ -505,7 +522,7 @@ static int currentCycleEntry(void)
     for (size_t i = 0; i < cycle.size(); i++)
     {
         ServerLevel const &entry = cycle[i];
-        if (!entry.pack.empty())
+        if (!entry.pack.empty() && (g_netModFileCount || Bstrcasecmp(entry.pack.c_str(), "base")))
             continue;
         int volume, level;
         if (parseEpisodeLevel(entry.level, volume, level))
@@ -515,11 +532,22 @@ static int currentCycleEntry(void)
             continue;
         }
         size_t const cut = entry.level.find_last_of("/\\");
-        std::string const name = cut == std::string::npos ? entry.level : entry.level.substr(cut + 1);
+        std::string name = cut == std::string::npos ? entry.level : entry.level.substr(cut + 1);
+        if (name.find('.') == std::string::npos)
+            name += ".map";
         if (board[0] && !Bstrcasecmp(name.c_str(), boardName))
             return static_cast<int>(i);
     }
     return -1;
+}
+
+static int queueCycleEntry(int index)
+{
+    auto const &target = cycle[index];
+    if (!Net_QueueServerLevel(target.pack.c_str(), target.level.c_str()))
+        return -1;
+    nextCycleIndex = index;
+    return index;
 }
 
 int32_t Net_RotateNextMap(void)
@@ -533,16 +561,13 @@ int32_t Net_RotateNextMap(void)
         ? wrand() % cycle.size()
         : (cycleIndex + 1) % cycle.size();
 
-    auto const &target = cycle[index];
-    if (!Net_QueueServerLevel(target.pack.c_str(), target.level.c_str()))
-        return -1;
-    nextCycleIndex = index;
-    return index;
+    return queueCycleEntry(index);
 }
 
 void Net_ListMapRotation(void)
 {
     readCycle();
+    int const current = cycleIndex < 0 && (ud.gm & MODE_GAME) ? currentCycleEntry() : cycleIndex;
     OSD_Printf("Map cycle (%u, %s)\n", static_cast<unsigned>(cycle.size()),
                g_mapRotationMode == 2 ? "random" : g_mapRotationMode == 1 ? "sequential" : "off");
     for (size_t i = 0; i < cycle.size(); ++i)
@@ -550,7 +575,7 @@ void Net_ListMapRotation(void)
         auto const &entry = cycle[i];
         OSD_Printf("  %u. %s | %s%s\n", static_cast<unsigned>(i + 1),
                    entry.pack.empty() ? "current" : entry.pack.c_str(),
-                   entry.level.c_str(), static_cast<int>(i) == cycleIndex ? " (current)" : "");
+                   entry.level.c_str(), static_cast<int>(i) == current ? " (current)" : "");
     }
 }
 
@@ -570,6 +595,19 @@ int Net_MapCycleCommand(const osdfuncparm_t *parm)
     if (Net_ServerLevelChangePending())
     {
         OSD_Printf("Wait for the pending level change before editing the map cycle.\n");
+        return OSDCMD_OK;
+    }
+    if (parm->numparms == 2 && !Bstrcasecmp(parm->parms[0], "start"))
+    {
+        readCycle();
+        int const index = cycleNumber(parm->parms[1]);
+        if (index < 0 || index >= static_cast<int>(cycle.size()))
+            OSD_Printf("No such map cycle entry. Use mapcycle list to see the entry numbers.\n");
+        else if (queueCycleEntry(index) >= 0 && !g_mapRotationMode)
+        {
+            g_mapRotationMode = 1;
+            Net_BroadcastRotationMode();
+        }
         return OSDCMD_OK;
     }
     if (parm->numparms == 1 && !Bstrcasecmp(parm->parms[0], "clear"))
@@ -606,6 +644,12 @@ int Net_MapCycleCommand(const osdfuncparm_t *parm)
     return OSDCMD_SHOWHELP;
 }
 
+bool Net_SetMapCycleStart(const char *number)
+{
+    startCycleIndex = cycleNumber(number);
+    return startCycleIndex >= 0;
+}
+
 void Net_SetServerLaunchFile(const char *path, bool probe)
 {
     launchFile = path;
@@ -615,24 +659,68 @@ void Net_SetServerLaunchFile(const char *path, bool probe)
 bool Net_IsContentLaunch(void) { return !launchFile.empty(); }
 bool Net_IsContentProbe(void) { return probingLaunch; }
 
+// The spectator launched from the terminal needs the same pack, even if a
+// rotation has replaced the original command line or reloaded the list.
+static bool packOverridden;
+const char *Net_ServerPackOverride(void)
+{
+    return packOverridden ? launch.target.pack.c_str() : nullptr;
+}
+
+// Select the pack before loading scripts, ART or sending startup files.
+// Explicit "base" clears any command-line packs. "current" keeps them.
+static void selectLaunchPack(std::string const &pack)
+{
+    packOverridden = true;
+    G_ReplaceCommandGroups(pack.empty() ? std::vector<std::string>{} : std::vector<std::string>{pack});
+    clearScriptNamePtr();
+    g_scriptNamePtr = nullptr;
+    clearDefNamePtr();
+    g_defNamePtr = nullptr;
+    g_noAutoLoad = 1;
+}
+
 bool Net_RestoreServerLaunch(void)
 {
     if (!Net_IsContentLaunch())
+    {
+        if (startCycleIndex < 0)
+            return true;
+        if (CommandMap)
+        {
+            LOG_F(ERROR, "Choose either --mapcycle-start or -map for the starting level.");
+            return false;
+        }
+        readCycle();
+        if (startCycleIndex >= static_cast<int>(cycle.size()))
+        {
+            LOG_F(ERROR, "No entry %d in maplist.txt (%d entries loaded)", startCycleIndex + 1, (int)cycle.size());
+            return false;
+        }
+        auto const &entry = cycle[startCycleIndex];
+        if (!entry.pack.empty())
+        {
+            std::string pack;
+            if (Bstrcasecmp(entry.pack.c_str(), "base") && !Net_ResolvePack(entry.pack.c_str(), pack))
+            {
+                LOG_F(ERROR, "Could not open server pack '%s'", entry.pack.c_str());
+                return false;
+            }
+            launch.target.pack = pack;
+            selectLaunchPack(launch.target.pack);
+        }
+        cycleIndex = startCycleIndex;
+        g_mapRotationMode = 1;
         return true;
+    }
 
     if (!readLaunchFile(launch))
     {
         LOG_F(ERROR, "Could not read server content state from '%s'", launchFile.c_str());
         return false;
     }
-    G_ReplaceCommandGroups(launch.target.pack.empty() ? std::vector<std::string>{}
-                                                       : std::vector<std::string>{launch.target.pack});
-    clearScriptNamePtr();
-    g_scriptNamePtr = nullptr;
-    clearDefNamePtr();
-    g_defNamePtr = nullptr;
+    selectLaunchPack(launch.target.pack);
     CommandMap = nullptr;
-    g_noAutoLoad = 1;
     if (!probingLaunch)
     {
         g_netLateJoin = g_netStartNow = 1;
@@ -663,12 +751,20 @@ bool Net_ApplyServerLaunchLevel(void)
         return true;
     }
 
-    if ((numplayers > 1 || (g_netStartNow && networkmode >= 0)) && myconnectindex == connecthead && CommandMap)
+    if (startCycleIndex >= 0 && !hostCanSwitch())
+    {
+        LOG_F(ERROR, "--mapcycle-start requires a multiplayer host");
+        return false;
+    }
+    auto const target = startCycleIndex >= 0 ? cycle[startCycleIndex].level.c_str() : CommandMap;
+    if ((numplayers > 1 || (g_netStartNow && networkmode >= 0)) && myconnectindex == connecthead && target)
     {
         int volume, level;
         std::string map;
-        if (!selectLevel(CommandMap, volume, level, map))
+        if (!selectLevel(target, volume, level, map))
             return false;
+        if (startCycleIndex >= 0)
+            LOG_F(INFO, "Starting on map cycle entry %d: %s", startCycleIndex + 1, target);
         Bstrncpyz(boardfilename, map.c_str(), sizeof(boardfilename));
         ud.m_volume_number = ud.volume_number = volume;
         ud.m_level_number = ud.level_number = level;
@@ -686,11 +782,19 @@ bool Net_CheckLaunchMap(void)
         : g_mapInfo[ud.volume_number * MAXLEVELS + ud.level_number].filename;
     vec3_t position;
     int16_t angle, sector;
-    return path && engineLoadBoard(path, VOLUMEONE | 8, &position, &angle, &sector) >= 0;
+    // Use the same search mode as G_EnterLevel. Only built-in shareware
+    // levels are restricted to the base GRP. A staged user map is loose.
+    char const flags = 8 | (boardfilename[0] ? 0 : VOLUMEONE);
+    if (path && engineLoadBoard(path, flags, &position, &angle, &sector) >= 0)
+        return true;
+    LOG_F(ERROR, "Could not validate server map '%s'", path ? path : "");
+    return false;
 }
 
 void Net_RestoreServerSettings(void)
 {
+    if (startCycleIndex >= 0)
+        g_mapRotationMode = 1;
     if (!Net_IsContentLaunch() || probingLaunch)
         return;
 

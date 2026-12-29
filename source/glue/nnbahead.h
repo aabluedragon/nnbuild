@@ -285,7 +285,15 @@ typedef struct nnb_ahead_t
     struct firedat_t { int32_t x, y, z; uint32_t run; int16_t sect; bool match; nnb_carframe_t car; } firedAt[MAXSPRITES];
     int16_t  made[NNB_AHEAD_SPAWNS];   // made in the run, in the tick being run
     int      numMade;
-    spritetype endSprite[MAXSPRITES];  // a touched sprite at the end of the last run
+    // Keep just the fields used for confirmation. A sample of a moving
+    // sector needs its wall pose from the same tick as the sprite.
+    struct
+    {
+        vec3_t pos;
+        nnb_carframe_t car;
+        int16_t statnum, picnum;
+        uint16_t cstat;
+    } endSprite[MAXSPRITES];
     uint64_t hashWithout[2][MAXSPRITES];
     uint64_t sectWithout[2][MAXSECTORS];
     uint64_t wallWithout[2][MAXWALLS];
@@ -1069,7 +1077,9 @@ static inline void NNB_AheadRecord(nnb_ahead_t &a, int s, int fields)
         if (s == 1 && !made)
         {
             NNB_AheadSetBit(a.hide, i);   // the match's own is drawn as the run has it, or is gone
-            a.endSprite[i] = sprite[i];
+            auto const &obj = sprite[i];
+            a.endSprite[i] = { obj.xyz, alive ? a.train(obj.sectnum) : nnb_carframe_t{},
+                               (int16_t)obj.statnum, (int16_t)obj.picnum, (uint16_t)obj.cstat };
         }
         if (!alive || (unsigned)sprite[i].sectnum >= (unsigned)numsectors || (sprite[i].cstat & 32768))
             continue;
@@ -1954,11 +1964,22 @@ static inline void NNB_AheadLetGo(nnb_ahead_t &a, int32_t from)
         // may never have the same shade or frame several ticks apart.
         auto const &e = a.endSprite[i];
         auto const &m = sprite[i];
+        // The run can be several train steps ahead of the match. Compare
+        // the two positions on the same car, including when a held sprite
+        // times out. Using the world delta here flings a respawn marker
+        // down the aisle for the duration of the handover.
+        auto pos = e.pos;
+        if (e.car.valid() && m.statnum != MAXSTATUS)
+        {
+            auto const car = a.train(m.sectnum);
+            if (car.valid() && e.car.wallId == car.wallId)
+                e.car.place(pos);
+        }
         bool caught = false;
         if (from > a.runFrom && a.runFrom >= 0 && from - t > 1)
             caught = e.statnum == MAXSTATUS
                      ? m.statnum == MAXSTATUS
-                     : m.statnum == e.statnum && m.x == e.x && m.y == e.y && m.z == e.z && m.cstat == e.cstat;
+                     : m.statnum == e.statnum && m.x == pos.x && m.y == pos.y && m.z == pos.z && m.cstat == e.cstat;
         caught = NNB_AheadCaughtLong(a.caughtSprite[i], caught, from);
         bool const confirmed = spritesOnly && from - t >= 3 && (m.statnum == MAXSTATUS || !NNB_AheadIsProjectile(a, i));
         if (!caught && !confirmed && from - t <= NNB_AHEAD_KEEP_TICKS)
@@ -1971,8 +1992,8 @@ static inline void NNB_AheadLetGo(nnb_ahead_t &a, int32_t from)
         a.numTouched--;
         // Moving still: slides back to the match's.
         if (!caught && m.statnum != MAXSTATUS && m.statnum == e.statnum && m.picnum == e.picnum &&
-            (e.x != m.x || e.y != m.y || e.z != m.z))
-            NNB_ZpCatchUpBy(i, from, e.x - m.x, e.y - m.y, e.z - m.z, NNB_AHEAD_HANDOVER_MS, true);
+            (pos.x != m.x || pos.y != m.y || pos.z != m.z))
+            NNB_ZpCatchUpBy(i, from, pos.x - m.x, pos.y - m.y, pos.z - m.z, NNB_AHEAD_HANDOVER_MS, true);
     }
     for (int k = 0; k < a.numSect; k++)
     {

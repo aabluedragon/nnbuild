@@ -78,6 +78,10 @@ Enter `spectate host:port` at the main menu in any game to
 [watch live](../multiplayer/playing-online.md#watch-a-live-match).
 Use the arrow keys to change views and Esc to leave.
 
+In the terminal of a dedicated server, enter `spectate` without an address.
+It opens the local match in a separate spectator window. Closing the window
+leaves the console available and the match running.
+
 ## Demos
 
 These work in every game. [Demos and live streaming](../multiplayer/demos.md)
@@ -303,6 +307,7 @@ it. See [`mapcycle`](#mapcycle) for how the rotation is filled.
 ```text
 mapcycle
 mapcycle list
+mapcycle start <number>
 mapcycle add [pack|base|current] <E#L#|map path>
 mapcycle clear
 mapcycle reload
@@ -314,6 +319,7 @@ another.
 | Form | What it does | Who |
 | --- | --- | --- |
 | `mapcycle` or `mapcycle list` | Shows the rotation and marks the current entry. | Anyone |
+| `mapcycle start <number>` | Switches to a numbered entry, starting at 1. Enables sequential rotation if it was off. | Host |
 | `mapcycle add <level>` | Adds a level of the current pack. | Host |
 | `mapcycle add <pack> <level>` | Adds a level of another pack, of `base`, or of `current`. | Host |
 | `mapcycle clear` | Empties the rotation. | Host |

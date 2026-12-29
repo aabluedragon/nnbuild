@@ -727,7 +727,15 @@ NNB_GRP=/path/to/DUKE3D.GRP PR_SCRIPT=subway PR_DELAYS=60 PR_JITTER=12 \
   PR_LOSS=1 UDP_BASELINE_HOLD=500 bash tests/sw/prediction.sh duke
 NNB_DATA=/folder/with/the/games PR_SCRIPT=subway PR_DELAYS=60 PR_JITTER=12 \
   PR_LOSS=1 UDP_BASELINE_HOLD=500 bash tests/sw/prediction.sh rr
+NNB_GRP=/path/to/DUKE3D.GRP PR_SCRIPT=marker PR_DELAYS=55 PR_JITTER=6 \
+  PR_FPS=120 bash tests/sw/prediction.sh duke
 ```
+
+The marker test collects an item in the car, then checks the position of
+its respawn marker relative to the moving wall. It requires samples during
+the handover from predicted to confirmed motion. The `trorpath.cpp` fixture
+also checks that an object moving independently inside the car keeps its
+own correction as the train turns.
 
 Repeat the subway tests with `PR_ROLE=host` to watch another player join
 the moving car. This checks both riders during the file transfer and verifies

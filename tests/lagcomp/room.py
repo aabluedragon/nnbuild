@@ -4,13 +4,14 @@ one large square room with nothing in it to hide behind, four places to
 start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
-Usage: room.py <file.map> [--wall|--card|--rr|--launch|--pickup|--rr-pickup|--subway|--rr-subway|--lift|--rr-lift|--fury-lift|--exhumed-lift|--sw-lift|--swing|--rr-swing|--fury-pit|--fury-shots|--fury-glass]
+Usage: room.py <file.map> [--wall|--card|--exit|--rr|--launch|--pickup|--rr-pickup|--subway|--marker|--rr-subway|--lift|--rr-lift|--fury-lift|--exhumed-lift|--sw-lift|--swing|--rr-swing|--fury-pit|--fury-shots|--fury-glass]
        room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact|--exhumed-fire|--exhumed-berries|--exhumed-stairs|--exhumed-cobra|--exhumed-wheel]
        room.py <file.map> [--bot-close|--bot-far|--bot-supply|--bot-ally|--bot-airstrike|--bot-garand|--bot-colts|--bot-eye|--bot-boost|--rr-bot-boost|--bot-holo]
        room.py <file.map> [--bot-escort|--rr-bot-escort|--exhumed-bot-escort|--blood-bot-escort] [--obstacles|--lift|--locked]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
 The card variant puts a blue access switch in front of each start.
+The exit variant puts an end-of-level button in front of each start.
 The Redneck variant provides flat ground with no pickups for movement tests.
 The launch variant gives each player rockets and a clear flight to the east.
 The lift variants start in a two-stop elevator which can be used in both directions.
@@ -28,6 +29,7 @@ circle = sys.argv[-1] == "--circle"
 if circle:
     sys.argv.pop()
 card_test = sys.argv[2:] == ["--card"]
+exit_test = sys.argv[2:] == ["--exit"]
 fury_shots = sys.argv[2:] == ["--fury-shots"]
 exhumed_fire = sys.argv[2:] == ["--exhumed-fire"]
 exhumed_cobra = sys.argv[2:] == ["--exhumed-cobra"]
@@ -44,10 +46,11 @@ bot_eye = sys.argv[2:] == ["--bot-eye"]
 bot_boost = sys.argv[2:] in (["--bot-boost"], ["--rr-bot-boost"], ["--bot-holo"])
 contact = bot_boost or bot_eye or bot_close or bot_far or fury_shots or exhumed_fire or exhumed_cobra or exhumed_wheel or exhumed_berries or sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
 pit = sys.argv[2:] == ["--fury-pit"]
-wall_test = card_test or contact or pit or sys.argv[2:] == ["--wall"]
+wall_test = card_test or exit_test or contact or pit or sys.argv[2:] == ["--wall"]
 pickup = sys.argv[2:] in (["--pickup"], ["--rr-pickup"])
 rr_test = sys.argv[2:] in (["--rr"], ["--rr-pickup"], ["--rr-subway"], ["--rr-swing"], ["--rr-lift"], ["--rr-contact"], ["--rr-bot-boost"], ["--rr-bot-escort"])
-subway = sys.argv[2:] in (["--subway"], ["--rr-subway"])
+marker = sys.argv[2:] == ["--marker"]
+subway = marker or sys.argv[2:] in (["--subway"], ["--rr-subway"])
 swing = sys.argv[2:] in (["--swing"], ["--rr-swing"])
 launch = sys.argv[2:] == ["--launch"]
 if pickup or launch:
@@ -335,6 +338,8 @@ if subway:
     walls += [wall(x, y, 4+(i+1)%4) for i, (x, y) in enumerate(square(30000))]
     walls += [wall(*car[-i], 8+(i+1)%4, 3-i, 0) for i in range(4)]
     sprites = [sprite(*xy, APLAYER) for xy in starts] + [sprite(*center, 1, lotag=6)]
+    if marker:  # Walk a few steps to collect the item, then watch it respawn.
+        sprites += [sprite(x + 1070, y, 23) for x, y in starts]
     route = square(10000)
     sprites += [sprite(*xy, 6, sect=1, lotag=i) for i, xy in enumerate(route[1:] + route[:1])]
     out = struct.pack("<iiiihhH", 7, *starts[0], FLOOR - (40 << 8), 0, 0, 2) + sector(0, 4, 160) + sector(4, 8, 0)
@@ -395,6 +400,12 @@ for n, (x, y) in enumerate(STARTS):
         sprites.append(sprite(x, y, 23))   # RPG
         sprites.append(sprite(x, y, 44))   # rockets
         continue
+    if exit_test:
+        # A usable end button in front of every multiplayer spawn.
+        button = bytearray(sprite(x + 484, y, 142, ang=1024, lotag=-1, z=-(24 << 8)))
+        struct.pack_into("<h", button, 12, 80)
+        struct.pack_into("<BB", button, 20, 16, 16)
+        sprites.append(button)
     if card_test:
         switch = bytearray(sprite(x + 1240, y, 130, ang=1024))
         struct.pack_into("<ih", switch, 8, -(38 << 8), 16)  # z and wall alignment

@@ -295,7 +295,8 @@ static void G_ShowParameterHelp(void)
         "--version\tSay which release this is\n"
         "-l#\t\tWarp to level #, see -v\n"
         "--level [#]\tWarp to level #\n"
-        "-map [file.map]\tLoads a map\n"
+        "-map [file.map]\tLoads a map with its companion files\n"
+        "--mapcycle-start <N>\tHost: start on entry N of maplist.txt (1 is first) and rotate in order\n"
         "-m\t\tDisable monsters\n"
         "-nam/-ww2gi\tRun in NAM or WW2GI-compatible mode\n"
         "-net <command>\tEnable multiplayer (see below)\n"
@@ -671,6 +672,18 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                         i++;
                     }
                     i++;
+                    continue;
+                }
+                if (!Bstrcasecmp(c + 1, "mapcycle-start") || !Bstrncasecmp(c + 1, "mapcycle-start=", 15))
+                {
+                    char const *value = Bstrchr(c + 1, '=');
+                    value = value ? value + 1 : ++i < argc ? argv[i] : nullptr;
+                    if (!value || (!resume && !Net_SetMapCycleStart(value)))
+                    {
+                        LOG_F(ERROR, "--mapcycle-start needs a maplist.txt entry number, starting at 1");
+                        Bexit(EXIT_FAILURE);
+                    }
+                    ++i;
                     continue;
                 }
                 if (!Bstrcasecmp(c + 1, "map"))

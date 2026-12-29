@@ -44,6 +44,7 @@ struct Audience
     double lastState = -1000;
 };
 Audience audience;
+int serverPort;
 
 static auto viewer(ENetPeer const *peer) -> std::vector<Viewer>::iterator
 {
@@ -74,7 +75,29 @@ static bool deliver(Viewer &v, const void *bytes, size_t count)
 }
 }
 
-void NNB_SpectatorReset() { audience = Audience(); }
+const char *(*g_nnbOpenViewer)(int port);
+void (*g_nnbPollViewer)();
+bool g_nnbServerViewer;
+
+void NNB_SpectatorListen(ENetHost const *host)
+{
+    serverPort = host->address.port;
+}
+
+const char *NNB_SpectatorOpenLocal()
+{
+    if (!g_forceHeadless || !g_nnbOpenViewer)
+        return "use this command on a native dedicated server";
+    if (!serverPort)
+        return "the server is not listening yet";
+    return g_nnbOpenViewer(serverPort);
+}
+
+void NNB_SpectatorReset()
+{
+    serverPort = 0;
+    audience = Audience();
+}
 int NNB_SpectatorCount() { return (int)audience.viewers.size(); }
 
 bool NNB_SpectatorEvent(ENetEvent const &event, int limit, bool passwordProtected)
@@ -119,7 +142,7 @@ bool NNB_SpectatorEvent(ENetEvent const &event, int limit, bool passwordProtecte
         list.erase(it);
         LOG_F(INFO, "Spectator disconnected (%d/%d).", NNB_SpectatorCount(), limit);
         if (list.empty())
-            NNB_SpectatorReset();
+            audience = Audience();  // the server socket is still open
     }
     return true;
 }

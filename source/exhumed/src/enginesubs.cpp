@@ -179,7 +179,7 @@ void precache(char const *title)
     bool const network = ExNet_Enabled() && !g_forceHeadless;
     uint32_t const started = timerGetTicks();
     int done = 0, total = numsectors + numwalls;
-    nnb_loadprogress_t progress{started - 80, 80};
+    nnb_loadprogress_t progress{started - 80, 80, network};
     auto const draw = [&](int) {
         videoClearScreen(blackcol);
         NNB_LevelProgress(title, done, total, started, false, title);

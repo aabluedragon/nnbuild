@@ -20,13 +20,13 @@
 
 #ifdef _WIN32
 # include <windows.h>
-# include <conio.h>
 #elif !defined __EMSCRIPTEN__ && !defined GEKKO
 # include <poll.h>
 # include <unistd.h>
 #endif
 
 #include "nnbimport.h"
+#include "nnbspectator.h"
 static osdsymbol_t *osd_addsymbol(const char *name);
 static osdsymbol_t *osd_findsymbol(const char *pszName, osdsymbol_t *pSymbol);
 static osdsymbol_t *osd_findexactsymbol(const char *pszName);
@@ -933,6 +933,8 @@ void OSD_SetLogFile(const char *fn)
     if (!fn)
         return;
 
+    if (g_nnbServerViewer)
+        fn = "nnbuild-spectator.log";
     loguru::add_file(fn, loguru::Truncate, loguru::Verbosity_INFO);
 
     if (!osd)
@@ -2021,6 +2023,47 @@ void OSD_WritePendingLines(void)
 }
 
 
+#ifdef _WIN32
+// Use the Windows line editor (history, arrows, backspace and paste). A
+// ReadConsole can block until Enter, so only a reader waits for it. The
+// simulation thread owns command dispatch and never waits on the reader.
+static struct
+{
+    HANDLE reader;
+    char bytes[4096 + 2];
+    DWORD size, next;
+} serverInput;
+
+static DWORD WINAPI OSD_ReadConsoleLine(void *input)
+{
+    static char const prompt[] = "NNBuild> ";
+    DWORD written;
+    WriteConsoleA(GetStdHandle(STD_OUTPUT_HANDLE), prompt, sizeof(prompt) - 1, &written, nullptr);
+    if (!ReadConsoleA(input, serverInput.bytes, sizeof(serverInput.bytes), &serverInput.size, nullptr))
+        serverInput.size = 0;
+    return 0;
+}
+
+static bool OSD_ReadTerminalChar(HANDLE input, char &ch)
+{
+    if (serverInput.reader)
+    {
+        if (WaitForSingleObject(serverInput.reader, 0) != WAIT_OBJECT_0)
+            return false;
+        CloseHandle(serverInput.reader);
+        serverInput.reader = nullptr;
+        serverInput.next = 0;
+    }
+    if (serverInput.next < serverInput.size)
+    {
+        ch = serverInput.bytes[serverInput.next++];
+        return true;
+    }
+    serverInput.reader = CreateThread(nullptr, 0, OSD_ReadConsoleLine, input, 0, nullptr);
+    return false;
+}
+#endif
+
 // Non-blocking read of console commands from stdin, for a dedicated/headless
 // host driven from a terminal. Dispatches each complete line to the OSD.
 static bool OSD_ReadConsoleChar(char &ch)
@@ -2035,12 +2078,7 @@ static bool OSD_ReadConsoleChar(char &ch)
 
     DWORD mode, count;
     if (GetConsoleMode(input, &mode))
-    {
-        if (!_kbhit())
-            return false;
-        ch = static_cast<char>(_getche());
-        return true;
-    }
+        return OSD_ReadTerminalChar(input, ch);
     if (GetFileType(input) == FILE_TYPE_PIPE &&
         (!PeekNamedPipe(input, nullptr, 0, nullptr, &count, nullptr) || !count))
         return false;
@@ -2067,12 +2105,15 @@ static void OSD_StopServer(int sig)
 
 void OSD_PollStdin(bool waitingForPlayers)
 {
+    if (g_nnbPollViewer)
+        g_nnbPollViewer();
 #if !defined __EMSCRIPTEN__ && !defined GEKKO
     static bool listening;
     if (!listening)
     {
         signal(SIGINT, OSD_StopServer);
         signal(SIGTERM, OSD_StopServer);
+        LOG_F(INFO, "Server console ready. Type a command and press Enter. Try listsymbols, spectate or quit.");
         listening = true;
     }
     if (serverStop)

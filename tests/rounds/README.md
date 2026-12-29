@@ -52,3 +52,5 @@ python3 tests/rounds/live.py duke --web 64
 Use `--dist /path/to/dist` for builds outside this tree. These checks serve
 local data on loopback, verify the loaded WebAssembly architecture, and wait
 for two matching results and one private greeting over WebTransport.
+Between results the browser must show a consistent destination and draw
+a loading bar that advances from 0% through an intermediate value to 100%.

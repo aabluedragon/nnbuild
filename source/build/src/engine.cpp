@@ -12538,6 +12538,7 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
 struct LevelProgress
 {
     char name[48];
+    char map[96];
     int32_t done, total;
     uint32_t started, updated;
 };
@@ -12568,14 +12569,13 @@ void NNB_LevelProgress(char const *name, int32_t done, int32_t total, uint32_t s
     p.updated = timerGetTicks();
     p.done = min(done, total);
     p.total = total;
+    Bstrncpyz(p.map, map ? map : "", sizeof(p.map));
 #ifdef __EMSCRIPTEN__
     if (g_webJoining && !bytes && map && *map)
     {
         Bsnprintf(p.name, sizeof(p.name), "Loading %s", map);
         return;
     }
-#else
-    UNREFERENCED_PARAMETER(map);
 #endif
     Bstrncpyz(p.name, name && *name ? name : "Level", sizeof(p.name));
 }
@@ -12794,7 +12794,8 @@ static void drawLevelProgress()
 
     static bool const trace = getenv("NNB_LOADLOG") != nullptr;
     if (trace)
-        fprintf(stderr, "level progress: %s %s %s\n", download ? "download" : "load", p.name, line);
+        fprintf(stderr, "level progress: %s %s %s%s%s\n", download ? "download" : "load", p.name, line,
+                p.map[0] ? " for " : "", p.map);
 
     int const scale = max(1, min(xdim / 320, (ydim + 180) / 360));
     int const width = min(304 * scale, xdim - 8 * scale);

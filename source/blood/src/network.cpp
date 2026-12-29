@@ -1961,7 +1961,7 @@ struct BloodBarrier
     bool giveUp(int p, uint32_t) { return s_playerGone[p] != 0; }   // a lost player will never answer
 };
 
-void netWaitForEveryone(char a1, bool changingLevel)
+void netWaitForEveryone(char a1, char const *destination, bool loaded)
 {
     if (numplayers < 2 || BL_DemoWatching())
         return;
@@ -1976,11 +1976,12 @@ void netWaitForEveryone(char a1, bool changingLevel)
         gameHandleEvents();
         faketimerhandler();
         uint32_t const now = timerGetTicks();
-        if (changingLevel && !g_forceHeadless && now - lastDraw >= 150)
+        if (destination && !g_forceHeadless && now - lastDraw >= 150)
         {
             char progress[96];
-            viewLoadingScreen(gStatsPicnum, "Entering map", levelGetTitle(),
+            viewLoadingScreen(gStatsPicnum, "Entering map", destination,
                               NNB_XferProgress(&s_blRecv.download.in, progress, sizeof(progress), now) ? progress : nullptr);
+            NNB_MapWaitProgress(destination, loaded, barrier.start);
             videoNextPage();
             lastDraw = timerGetTicks();
         }
@@ -4430,7 +4431,11 @@ void netInitialize(bool bConsole)
             netResetToSinglePlayer();
             return;
         }
-        if (!nnbots::local) enet_webnet_attach(gNetENetServer);   // NNBuild: players in web browsers (NETCODE.md §7d)
+        if (!nnbots::local)
+        {
+            NNB_SpectatorListen(gNetENetServer);
+            enet_webnet_attach(gNetENetServer);
+        }
 
         numplayers = 1;
         // NNBuild: -server gives the player slots. A host that lets players into a

@@ -2462,7 +2462,7 @@ static void ExNet_RotationTitle(int number, char *out, size_t capacity)
 // Refresh the rotation on level entry, after mounting any downloaded files.
 char const *ExNet_CustomMapTitle(int number)
 {
-    if (gUserMapFilename[0])
+    if (bUserMap && gUserMapFilename[0])
         return NNB_XferBaseName(gUserMapFilename);
 
     static int lastNumber = -1, lastGen = -1;
@@ -3880,6 +3880,7 @@ void ExNet_LevelStart(void)
             int row = PrintHudLines(5, line, 12);
             if (NNB_XferProgress(&s_recv.download.in, line, sizeof(line), now))
                 PrintHudLines(row, line, 12);
+            NNB_MapWaitProgress(mapTitle, true, barrier.start);
             videoNextPage();
             lastDraw = timerGetTicks();
         }

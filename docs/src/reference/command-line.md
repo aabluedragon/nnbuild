@@ -148,7 +148,7 @@ games, set the video mode in the game's own options menu.
 | `-level` | | episode and level | Blood | Starts at that level: `-level 1 3`. |
 | `-<n>` | | | Exhumed | Jumps to level `n`: `-3`. |
 | `-<n>` | | | Duke | Loads the saved game in slot `n` (0 to 9). Single player only. |
-| `-map` | | file | Duke, SW, Blood, RR, Exhumed | Loads a map file. Not available with shareware data in Duke and SW. |
+| `-map` | | file | Duke, SW, Blood, RR, Exhumed | Loads a map file. Duke multiplayer also supports custom maps with shareware data. |
 | `--skill` | `-s<n>` | number | Duke, RR | Sets the skill level. |
 | `-s<n>` | | attached | SW | Skill, 1 to 4. |
 | `-s` | | number | Blood | Difficulty, 0 to 4. |
@@ -336,7 +336,7 @@ These two games do not use `-net`.
 | `-server` | slots | Includes the host. Use up to 8 slots when playing or 9 with `--headless` for 8 players and 8 spectators. |
 | `--startnow`, `-sn` | | Server: start the match at once, alone. Players join while it runs. Includes `--latejoin`. |
 | `--latejoin`, `-lj` | | Server: wait for one other player only; more players join while the match runs. |
-| `--headless`, `--dedicated` | | Server: no window, no drawing, no sound. |
+| `--headless`, `--dedicated` | | Host from a terminal without a game window or sound. |
 | `-client` | host | Connects to a server. |
 | `-port` | number | The server's port. The default is 23513. |
 | `-clientport` | number | The local port a client uses. |
@@ -380,13 +380,14 @@ does not know. Only use options listed for Blood on this page.
 
 ## Dedicated server
 
-A dedicated server is a copy of the game that only hosts. It has no window,
-graphics or sound.
+A dedicated server hosts the game from a terminal without rendering graphics
+or playing sound. Windows opens a console for interactive desktop launches.
 
 | Option | Other spellings | Runtime | What it does |
 | --- | --- | --- | --- |
-| `--dedicated` | `-dd` | All | Runs as a server without a window. |
+| `--dedicated` | `-dd` | All | Runs with an [admin terminal](../multiplayer/dedicated-server.md#the-admin-console) and no game window. Type `spectate` to watch in a separate window. |
 | `--headless` | `-hl`, `--console` | All | The same. |
+| `--mapcycle-start <number>` | | Duke | Loads a numbered [maplist.txt entry](../multiplayer/dedicated-server.md#choose-the-first-map) and enables sequential rotation. The first entry is 1. |
 | `--server-auto-update` | | All | [Update and restart a dedicated server when empty](../multiplayer/dedicated-server.md#updating-an-empty-server). |
 | `--wait` | `-w` | RR, Exhumed | Do not start the match automatically. |
 

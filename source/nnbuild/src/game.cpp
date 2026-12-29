@@ -53,6 +53,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "fx_man.h"
 #include "sounds.h"
 #include "config.h"
+#include "nnbspectator.h"
 #include "osd.h"
 #include "nnbskin.h"
 #include "osdfuncs.h"
@@ -9997,7 +9998,7 @@ static int G_EndOfLevel(void)
                 ud.level_number = 0;
                 ud.volume_number++;
 
-                if(ud.volume_number > g_numVolumes)
+                if (VOLUMEONE || ud.volume_number >= g_numVolumes)
                     ud.volume_number = 0;
 
                 if (GTFLAGS(GAMETYPE_COOP) && !DMFLAGS_TEST(DMFLAG_KEEPITEMSACROSSEPISODES))
@@ -10009,9 +10010,10 @@ static int G_EndOfLevel(void)
     ud.display_bonus_screen = 1;
     ready2send = 0;
 
-    Net_WaitForPlayers();
+    // An exit (including a secret exit) has already chosen the destination.
+    // The menu settings still describe the map we just finished.
+    Net_WaitForPlayers(false, G_LoadMapTitle(ud.volume_number, ud.level_number));
 
-    // [JM] Forces menu versions of volume/level number to new values. Prevents desync if someone fucked with their settings.
     G_RevertUnconfirmedGameSettings();
 
     // A part of the original codebase, it's disabled now due to Survival mode
@@ -10785,7 +10787,7 @@ int Duke_app_main(int32_t argc, char const* const* argv)
     NNBJS_CaptureLaunchDir();
 
     bool const contentProbe = G_CheckCmdSwitch(argc, argv, "--content-probe");
-    engineSetLogFile(contentProbe ? "content-probe.log" : APPBASENAME ".log", LOG_GAME_MAX,
+    engineSetLogFile(contentProbe ? "content-probe.log" : g_nnbServerViewer ? "nnbuild-spectator.log" : APPBASENAME ".log", LOG_GAME_MAX,
                      G_CheckCmdSwitch(argc, argv, "--server-resume") ||
                      G_CheckCmdSwitch(argc, argv, "--content-rejoin") ? loguru::Append : loguru::Truncate);
     engineSetLogVerbosityCallback(dukeVerbosityCallback);

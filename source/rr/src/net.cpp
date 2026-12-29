@@ -36,6 +36,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnblatejoin.h"     // NNBuild: taking players into a running match, the waits (every game)
 #include "nnbpacket.h"       // NNBuild: writing and reading the bytes of a message (every game)
 #include "premap.h"
+#include "nnbloadui.h"
 #include "savegame.h"
 #include "input.h"
 #include "renderlayer.h"  // idle()
@@ -379,16 +380,16 @@ struct RrBarrier
 
 static nnb_filerecv_t s_rrRecv;
 
-static void Net_DrawMapStatus(int y)
+static void Net_DrawMapStatus(int y, bool loaded = false)
 {
+    char const *name = loaded ? G_LoadMapTitle() : nullptr;
     char status[96];
     if (!NNB_XferProgress(&s_rrRecv.download.in, status, sizeof(status), timerGetTicks()))
     {
-        char const *name = boardfilename;
-        if (!name[0] && (unsigned)ud.m_volume_number < MAXVOLUMES && (unsigned)ud.m_level_number < MAXLEVELS)
-            name = g_mapInfo[ud.m_volume_number * MAXLEVELS + ud.m_level_number].name;
         Bsnprintf(status, sizeof(status), "Entering %.40s", name && name[0] ? name : "multiplayer match");
     }
+    if (loaded)
+        NNB_MapWaitProgress(name, true, timerGetTicks());
     gametext_center_shade(y, status, 14);
 }
 
@@ -409,7 +410,7 @@ void Net_WaitForEverybody(bool changingLevel)
         else if (engineFPSLimit())
         {
             display_betascreen();
-            Net_DrawMapStatus(170);
+            Net_DrawMapStatus(170, true);
             videoNextPage();
         };
 
@@ -3595,7 +3596,11 @@ bool Net_OpenListenServer()
     }
     g_networkMode = NET_SERVER;
 #ifndef __EMSCRIPTEN__
-    if (!nnbots::local) enet_webnet_attach(g_netServer);
+    if (!nnbots::local)
+    {
+        NNB_SpectatorListen(g_netServer);
+        enet_webnet_attach(g_netServer);
+    }
 #endif
     initprintf("Multiplayer server initialized\n");
     return true;

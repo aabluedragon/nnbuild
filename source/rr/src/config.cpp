@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //-------------------------------------------------------------------------
 
 #include "duke3d.h"
+#include "nnbspectator.h"
 #include "osdcontrols.h"
 #include "scriplib.h"
 #include "nnbwebrenderer.h"
@@ -940,6 +941,8 @@ void CONFIG_WriteSettings(void) // save binds and aliases to <cfgname>_settings.
 
 void CONFIG_WriteSetup(uint32_t flags)
 {
+    if (g_nnbServerViewer)
+        return;
     int32_t dummy;
 
     if (!ud.config.setupread) return;

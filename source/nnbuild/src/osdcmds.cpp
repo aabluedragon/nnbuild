@@ -173,6 +173,17 @@ static int osdcmd_changelevel(const osdfuncparm_t *parm)
         return OSDCMD_OK;
     }
 
+    // A joining player can already be simulating the old level while the
+    // host is still waiting for the tick that admits them. Use the same
+    // queue as map and nextmap so they receive the change too.
+    if (numplayers > 1 && myconnectindex == connecthead && g_networkBroadcastMode == NETMODE_MASTERSLAVE)
+    {
+        char target[32];
+        Bsnprintf(target, sizeof(target), "E%dL%d", volume + 1, level + 1);
+        Net_QueueServerLevel(nullptr, target);
+        return OSDCMD_OK;
+    }
+
     ud.m_volume_number = volume;
     ud.m_level_number = level;
 
@@ -1513,7 +1524,7 @@ int registerosdcommands(void)
     OSD_RegisterFunction("listplayers","listplayers: show connected players, slots and IPs", osdcmd_listplayers);
     OSD_RegisterFunction("nextmap","nextmap: (host) advance to the next map in the rotation", osdcmd_nextmap);
     OSD_RegisterFunction("mod", "mod <pack|base> [E#L#|map path]", osdcmd_mod);
-    OSD_RegisterFunction("mapcycle", "mapcycle [list|clear|reload|add [pack|base|current] <E#L#|map path>]", Net_MapCycleCommand);
+    OSD_RegisterFunction("mapcycle", "mapcycle [list|start <number>|clear|reload|add [pack|base|current] <E#L#|map path>]", Net_MapCycleCommand);
     OSD_RegisterFunction("serverlist","serverlist [masterserver]: query a masterserver and print advertised servers", osdcmd_serverlist);
     OSD_RegisterFunction("monsters","monsters off | on [skill] | <skill>: (host) clear all monsters, or re-enable at a skill", osdcmd_monsters);
     OSD_RegisterFunction("spawn","spawn <picnum> <player | x y [z]>: (host) spawn an actor near a player or at coordinates", osdcmd_spawn);

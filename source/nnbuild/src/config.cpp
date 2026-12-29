@@ -32,6 +32,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "renderlayer.h"
 #include "duke3d.h"
+#include "nnbspectator.h"
 #include "scriplib.h"
 #include "nnbwebrenderer.h"
 #include "osd.h"
@@ -1092,6 +1093,8 @@ void CONFIG_WriteSettings(void) // save binds and aliases to <cfgname>_settings.
 
 void CONFIG_WriteSetup(uint32_t flags)
 {
+    if (g_nnbServerViewer)
+        return;
     int32_t dummy;
     char tempbuf[1024];
 

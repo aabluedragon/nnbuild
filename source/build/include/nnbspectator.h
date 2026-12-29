@@ -11,6 +11,7 @@ struct _ENetPacket;
 
 // All three host transports must do this BEFORE dispatching a game event.
 bool NNB_SpectatorEvent(const _ENetEvent &event, int limit, bool passwordProtected = false);
+void NNB_SpectatorListen(const _ENetHost *host);
 void NNB_SpectatorReset();
 void NNB_BroadcastPlayers(_ENetHost *host, uint8_t channel, _ENetPacket *packet);
 int NNB_SpectatorCount();
@@ -29,6 +30,12 @@ void NNB_SpectatorInputs(nnb_spec_bytes const &inputs, uint32_t check);
 // Start in the same game, using the player's own local files.
 const char *NNB_SpectatorRequest(const char *endpoint, bool fromStartup = false);
 bool NNB_SpectatorPending();
+// The desktop launcher owns the viewer process. The transport supplies the
+// actual bound port, irrespective of how a particular game parsed its flags.
+extern const char *(*g_nnbOpenViewer)(int port);
+extern void (*g_nnbPollViewer)();
+extern bool g_nnbServerViewer;  // read-only viewer launched by a dedicated server
+const char *NNB_SpectatorOpenLocal();
 extern char g_spectatorLabel[24];
 bool NNB_SpectatorSelected();
 void NNB_ToggleSpectator();

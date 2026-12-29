@@ -179,7 +179,7 @@ void Net_LaunchMenu(const char *errmsg);        // relaunch back to the menu (op
 char const *Net_ProcessExecutable(void);
 char const *Net_LaunchDirectory(void);
 #ifdef _WIN32
-intptr_t Net_StartContentProcess(const char *const *args, const char *workingDirectory = nullptr);
+intptr_t Net_StartContentProcess(const char *const *args, const char *workingDirectory = nullptr, bool inheritHandles = true);
 #endif
 void Net_RestartForContent(const char *statePath);
 bool Net_PollContentReconnect(void);
@@ -211,6 +211,7 @@ uint16_t Net_ConnectedMask(void);
 void Net_ApplyConnectedMask(uint16_t mask);
 void Net_RebuildConnectList(void);
 void Net_MasterCheckLateJoin(void);
+bool Net_MapChangeWaitingForJoin(void);
 void Net_PeerCheckLateJoin(void);
 void Net_LateJoinCatchUp(void);   // joiner: simulate the ticks since the state, come in at the GO
 // State sync (glue/nnbresync.h): the host's state of the match is the truth.
@@ -287,7 +288,7 @@ uint8_t *Net_DemoState(int32_t *size);
 const char *Net_DemoLoad(const uint8_t *bytes, int32_t size, bool newLevel);
 void Net_CheckPlayerQuit(int i);
 void Net_Disconnect(bool showScores);
-void Net_WaitForPlayers(bool changingLevel = false);
+void Net_WaitForPlayers(bool changingLevel = false, char const *destination = nullptr, bool loaded = false);
 void Net_WaitForHostStart();   // a player waits for the level its host starts
 
 // Host-authoritative, deterministic world changes (spawn actors / monster

@@ -171,7 +171,7 @@ A change of pack is a bigger step than a change of level. Read
 [Switch mod packs on a live server](#switch-mod-packs-on-a-live-server)
 before you use it.
 
-These commands are not available with shareware game data.
+The host can load custom maps with Duke shareware game data too.
 
 ### changelevel
 
@@ -186,7 +186,7 @@ changelevel 1 3
 ```
 
 With shareware data, which has one episode, it takes the level number only:
-`changelevel 3`. Unlike `map`, it works with shareware data.
+`changelevel 3`.
 
 When a player other than the host uses it, it starts a vote instead.
 
@@ -325,6 +325,7 @@ is needed, and you can change it from the console while the server runs.
 | Command | Meaning |
 | --- | --- |
 | `mapcycle` or `mapcycle list` | Print the cycle. `maplist` does the same. |
+| `mapcycle start <number>` | Load this entry now. Turns on sequential rotation if rotation was off. |
 | `mapcycle add [pack] <level>` | Add an entry to the end. |
 | `mapcycle clear` | Empty the cycle. |
 | `mapcycle reload` | Read `maplist.txt` again and print the result. |
@@ -362,8 +363,13 @@ the entry the rotation last moved to.
 
 Changes made with `mapcycle` last until the server stops, and they survive a
 change of mod pack. They are not written to `maplist.txt`. `mapcycle clear`
-and `mapcycle reload` also forget which entry was being played, so the next
-rotation starts from the first entry.
+and `mapcycle reload` reset the stored position. The server looks for the
+running level in the new list before advancing.
+
+To select a starting entry at launch, use `--mapcycle-start 1` for the
+first entry or replace 1 with any number shown by `mapcycle list`. This
+enables sequential rotation. Put the option before `--net`. See
+[Choose the first map](dedicated-server.md#choose-the-first-map).
 
 ### The maplist.txt file
 
@@ -520,6 +526,7 @@ the server changes to, becomes a demo of its own. See
 | `mod <pack> [level]` | Change the mod pack and start a fresh match |
 | `sv_maprotation <0, 1 or 2>` | Rotation off, in order, or random |
 | `mapcycle`, `mapcycle list`, `maplist` | Show the map cycle |
+| `mapcycle start <number>` | Load a numbered cycle entry |
 | `mapcycle add [pack] <level>` | Add an entry to the cycle |
 | `mapcycle clear` | Empty the cycle |
 | `mapcycle reload` | Read `maplist.txt` again |

@@ -36,6 +36,7 @@ void G_SetupFilenameBasedMusic(const char *fileName, int levelNum);
 int G_EnterLevel(int gameMode, bool changingLevel = false);
 int G_FindLevelByFile(const char *fileName);
 void G_CacheMapData(void);
+char const *G_LoadMapTitle(void);
 void G_FreeMapState(int levelNum);
 void G_NewGame(int volumeNum, int levelNum, int skillNum);
 void G_ResetTimers(uint8_t keepgtics);

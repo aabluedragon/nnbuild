@@ -7,6 +7,8 @@ bool Net_QueueServerLevel(const char *pack, const char *level);
 bool Net_ServerLevelChangePending(void);
 void Net_RunServerLevelChange(void);
 int Net_MapCycleCommand(const osdfuncparm_t *parm);
+bool Net_SetMapCycleStart(const char *number);
+const char *Net_ServerPackOverride(void);
 
 void Net_SetServerLaunchFile(const char *path, bool probe);
 bool Net_RestoreServerLaunch(void);

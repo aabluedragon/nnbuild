@@ -63,6 +63,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbtickinput.h"
 #include "nnbloadprogress.h"
 #include "nnbloadui.h"
+#include "nnbxfer.h"
 #include "network.h"
 #include "nnbbots.h"
 #include "nnbround.h"
@@ -626,7 +627,7 @@ void PreloadCache(void)
     PreloadTiles();
     bool const network = gGameOptions.nGameType != kGameTypeSinglePlayer && !g_forceHeadless;
     uint32_t const started = timerGetTicks();
-    nnb_loadprogress_t progress{ started - (network ? 80u : 0u), network ? 80u : 250u };
+    nnb_loadprogress_t progress{ started - (network ? 80u : 0u), network ? 80u : 250u, network };
     int cnt = 0;
 
     for (int i=0; i<kMaxTiles && !KB_KeyPressed(sc_Space); i++)
@@ -756,7 +757,13 @@ void StartLevel(GAMEOPTIONS *pOpt)
     gMusicPrevLoadedLevel = pOpt->nLevel;
     if (gDemo.bRecording && gGameStarted)
         gDemo.Close();
-    netWaitForEveryone(0, true);
+    // The host's packet describes the destination before levelSetupOptions
+    // installs it. Continuing a campaign already updated the game options.
+    char const *destination = levelGetTitle();
+    if (pOpt->nGameType != kGameTypeSinglePlayer && !(pOpt->uGameFlags & kGameFlagContinuing))
+        destination = gPacketStartGame.userMap ? NNB_XferBaseName(gPacketStartGame.userMapName)
+            : levelGetTitle(gPacketStartGame.episodeId, gPacketStartGame.levelId);
+    netWaitForEveryone(0, destination ? destination : "Multiplayer match");
     VanillaModeUpdate();
     r_mirrormodemulti = 0;
     if (pOpt->nGameType == kGameTypeSinglePlayer)
@@ -876,6 +883,11 @@ void StartLevel(GAMEOPTIONS *pOpt)
         }
     }
     drawLoadingScreen(gStatsPicnum);
+    if (numplayers > 1 && !g_forceHeadless && !NNB_DemoWatched())
+    {
+        NNB_MapWaitProgress(levelGetTitle(), false, timerGetTicks());
+        videoNextPage();
+    }
     NNB_ClearSkinBodies();
     artCrossplayResetLevel();
     char crossplayMapName[BMAX_PATH];
@@ -1081,7 +1093,7 @@ void StartLevel(GAMEOPTIONS *pOpt)
     viewResizeView(gViewSize);
     if (!VanillaMode())
         viewClearInterpolations();
-    netWaitForEveryone(0, true);
+    netWaitForEveryone(0, levelGetTitle() ? levelGetTitle() : gGameOptions.zLevelName, true);
     totalclock = 0;
     gPaused = 0;
     gDoQuickSave = 0;

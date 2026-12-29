@@ -31,6 +31,7 @@
 #include "nnbdemofeed.h"
 #include "nnbdemolive.h"
 #include "nnbspectator.h"
+#include "serverlevel.h"
 #include "update.h"
 #include "../../glue/nnbdefaults.h"
 #include "timer.h"
@@ -47,6 +48,11 @@
 # include <io.h>
 #else
 # include <unistd.h>
+# include <fcntl.h>
+# include <sys/wait.h>
+# ifdef __linux__
+#  include <sys/syscall.h>
+# endif
 #endif
 #include <ctype.h>
 #include <dirent.h>
@@ -1710,7 +1716,7 @@ static void gs_choose(int argc, char const * const * argv)
     // A debugger launch must never wait for the interactive game picker: VS
     // Code has no way to answer it.  Explicit --game/-gm still wins; without
     // one, retain the normal first-available fallback below.
-    int bypass = gs_debugModeRequested(argc, argv) || !gs_canPromptOnConsole(argc, argv);
+    int bypass = g_forceHeadless || gs_debugModeRequested(argc, argv) || !gs_canPromptOnConsole(argc, argv);
     for (int i = 1; i < argc; i++)
     {
         const char *inlineValue = NULL;
@@ -2202,7 +2208,7 @@ static char const * const *gs_demoArgs(int argc, char const * const *argv, int *
 {
     std::string path;
     std::vector<std::string> args;
-    bool haveGame = false, net = false, multiplayer = false;
+    bool haveGame = false, net = false, multiplayer = false, serverView = false;
     for (int i = 0; i < argc; ++i)
     {
         char const *inlineValue = NULL;
@@ -2215,6 +2221,11 @@ static char const * const *gs_demoArgs(int argc, char const * const *argv, int *
             net = true;                // (what follows it is the network code's)
         if (gs_option(argv[i], "--update", "-update", NULL, NULL))
             continue;                  // (has been done: gs_updateArgs)
+        if (gs_option(argv[i], "--server-view", nullptr, nullptr, nullptr))
+        {
+            serverView = true;
+            continue;
+        }
         multiplayer |= gs_option(argv[i], "--connect", "-connect", nullptr, &inlineValue) ||
                        gs_option(argv[i], "--client", "-client", nullptr, &inlineValue) ||
                        gs_option(argv[i], "--server", "-server", nullptr, &inlineValue) ||
@@ -2227,6 +2238,7 @@ static char const * const *gs_demoArgs(int argc, char const * const *argv, int *
     }
     if (NNB_SpectatorPending())
     {
+        g_nnbServerViewer = serverView;
         if (net || multiplayer || !path.empty())
         {
             LOG_F(ERROR, "Use --spectator host:port on its own, without a player connection or demo.");
@@ -2331,7 +2343,7 @@ static bool gs_demoFits(nnb_demoread_t const &demo)
 const char *G_DemoAsk(const char *name);
 extern char const *Net_ProcessExecutable(void);
 #ifdef _WIN32
-extern intptr_t Net_StartContentProcess(const char *const *args, const char *workingDirectory);
+extern intptr_t Net_StartContentProcess(const char *const *args, const char *workingDirectory, bool inheritHandles = true);
 #endif
 static int const s_demoAsk = (g_nnbDemoAsk = G_DemoAsk, 1);
 const char *G_DemoAsk(const char *name)
@@ -2416,6 +2428,122 @@ const char *G_DemoAsk(const char *name)
     return "the program could not be started again";
 #endif
 }
+
+#ifndef __EMSCRIPTEN__
+// A local spectator is an ordinary read-only network peer. Keep the host
+// running in its terminal while the other process owns video and input.
+static intptr_t gs_viewerProcess = -1;
+
+static void gs_pollViewer()
+{
+    bool failed;
+#ifdef _WIN32
+    HANDLE const child = reinterpret_cast<HANDLE>(gs_viewerProcess);
+    if (WaitForSingleObject(child, 0) == WAIT_TIMEOUT)
+        return;
+    DWORD code;
+    failed = !GetExitCodeProcess(child, &code) || code != 0;
+    CloseHandle(child);
+#else
+    int status;
+    pid_t const done = waitpid(gs_viewerProcess, &status, WNOHANG);
+    if (!done || (done < 0 && errno == EINTR))
+        return;
+    failed = done < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+#endif
+    gs_viewerProcess = -1;
+    g_nnbPollViewer = nullptr;
+    if (failed)
+        LOG_F(WARNING, "Spectator exited with an error. Check nnbuild-spectator.log.");
+    else
+        LOG_F(INFO, "Spectator window closed. The server is still running.");
+}
+
+static const char *gs_openViewer(int port)
+{
+    if (g_nnbPollViewer)
+        gs_pollViewer();
+    if (gs_viewerProcess != -1)
+        return "a spectator window is already open";
+#ifdef __linux__
+    if (!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY") && !getenv("SDL_VIDEODRIVER"))
+        return "no display is available here. Run nnbuild --spectator host:port on a desktop";
+#endif
+
+    char const *const exe = Net_ProcessExecutable();
+    if (!exe)
+        return "cannot locate the NNBuild executable";
+    std::string const address = "127.0.0.1:" + std::to_string(port);
+    std::vector<std::string> args = {exe, "--game", G_DemoGameId(), "--window", "-noinstancechecking",
+                                     "--server-view", "--spectator", address};
+    // Pass only game content and its search paths. In particular do not
+    // replay --cmd, the server script, credentials, or the host's network flags.
+    char const *const pack = Net_ServerPackOverride();
+    for (size_t i = 1; i < gs_startArgs.size(); ++i)
+    {
+        char const *const arg = gs_startArgs[i].c_str();
+        char const *value = nullptr;
+        if (gs_option(arg, "--net", "-net", nullptr, &value))
+            break;
+        if (gs_option(arg, "-usecwd", "-noautoload", "-nosetup", nullptr))
+        {
+            args.emplace_back(arg);
+            continue;
+        }
+        int domain = -1, file = 0;
+        bool const group = gs_grpOption(arg, &value);
+        if (!group && !gs_gameGrpOption(arg, &value) && !gs_gameDirOption(arg, &value) &&
+            !gs_searchPathOption(arg, &value) && !gs_crossplayDomainOption(arg, &domain, &value) &&
+            !gs_contentOption(arg, &value, &file))
+            continue;
+        size_t const first = i;
+        if (!value && i + 1 < gs_startArgs.size())
+            ++i;
+        if (pack && (group || file))
+            continue;
+        args.insert(args.end(), gs_startArgs.begin() + first, gs_startArgs.begin() + i + 1);
+    }
+    if (pack)
+    {
+        args.emplace_back("-noautoload");
+        if (*pack)
+            args.insert(args.end(), {"-g", pack});
+    }
+    std::vector<char const *> out;
+    for (auto const &arg : args)
+        out.push_back(arg.c_str());
+    out.push_back(nullptr);
+#ifdef _WIN32
+    gs_viewerProcess = Net_StartContentProcess(out.data(), gs_startDir.c_str(), false);
+#else
+    // No inherited console, pipes or listening sockets. Closing the window
+    // must not signal the server or keep its UDP port occupied at shutdown.
+    long const limit = sysconf(_SC_OPEN_MAX);
+    gs_viewerProcess = fork();
+    if (!gs_viewerProcess)
+    {
+        int const fd = open("/dev/null", O_RDWR);
+        if (fd < 0 || setsid() < 0 || chdir(gs_startDir.c_str()) != 0)
+            _exit(126);
+        for (int i = 0; i < 3; ++i)
+            if (dup2(fd, i) < 0)
+                _exit(126);
+#ifdef SYS_close_range
+        if (syscall(SYS_close_range, 3u, ~0u, 0u) != 0)
+#endif
+            for (long i = 3; i < limit; ++i)
+                close(i);
+        execv(exe, const_cast<char *const *>(out.data()));
+        _exit(127);
+    }
+#endif
+    if (gs_viewerProcess == -1)
+        return "could not start a separate NNBuild process";
+    g_nnbPollViewer = gs_pollViewer;
+    LOG_F(INFO, "Opening spectator window for %s on %s.", gs_gameName(g_activeGame), address.c_str());
+    return nullptr;
+}
+#endif
 
 // --- --version and --update ---------------------------------------------------
 // Says something in the terminal the program was started from; on Windows, where
@@ -2590,6 +2718,10 @@ int app_main(int32_t argc, char const * const * argv)
         if (!Bstrcmp(argv[i], "--editor-mcp") || !Bstrcasecmp(argv[i], "-masterserver"))
             return Duke_app_main(argc, argv);
     Net_StoreProcessArgs(argc, argv);
+#ifndef __EMSCRIPTEN__
+    if (g_forceHeadless)
+        g_nnbOpenViewer = gs_openViewer;
+#endif
 
     // Skin tools work without a game install, profile, or graphics context.
     for (int i = 1; i < argc; ++i)
