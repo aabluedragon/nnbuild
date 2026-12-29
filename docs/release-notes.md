@@ -8,6 +8,23 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Respawn markers stay in place as the train moves and turns in Duke
+  Nukem 3D's Rabid Transit. The client now accounts for the train's motion
+  when it hands a predicted sprite back to the server.
+- Windows dedicated servers open an interactive terminal on the desktop.
+  Read chat, type commands and see the results. Type `spectate` to watch
+  the match in a separate window. Closing the viewer leaves the server running.
+- In the Duke family, `--mapcycle-start 1` starts the server on the first
+  entry in `maplist.txt`. Use `mapcycle start 2` to switch to the second
+  entry while running. Custom maps can include matching music and art,
+  including a single `arena.art` beside `arena.map`.
+- Multiplayer loading screens show the destination and an advancing
+  percentage bar across all games. Using the exit in Hollywood Holocaust
+  now shows Red Light District. Duke servers also wait for a player who
+  is finishing a join before acting on a map change.
+
+## Also in 1.0.98
+
 - All games now predict hitscan shots, projectiles and interactions with the
   environment by default, just like the Vienna servers. The native and web
   builds use the same settings. The host still decides hits and damage.
