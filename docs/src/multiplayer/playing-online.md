@@ -673,38 +673,29 @@ touchpad. Touch sticks keep their own orientation.
 
 ## Optional settings for your own game
 
-- **Zero ping** is on by default, in every game. Your weapon fires, sounds and
-  moves the moment you press the key, and the sparks or the blood of a shot that
-  hits at once (a pistol, a shotgun, a chaingun) show right away, however slow
-  your connection is. The host still decides what was hit, so damage and kills
-  follow a moment later. To turn it off:
+- **Zero ping** enables all three types of prediction by default in every
+  game. Starting without a flag gives the same settings as `--zeroping=all`.
+  The host still decides the outcome of the match.
+
+  - **Hitscan** shows your weapon firing and the impact of a pistol,
+    shotgun or chaingun shot as soon as you press fire.
+  - **Projectiles** such as rockets, grenades and fireballs leave your weapon
+    immediately. The host compensates for the time your shot spent in transit.
+    The host controls this setting for the match.
+  - **Environment** predicts the result of pressing a switch, opening a
+    door, using a lift, picking up an item or hitting an enemy. Your game
+    reconciles those effects with the host's next update.
+
+  To switch off zero ping on your computer, use `--zeroping=off` or `-zp=off`.
 
   ```sh
   nnbuild --zeroping=off --net /n0 203.0.113.10:23513
   ```
 
-  `-zp=off` does the same. It changes only what you see and hear. Each player
-  decides this for themselves.
-
-  Zero ping can show two more things at once. Name them after `--zeroping=`,
-  joined with a comma, or write `all` for every one:
-
-  - **`projectiles`**: a rocket, a grenade, a fireball or a thrown bomb leaves
-    your gun the moment you fire. The host moves each new projectile forward by
-    your lag, so it is where you saw it, and it hits what you aimed at. This
-    changes the match, so the **host** decides it for everybody, with
-    `--zeroping=all` or `--zeroping=hitscan,projectiles`.
-  - **`environment`**: what you do to the world shows at once: a door or a lift
-    you open, a switch, an item, ammo or a weapon you pick up, a turret you
-    turn, an enemy you hit or kill. Your computer runs the match a little
-    ahead to see what your keys will do, and draws that until the host's
-    answer arrives. It changes only what you see and hear. When the host turns
-    it on, everybody in its match has it; you can also turn it on just for
-    yourself:
-
-    ```sh
-    nnbuild --zeroping=hitscan,environment --net /n0 203.0.113.10:23513
-    ```
+  Hosts can choose the previous default with `--zeroping=hitscan` or
+  combine fields with `,` or `+`, as in `--zeroping=hitscan,projectiles`.
+  Environment prediction applies when the host or the player enables it.
+  A player's `off` always disables local zero ping, even on a host using `all`.
 
   Running ahead takes some of your computer's time (at most 15%), more in Ion
   Fury, whose scripts are slow to run.

@@ -16,6 +16,7 @@
 #include "nnbskin.h"
 #include "../../glue/nnbbots.h"
 #include "compat.h"
+#include "../../glue/nnbzpfields.h"
 #include "baselayer.h"
 #include "renderlayer.h"
 #include "mmulti.h"
@@ -2205,7 +2206,7 @@ int g_nnbNoLagComp = 0;   // --nolagcomp: a host takes no player's shots back in
 int  g_nnbDemoMode = NNB_DEMOMODE_NONE;   // demos (glue/nnbdemo.h)
 char g_nnbDemoRecord[1024], g_nnbDemoPlay[1024];
 volatile int g_nnbDemoStopSignal = 0;   // (NNB_DemoOnSignal)
-int g_nnbZeroPing = 1;    // --zeroping: what of this player's own doing is shown at once (NNB_ZPF_*, glue/nnbzpfields.h); 0: off
+int g_nnbZeroPing = NNB_ZPF_ALL;  // --zeroping defaults to all three predictions in every game
 int g_nnbZpMatch = 0;     // the match's projectiles and environment (NNB_ZPF_MATCH), as the host stamps them in the inputs
 // Set while the match is run ahead of itself on this computer, to show what
 // this player does to the world at once (glue/nnbahead.h): 1 the run, 2 the

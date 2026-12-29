@@ -4127,7 +4127,7 @@ void PrintHelp()
         "--stream-delay <seconds>\tSend the stream that much later\n"
         "--update\t\tReplace the program with the newest release\n"
         "--version\tSay which release this is\n"
-        "--zeroping <on|off>\tYour own shots show at once in network games (default on)\n"
+        NNB_ZEROPING_HELP
         "-quick\t\tSkip intro splash screens and movie\n"
         "-#\t\tImmediately jump to level number specified\n"
 

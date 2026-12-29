@@ -314,7 +314,7 @@ static void G_ShowParameterHelp(void)
         "-lj, --latejoin\tHost: start with open slots that players may join mid-game.\n"
         "-sn, --startnow\tHost: begin immediately with whoever is present (even alone);\n"
         "\t\tremaining slots stay open to join anytime. Implies --latejoin.\n"
-        "-zp, --zeroping <on|off>\tYour own shots show at once (default on)\n"
+        NNB_ZEROPING_HELP
         "-dd, --dedicated\tHost: read admin commands from stdin (kick/ban/etc).\n"
         "\t\tConsole commands include map, mod, mapcycle, nextmap, kick and ban.\n"
         "-hl, --headless\tHost: dedicated server with no window, graphics or sound -\n"

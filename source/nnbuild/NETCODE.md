@@ -1461,8 +1461,9 @@ rewind into ticks it skipped.
 
 ## 4d. Zero ping: one's own doing at once (`source/glue/nnbzeroping.h`, `nnbzpfields.h`, `nnbahead.h`, every game)
 
-`--zeroping` has three fields (`nnbzpfields.h`): **hitscan** (the default),
-**projectiles** and **environment**, joined with `,` or `+`, or `all`, or `off`.
+`--zeroping` enables **hitscan**, **projectiles** and **environment** by
+default (`nnbzpfields.h`). A bare switch, `all`, `on`, `true` and `yes` all
+select the full set. Use `,` or `+` between field names, or `off` to disable it.
 Hitscan is this computer's own: it changes nothing in the match, and each
 player decides for themselves. Projectiles change the match (below), so the
 host decides for everybody: its choice rides in two bits of every input

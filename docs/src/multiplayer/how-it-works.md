@@ -198,8 +198,9 @@ needs to get there, as in every game.
 
 ### Zero ping: projectiles and what you do to the world
 
-A host started with `--zeroping=all` (or `--zeroping=hitscan,projectiles`) also
-takes your lag out of what flies, as the NewNet mod of Unreal Tournament does.
+By default, hosts predict hitscan shots, projectiles and interactions with the
+environment. Use `--zeroping=hitscan` on the host for the earlier default.
+Projectile compensation works like the NewNet mod of Unreal Tournament.
 The moment the host plays your shot, it moves your new rocket or grenade forward
 by as far as it would have flown while your shot was on its way, up to 120
 milliseconds; on the way, the others are where you saw them. So it is where

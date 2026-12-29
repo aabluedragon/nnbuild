@@ -8,9 +8,9 @@
 //                 picked up, a turret turned, an enemy hit or killed
 //                 (glue/nnbahead.h)
 //
-// The words: on, true, yes: hitscan alone (the default); off, false, no, none:
-// nothing; all: every field; or the fields by name, joined with "," or "+"
-// ("hitscan,projectiles"). Any letter case.
+// All fields are on by default. "on", "true", "yes" and "full" mean "all".
+// Use "off", "false", "no" or "none" to disable prediction, or select
+// fields by name, joined with "," or "+". Any letter case.
 //
 // Hitscan is this computer's own (it changes nothing in the match).
 // Projectiles change the match (a new one is moved forward by its shooter's
@@ -29,7 +29,7 @@ enum
     NNB_ZPF_HITSCAN     = 1,
     NNB_ZPF_PROJECTILES = 2,
     NNB_ZPF_ENVIRONMENT = 4,
-    NNB_ZPF_ALL         = 7,
+    NNB_ZPF_ALL         = NNB_ZPF_HITSCAN | NNB_ZPF_PROJECTILES | NNB_ZPF_ENVIRONMENT,
     NNB_ZPF_MATCH       = NNB_ZPF_PROJECTILES | NNB_ZPF_ENVIRONMENT,   // the fields the host decides
 };
 
@@ -43,7 +43,7 @@ static inline int NNB_ZpFieldsParse(const char *word)
         const char *name;
         int         fields;
     } words[] = {
-        { "on", NNB_ZPF_HITSCAN },          { "true", NNB_ZPF_HITSCAN },       { "yes", NNB_ZPF_HITSCAN },
+        { "on", NNB_ZPF_ALL },              { "true", NNB_ZPF_ALL },           { "yes", NNB_ZPF_ALL },
         { "off", 0 },                       { "false", 0 },                    { "no", 0 },
         { "none", 0 },                      { "all", NNB_ZPF_ALL },            { "full", NNB_ZPF_ALL },
         { "hitscan", NNB_ZPF_HITSCAN },     { "projectiles", NNB_ZPF_PROJECTILES }, { "projectile", NNB_ZPF_PROJECTILES },

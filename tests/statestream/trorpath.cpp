@@ -5,6 +5,7 @@
 #include "nnbzeroping.h"
 
 #include <assert.h>
+#include <initializer_list>
 
 int16_t numsectors = 5;
 static sectortype rooms[5]{};
@@ -18,7 +19,7 @@ static spritesmooth_t smoothing[MAXSPRITES];
 spriteext_t *spriteext = extensions;
 spritesmooth_t *spritesmooth = smoothing;
 nnb_zeroping_t g_nnbZp = {};
-int g_nnbAhead = 1, g_nnbZeroPing = NNB_ZPF_ALL, g_nnbZpMatch = NNB_ZPF_ALL;
+int g_nnbAhead = 1, g_nnbZeroPing = NNB_ZPF_ALL, g_nnbZpMatch = 0;
 nnb_ahead_t *g_nnbAheadState;
 
 void updatesectorz(int32_t, int32_t, int32_t, int16_t *) {}
@@ -988,8 +989,37 @@ static void checkRecycledBreakable()
     g_nnbAhead = 1;
 }
 
+static void checkZeroPingFields()
+{
+    int const all = NNB_ZPF_HITSCAN | NNB_ZPF_PROJECTILES | NNB_ZPF_ENVIRONMENT;
+    for (auto word : { "all", "On", "true", "YES", "full", "hitscan+projectiles,environment" })
+        assert(NNB_ZpFieldsParse(word) == all);
+    for (auto word : { "off", "False", "no", "none" })
+        assert(NNB_ZpFieldsParse(word) == 0);
+    assert(NNB_ZpFieldsParse("hitscan") == NNB_ZPF_HITSCAN);
+    assert(NNB_ZpFieldsParse("projectiles+env") == NNB_ZPF_MATCH);
+    assert(NNB_ZpFieldsParse("--net") < 0);
+    assert(NNB_ZpFieldsParse(nullptr) < 0);
+
+    // The host sends only the two shared bits. A player can still opt out.
+    g_nnbZeroPing = NNB_ZpFieldsParse("on");
+    auto const stamp = NNB_ZpMatchStamp();
+    assert(stamp == 3);
+    NNB_ZpMatchPlayed(stamp);
+    assert(NNB_ZpShown() == all);
+    g_nnbZeroPing = 0;
+    assert(!NNB_ZpShown() && !NNB_ZpMatchStamp());
+    g_nnbZeroPing = NNB_ZPF_HITSCAN;
+    assert(!NNB_ZpMatchStamp());
+    NNB_ZpMatchPlayed(0);
+    assert(NNB_ZpShown() == NNB_ZPF_HITSCAN);
+    g_nnbZeroPing = NNB_ZPF_ALL;
+    NNB_ZpMatchPlayed(stamp);
+}
+
 int main()
 {
+    checkZeroPingFields();
     // Both ahead passes can preview the same shot several times between
     // network ticks. Only the match tick belongs in the rewind trace.
 #if defined(_WIN32)

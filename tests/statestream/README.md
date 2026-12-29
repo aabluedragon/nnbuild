@@ -268,7 +268,9 @@ compare both pairs of positions at the current fraction in this case.
 The control case advances both the tick and the input deadline.
 
 The transfer test uses a temporary file in the working directory.
-The projectile test (`trorpath.cpp`) also runs the shared prediction loop
+The projectile test (`trorpath.cpp`) checks that every positive zero ping
+alias enables all three fields, that the host sends both shared bits, and
+that players can still turn prediction off. It also runs the shared prediction loop
 with a simulated clock. It interrupts an attack once with an 86 ms delay
 and once by replacing the game state between frames. Each case must keep
 the remaining launch attempt and replay the player's input exactly once.
