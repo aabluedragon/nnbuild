@@ -8,6 +8,15 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- All games now predict hitscan shots, projectiles and interactions with the
+  environment by default, just like the Vienna servers. The native and web
+  builds use the same settings. The host still decides hits and damage.
+- `--zeroping`, `--zeroping=on` and `--zeroping=all` select the full set.
+  Use `--zeroping=hitscan` for the previous default or `--zeroping=off` to
+  switch off zero ping. You can still combine fields with `,` or `+`.
+
+## Also in 1.0.97
+
 - Hosts can set `--timelimit 10 --fraglimit 20` to end a deathmatch at
   ten minutes or 20 net frags, whichever comes first. Team games use team
   scores. Use `0` to turn off either limit, or try `--timelimit 90s` for
