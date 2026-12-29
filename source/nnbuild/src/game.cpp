@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "duke3d.h"
 #include "nnboverhead.h"
 #include "nnbbots.h"
+#include "nnbround.h"
 #include "nnbhudtext.h"
 #include "nnblift.h"
 #include "viewtrace.h"
@@ -2229,8 +2230,9 @@ static void G_PrintGameQuotes(void)
     int32_t fta = g_player[screenpeek].ps->fta, ftq = g_player[screenpeek].ps->ftq;
     if (screenpeek == myconnectindex && !FURY)   // (Ion Fury's goes into its own list: Net_FuryQuoteForList)
         Net_AheadQuoteOver(&fta, &ftq);   // a message given at once (zero ping)
+    if (ftq == QUOTE_DEAD && nnbround::intermission())
+        fta = 0;  // Respawning is disabled while the winner is on screen.
 
-    
     k = 1;
     k += G_GetFragbarOffset();
 
@@ -6756,8 +6758,11 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
     // This player's own shots were shown at once: the match's sprites for the
     // same shots are left out (glue/nnbzeroping.h).
     int const flight = s_netMotion.flight(smoothratio);
-    int const bodies = spritesortcnt;
     NNB_ZpHideTsprites();
+    // Prediction can add or remove sprites. Count originals after it runs
+    // so an appended shadow or weapon never gets skinned as a player.
+    int const bodies = spritesortcnt;
+    nnb_duke_shadows_t shadows;
 
     if (!spritesortcnt && !FURY)
     {
@@ -7445,6 +7450,8 @@ skip:
                         if ((s->z-daz) < (8<<8))
                             if (g_player[screenpeek].ps->pos.z < daz)
                             {
+                                if (s->picnum == APLAYER || s->picnum == DUKELYINGDEAD)
+                                    shadows.record(j, daz);
                                 memcpy((spritetype *)&tsprite[spritesortcnt],(spritetype *)t,sizeof(spritetype));
 
                                 tsprite[spritesortcnt].statnum = TSPR_TEMP;
@@ -7458,7 +7465,9 @@ skip:
                                 tsprite[spritesortcnt].z = daz;
                                 xrep = tsprite[spritesortcnt].xrepeat;// - (klabs(daz-t->z)>>11);
                                 tsprite[spritesortcnt].xrepeat = xrep;
-                                tsprite[spritesortcnt].pal = 4;
+                                // Ion Fury's EVENT_ANIMATESPRITES uses this palette to
+                                // distinguish a floor shadow from a full-height player.
+                                tsprite[spritesortcnt].pal = ud.shadow_pal;
 
                                 yrep = tsprite[spritesortcnt].yrepeat;// - (klabs(daz-t->z)>>11);
                                 tsprite[spritesortcnt].yrepeat = yrep;
@@ -7617,6 +7626,7 @@ skip:
     P_DrawEnemySkins(bodies, x, y);
     NNB_DrawDukeSkins(g_player, MAXPLAYERS, myconnectindex, myconnectindex == connecthead,
                       APLAYER, bodies, x, y, FURY ? 5 : 0);
+    shadows.apply();
     G_FuryAddLockIcons();
     G_FuryDrawPickupRespawnMarkers();
     NNB_ZpAddTsprites(FURY ? nullptr : G_AlignRpgSmoke);
@@ -10847,6 +10857,8 @@ int Duke_app_main(int32_t argc, char const* const* argv)
     enginecompatibilitymode = ENGINE_EDUKE32;//ENGINE_19961112;
 
     G_CheckCommandLine(argc,argv);
+    if (nnbround::options.frags >= 0)
+        ud.fraglimit = nnbround::options.frags;
 #if 0 // OLDMP MERGE CHECKME
     if (netparamcount > 0) _buildargc = (argc -= netparamcount + 1);  // crop off the net parameters
 #endif

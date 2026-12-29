@@ -73,6 +73,7 @@ extern "C" {
 #include "quickjs-debugger.h"
 }
 #include "nnbjs.h"
+#include "nnbround.h"
 #include "editorproject.h"
 #include "sjson.h"
 #include "baselayer.h"
@@ -1290,7 +1291,7 @@ static uint32_t nnbjs_player_connection(int player)
 static void nnbjs_send_private(int player, uint32_t connection, const char *text)
 {
     auto const *sv = nnbjs_services();
-    if (!sv || !sv->sendPrivate || !text) return;
+    if (!sv || !sv->sendPrivate || !text || !nnbjs_is_server()) return;
     if (!connection || nnbjs_player_connection(player) != connection) return;
     sv->sendPrivate(player, connection, text);
 }
@@ -1310,6 +1311,17 @@ static JSValue js_server_reply(JSContext *ctx, JSValueConst, int argc, JSValueCo
     nnbjs_send_private(player, connection, text);
     JS_FreeCString(ctx, text);
     return JS_UNDEFINED;
+}
+
+static void nnbjs_bind_reply(JSContext *ctx, JSValueConst target, int player)
+{
+    if (!nnbjs_is_server()) return;
+    uint32_t const connection = nnbjs_player_connection(player);
+    if (!connection) return;
+    // A delayed private message belongs to this connection, even if the
+    // slot and player name are subsequently reused.
+    JSValue binding[] = {JS_NewInt32(ctx, player), JS_NewUint32(ctx, connection)};
+    JS_SetPropertyStr(ctx, target, "reply", JS_NewCFunctionData(ctx, js_server_reply, 1, 0, 2, binding));
 }
 
 static JSValue js_nnb_getGamevar(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
@@ -1483,7 +1495,13 @@ static JSValue js_nnb_session(JSContext *ctx, JSValueConst, int, JSValueConst *)
     JS_SetPropertyStr(ctx, session, "level", JS_NewInt32(ctx, num(sv->level, 0)));
     JS_SetPropertyStr(ctx, session, "localPlayer", JS_NewInt32(ctx, local));
     JS_SetPropertyStr(ctx, session, "hostPlayer", host >= 0 ? JS_NewInt32(ctx, host) : JS_UNDEFINED);
-    JS_SetPropertyStr(ctx, session, "isServer", JS_NewBool(ctx, nnbjs_is_server()));
+    bool const server = nnbjs_is_server();
+    JS_SetPropertyStr(ctx, session, "isServer", JS_NewBool(ctx, server));
+    JS_SetPropertyStr(ctx, session, "inIntermission", JS_NewBool(ctx, nnbround::intermission()));
+    // Let existing rotation scripts yield to the host's clock, including
+    // when the host explicitly requested no clock.
+    if (server && nnbround::options.seconds >= 0)
+        JS_SetPropertyStr(ctx, session, "timeLimitSeconds", JS_NewInt32(ctx, nnbround::options.seconds));
     nnbjs_set_string(ctx, session, "hostName", host >= 0 && sv->playerName ? sv->playerName(host) : nullptr);
     nnbjs_set_string(ctx, session, "episodeName", str(sv->episodeName));
     nnbjs_set_string(ctx, session, "levelName", str(sv->levelName));
@@ -1506,6 +1524,7 @@ static JSValue js_nnb_session(JSContext *ctx, JSValueConst, int, JSValueConst *)
         JS_SetPropertyStr(ctx, player, "connected", JS_NewBool(ctx, 1));
         const char *name = sv->playerName ? sv->playerName(index) : nullptr;
         JS_SetPropertyStr(ctx, player, "name", JS_NewString(ctx, name ? name : ""));
+        nnbjs_bind_reply(ctx, player, index);
         JS_SetPropertyUint32(ctx, players, out++, player);
     }
     JS_SetPropertyStr(ctx, session, "players", players);
@@ -2254,9 +2273,9 @@ int NNBJS_GenerateProject(const char *requestedName, int typescript)
         "declare type ConEvent = { sprite: number; player: number; dist: number };\n"
         "declare type Player = { sprite: number; x: number; y: number; z: number };\n"
         "/** sprite is Duke-only; connected is always true for a listed player. */\n"
-        "declare type SessionPlayer = { index: number; name: string; sprite?: number; isLocal: boolean; isHost: boolean; connected: boolean };\n"
+        "declare type SessionPlayer = { index: number; name: string; sprite?: number; isLocal: boolean; isHost: boolean; connected: boolean; reply?: (text: string) => void };\n"
         "/** game: 'duke' | 'sw' | 'blood' | 'rr' | 'exhumed'. episode/level are 1-based (Shadow Warrior and Powerslave: episode 1, level = the level number). */\n"
-        "declare type GameSession = { game: string; started: boolean; skill: number; episode: number; level: number; episodeName?: string; levelName?: string; mapFile?: string; userMap?: string; localPlayer: number; hostPlayer?: number; hostName?: string; isServer: boolean; serverAddress?: string; players: SessionPlayer[]; };\n"
+        "declare type GameSession = { game: string; started: boolean; skill: number; episode: number; level: number; episodeName?: string; levelName?: string; mapFile?: string; userMap?: string; localPlayer: number; hostPlayer?: number; hostName?: string; isServer: boolean; inIntermission: boolean; timeLimitSeconds?: number; serverAddress?: string; players: SessionPlayer[]; };\n"
         "declare type PlayerEvent = { player: number; name: string };\n"
         "declare type ConValue = number | undefined;\n"
         "declare interface NNBConsole { log(...args: unknown[]): void; error(...args: unknown[]): void; warn(...args: unknown[]): void; info(...args: unknown[]): void; }\n"
@@ -2292,7 +2311,7 @@ int NNBJS_GenerateProject(const char *requestedName, int typescript)
         "declare type NNBEventMap = {\n"
         "  start: void; shutdown: void; frame: void; playerDied: void; gameStarted: void; levelChanged: void; levelFinished: void; leftGame: void; beforeQuit: void;\n"
         "  menuOpened: MenuEvent; menuClosed: MenuEvent; menuChanged: MenuEvent; escapeMenuOpened: MenuEvent;\n"
-        "  actorSpawned: ActorEvent; actorDestroyed: ActorEvent; chatMessage: ChatEvent; playerJoined: PlayerEvent; playerLeft: PlayerEvent;\n"
+        "  actorSpawned: ActorEvent; actorDestroyed: ActorEvent; chatMessage: ChatEvent; playerJoined: PlayerEvent & { reply?: (text: string) => void }; playerLeft: PlayerEvent;\n"
         "} & { [K in ConEventName]: ConEvent };\n"
         "declare interface NNB {\n"
         "  on<K extends NNBEventName>(name: K, handler: (event: NNBEventMap[K]) => void): void;\n"
@@ -2718,14 +2737,15 @@ static void nnbjs_run_queued_server_commands(void)
     }
 }
 
-static void nnbjs_fire_player(const char *event, int player, const char *name)
+static void nnbjs_fire_player(bool joined, int player, const char *name)
 {
     if (!s_ctx || !s_scriptsLoaded) return;
     JSValue o = JS_NewObject(s_ctx);
     JS_SetPropertyStr(s_ctx, o, "player", JS_NewInt32(s_ctx, player));
     JS_SetPropertyStr(s_ctx, o, "name", JS_NewString(s_ctx, name ? name : ""));
+    if (joined) nnbjs_bind_reply(s_ctx, o, player);
     JSValueConst args[1] = { o };
-    nnbjs_fire(event, 1, args);
+    nnbjs_fire(joined ? "playerJoined" : "playerLeft", 1, args);
     JS_FreeValue(s_ctx, o);
 }
 
@@ -2761,10 +2781,10 @@ static void nnbjs_observe_players(void)
             ++s_slotGeneration[slot];
             const char *name = sv->playerName ? sv->playerName(slot) : nullptr;
             s_slotName[slot] = name ? name : "";
-            if (announce) nnbjs_fire_player("playerJoined", slot, s_slotName[slot].c_str());
+            if (announce) nnbjs_fire_player(true, slot, s_slotName[slot].c_str());
         }
         else if (announce)
-            nnbjs_fire_player("playerLeft", slot, s_slotName[slot].c_str());
+            nnbjs_fire_player(false, slot, s_slotName[slot].c_str());
     }
     if (s_scriptsLoaded) s_slotsObserved = true;
 }
@@ -2802,6 +2822,9 @@ void NNBJS_RunFrame(int activeLevel)
             if (s_startWaitFrames < limit) { ++s_startWaitFrames; return; }
         }
         s_startPending = 0;
+        // Some hosts wait for a player before loading their scripts. Bind
+        // session().players replies even during module initialization.
+        nnbjs_observe_players();
         nnbjs_load_scripts();
         NNBJS_FireSimple("start");
         if (s_gameStartedPending)

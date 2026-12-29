@@ -9,21 +9,28 @@ addToLibrary({
     all: [],
 
     // { status, size, done: 0 running, 1 done, -1 failed, parts, have, error, abort }
-    begin(url, method, headers, body, from, to = -1) {
+    begin(url, method, headers, body, from, to = -1, maxBytes = 0, followRedirects = true) {
       const r = { status: 0, size: -1, done: 0, parts: [], have: 0, error: '', abort: new AbortController() };
       const head = new Headers(headers);
       if (from >= 0) head.set('Range', `bytes=${from}-${to >= 0 ? to - 1 : ''}`);
       (async () => {
         // (A demo in the browser's store may have grown since.)
-        const a = await fetch(url, { method, headers: head, body, signal: r.abort.signal, cache: from >= 0 ? 'no-store' : /\.dmo($|\?)/.test(url) ? 'no-cache' : 'default' });
+        const a = await fetch(url, { method, headers: head, body, signal: r.abort.signal,
+          redirect: followRedirects ? 'follow' : 'error', cache: from >= 0 ? 'no-store' : /\.dmo($|\?)/.test(url) ? 'no-cache' : 'default' });
         r.headers = a.headers;
         if (a.headers.has('Content-Length') && !a.headers.has('Content-Encoding')) r.size = Number(a.headers.get('Content-Length'));
         r.status = a.status;
         if (a.body) {
           const reader = a.body.getReader();
+          let received = 0;
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
+            received += value.length;
+            if (maxBytes > 0 && received > maxBytes) {
+              r.abort.abort();
+              throw new Error('response too large');
+            }
             r.parts.push(value);
             r.have += value.length;
           }
@@ -35,12 +42,12 @@ addToLibrary({
   },
 
   nnb_http_start__deps: ['$NNBHttp', '$UTF8ToString'],
-  nnb_http_start__sig: 'ippppidd',
-  nnb_http_start: (urlPtr, methodPtr, headersPtr, bodyPtr, bodySize, from, to) => {
+  nnb_http_start__sig: 'ippppiddii',
+  nnb_http_start: (urlPtr, methodPtr, headersPtr, bodyPtr, bodySize, from, to, maxBytes, followRedirects) => {
     const url = UTF8ToString(urlPtr), method = UTF8ToString(methodPtr);
     const early = Module['nnbHttpEarly'];
     let r = null;
-    if (early && method === 'GET' && from < 0 && early[url]) {
+    if (early && method === 'GET' && from < 0 && !maxBytes && followRedirects && early[url]) {
       r = early[url];
       delete early[url];
     } else {
@@ -48,7 +55,7 @@ addToLibrary({
         const colon = line.indexOf(':');
         return [line.slice(0, colon).trim(), line.slice(colon + 1).trim()];
       });
-      r = NNBHttp.begin(url, method, headers, bodySize ? HEAPU8.slice(bodyPtr, bodyPtr + bodySize) : undefined, from, to);
+      r = NNBHttp.begin(url, method, headers, bodySize ? HEAPU8.slice(bodyPtr, bodyPtr + bodySize) : undefined, from, to, maxBytes, followRedirects);
     }
     let id = NNBHttp.all.indexOf(null);
     if (id < 0) id = NNBHttp.all.length;

@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gamedef.h"
 #include "sounds.h"
 #include "nnbjs.h"
+#include "nnbround.h"
 #include "nnbfire.h"
 #include "nnbskin.h"
 #include "nnbtickinput.h"
@@ -584,8 +585,7 @@ static bool P_DrawEnemySkin(tspriteptr_t t, int slot, int skin, int start, int c
 
 void P_DrawEnemySkins(int bodies, int x, int y)
 {
-    // Do not touch simulation sprites, action counters or dispicnum. Keep
-    // the game's own shadow, overlays, detached body parts and frozen actors.
+    // Do not touch simulation sprites, action counters or dispicnum.
     int first = 0;
     while (first < MAXPLAYERS && !g_player[first].pskin) ++first;
     if (first == MAXPLAYERS && !NNB_HaveSkinBodies()) return;
@@ -2293,7 +2293,7 @@ void P_GetInput(int snum, bool uncapped)
     int32_t keymove;
     DukePlayer_t *p = g_player[snum].ps;
 
-    if ((ud.gm&MODE_MENU) || ud.limit_hit || (ud.gm&MODE_TYPE)
+    if ((ud.gm&MODE_MENU) || ud.limit_hit || nnbround::intermission() || (ud.gm&MODE_TYPE)
         || (ud.pause_on && !KB_KeyPressed(sc_Pause))
         //|| (numplayers > 1 && (int32_t)totalclock < 10) // HACK: kill P_GetInput() for the first 10 tics of a new map in multi
         )   
@@ -3627,11 +3627,15 @@ static void P_HandleFragged(int snum)
         }
         else krand();
 
-        if (GTFLAGS(GAMETYPE_TDM))
+        // In a hosted match only the server decides when to change maps.
+        // Keep the original synchronized exit for peer-to-peer games.
+        bool const legacyLimit = ud.fraglimit && (g_networkBroadcastMode != NETMODE_MASTERSLAVE ||
+                                                   GTFLAGS(GAMETYPE_LIMITEDLIVES));
+        if (legacyLimit && GTFLAGS(GAMETYPE_TDM))
         {
             int fraggedbyteam = frag_p->team;
 
-            if ((teams[fraggedbyteam].frags - teams[fraggedbyteam].suicides) >= ud.fraglimit && ud.fraglimit != 0)
+            if ((teams[fraggedbyteam].frags - teams[fraggedbyteam].suicides) >= ud.fraglimit)
             {
                 // Fraglimit hit
                 Bsprintf(tempbuf, "^%02d%s team ^08wins!", teams[fraggedbyteam].palnum % 100, teams[fraggedbyteam].name);
@@ -3651,7 +3655,7 @@ static void P_HandleFragged(int snum)
                 frag_p->timebeforeexit = GAMETICSPERSEC * 8;
             }
         }
-        else if (!GTFLAGS(GAMETYPE_COOP) && (frag_p->frag - frag_p->fraggedself) >= ud.fraglimit && ud.fraglimit != 0)
+        else if (legacyLimit && !GTFLAGS(GAMETYPE_COOP) && (frag_p->frag - frag_p->fraggedself) >= ud.fraglimit)
         {
             // Fraglimit hit
             Bsprintf(tempbuf, "^08%s ^08wins!", &g_player[p->frag_ps].user_name[0]);

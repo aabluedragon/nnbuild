@@ -2396,7 +2396,10 @@ void FuncPlayer(int a, int nDamage, int nRun)
                 int const base = seq_GetSeqPicnum(PlayerList[nPlayer].nSeq, ActionSeq[0].a, 0);
                 if ((unsigned)base < MAXTILES && NNB_DrawPlayerSkin(&t, nPlayer, pack,
                     nCamerax, nCameray, pose, tilesiz[base].y * t.yrepeat))
+                {
+                    seq_PlotSkinShadow(&t);
                     return;
+                }
             }
             seq_PlotSequence(a & 0xFFFF, SeqOffsets[PlayerList[nPlayer].nSeq] + ActionSeq[nAction].a, PlayerList[nPlayer].nFrame, ActionSeq[nAction].b);
             return;

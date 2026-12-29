@@ -1,6 +1,7 @@
 // Included from nnbdemo.h. Live viewers share each game's state loader,
 // simulation and cameras with demo playback, without a file or a seek bar.
 #pragma once
+#include "nnbround.h"
 
 static inline void NNB_SpectatorBar(nnb_demopanel_t &p, std::string const &label, bool playing, int hover)
 {
@@ -111,6 +112,13 @@ static inline const char *NNB_SpectatorPlay(const char *address, Game &g, bool m
             if (playing && part < 1 && !catchUp)
                 break;
             Frame f = NNB_SpectatorNext();
+            if (f.type == Frame::Round)
+            {
+                if (playing) nnbround::read(f.bytes.data(), (int)f.bytes.size(), timerGetTicks());
+                continue;
+            }
+            if (f.type == Frame::Waiting || f.type == Frame::World)
+                nnbround::reset();
             if (f.type == Frame::Waiting)
             {
                 if (playing)

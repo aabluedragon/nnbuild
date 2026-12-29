@@ -34,6 +34,7 @@
 #include "update.h"
 #include "../../glue/nnbdefaults.h"
 #include "timer.h"
+#include "nnbloadui.h"
 #if defined RENDERTYPESDL && !defined __EMSCRIPTEN__
 # include "sdl_inc.h"
 #endif
@@ -2172,24 +2173,12 @@ static std::string gs_absolute(std::string const &path)
 // is not there yet. Closing it gives up. <what> NULL: all is here.
 static bool gs_demoTell(char const *what, int64_t got, int64_t all)
 {
-    static double since, shown;
-    double const now = timerGetFractionalTicks();
-    bool go = true;
 #if defined RENDERTYPESDL && !defined __EMSCRIPTEN__
-    static SDL_Window *window;
     if (!what)
     {
-        if (window)
-            SDL_DestroyWindow(window);
-        window = NULL;
-        since = 0;
+        NNB_StartupProgress(nullptr, 0, 0);
         return true;
     }
-    if (since <= 0)
-        since = now;
-    if (now - since < 700 || now - shown < 100)
-        return true;
-    shown = now;
     char text[200];
     if (got < 0)
         Bsnprintf(text, sizeof(text), "NNBuild - opening %s", what);
@@ -2197,31 +2186,15 @@ static bool gs_demoTell(char const *what, int64_t got, int64_t all)
         Bsnprintf(text, sizeof(text), "NNBuild - downloading %s: %d%% of %.1f MB", what, (int)(got * 100 / all), (double)all / 1048576.0);
     else
         Bsnprintf(text, sizeof(text), "NNBuild - downloading %s: %.1f MB", what, (double)got / 1048576.0);
-    int const width = 560, height = 60;
-    if (!window && !SDL_InitSubSystem(SDL_INIT_VIDEO))
-        window = SDL_CreateWindow(text, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, 0);
-    if (!window)
+    if (!NNB_StartupProgress(text, got, all))
         return true;
-    SDL_SetWindowTitle(window, text);
-    if (SDL_Surface *const s = SDL_GetWindowSurface(window))
-    {
-        SDL_Rect const bar = { 20, 20, width - 40, 20 };
-        SDL_Rect part = bar;
-        part.w = all > 0 && got >= 0 ? (int)(bar.w * min(got, all) / all) : bar.w / 4;
-        if (all <= 0 || got < 0)
-            part.x += (int)((int64_t)(now / 5) % (bar.w - part.w));
-        SDL_FillRect(s, NULL, SDL_MapRGB(s->format, 24, 26, 32));
-        SDL_FillRect(s, &bar, SDL_MapRGB(s->format, 52, 56, 66));
-        SDL_FillRect(s, &part, SDL_MapRGB(s->format, 232, 176, 64));
-        SDL_UpdateWindowSurface(window);
-    }
+    bool go = true;
     for (SDL_Event ev; SDL_PollEvent(&ev);)
         go &= ev.type != SDL_QUIT && !(ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_CLOSE);
-#else
-    (void)now; (void)since; (void)shown;
-    go = NNB_DemoPageTell(what, got, all);
-#endif
     return go;
+#else
+    return NNB_DemoPageTell(what, got, all);
+#endif
 }
 
 // The user's command line without the demo, and with what the demo says.

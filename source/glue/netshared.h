@@ -24,7 +24,7 @@
 #include "nnblobby.h"      // what a match says about itself in the lobby
 #include "timer.h"
 #include "nnbloadui.h"
-#include "nnbxfer.h"       // the file-transfer protocol every game shares
+#include "nnbdownload.h"
 
 #ifdef __GNUC__
 # define MS_WEAK __attribute__((weak))
@@ -127,7 +127,21 @@ static inline void NNB_NetFilesAdd(nnb_netfiles_t *l, const char *path)
 // group-mount are identical, so they live here.
 struct nnb_filerecv_t
 {
-    nnb_xferin_t in;   // the file on its way (nnbxfer.h)
+    nnb_download_t download;
+    void (*answer)(uint32_t, uint8_t);    // null for a legacy push
+    nnb_xferoffer_t offer;
+
+    // An older host has already queued the chunks. Keep them on the
+    // transport until the catalogue resolves, preserving packet order.
+    bool holdPush() const { return !answer && download.in.catalogue; }
+
+    void reset()
+    {
+        download.clear();
+        answer = nullptr;
+        vfsClearReadPaths();
+    }
+
     struct { char name[NNB_XFER_NAME_MAX + 1]; int32_t size; uint32_t crc; } mounted[NNB_MAX_NETFILES];
     int numMounted;
 };
@@ -257,48 +271,66 @@ static inline int NNB_QueryFirstServer(const char *masterAddr, char *outEp, int 
     return 1;
 }
 
-// Host-side file sender: the shared protocol (nnbxfer.h), pushed: the offer and
-// every chunk go to <send> at once, in order (a joiner that has the file lets
-// the chunks go by). <send> is the game's transport (enet for Blood/RR, mmulti
-// for SW and Exhumed); hdrType/chunkType are the game's packet-type bytes;
-// <ctx> is passed through (a peer, a slot).
+// Host-side offers and chunks share the game's ordered lane. A negotiated
+// client asks only for the files it could not get locally or from NukemNet.
 typedef void (*nnb_sendfn)(void *ctx, const void *buf, int len);
-static inline void NNB_SendFile(nnb_sendfn send, void *ctx, const char *name,
-                               int fileIndex, int fileTotal, uint8_t hdrType, uint8_t chunkType,
-                               const char *tag, nnb_xferoffer_t *description = nullptr)
+
+static inline bool NNB_SendChunks(nnb_sendfn send, void *ctx, buildvfs_kfd fil, nnb_xferoffer_t const &offer,
+                                  uint8_t chunkType, char const *tag)
 {
-    buildvfs_kfd const fil = kopen4loadfrommod(name, 0);
-    if (fil == buildvfs_kfd_invalid) { LOG_F(WARNING, "%s: can't open %s to send", tag, name); return; }
-
-    static uint32_t s_nextId;
-    nnb_xferoffer_t offer = {};
-    offer.id = ++s_nextId;
-    offer.index = (uint8_t)clamp(fileIndex, 1, 255);
-    offer.total = (uint8_t)clamp(fileTotal, 1, 255);
-    Bstrncpyz(offer.name, NNB_XferBaseName(name), sizeof(offer.name));
-    if (!NNB_XferValidName(offer.name) || !NNB_XferIdentify(fil, &offer.size, &offer.crc))
-    {
-        LOG_F(WARNING, "%s: can't send %s", tag, name);
-        kclose(fil);
-        return;
-    }
-    if (description)
-        *description = offer;
-    LOG_F(INFO, "%s: sending %s (%d bytes, %d chunks) to joiner(s)", tag, name, (int)offer.size,
-          (int)((offer.size + NNB_XFER_CHUNK - 1) / NNB_XFER_CHUNK));
-
+    LOG_F(INFO, "%s: sending %s (%d bytes) to joiner", tag, offer.name, offer.size);
     uint8_t packet[NNB_XFER_CHUNK_HEAD + NNB_XFER_CHUNK];
-    send(ctx, packet, NNB_XferPackOffer(hdrType, &offer, packet));
     for (int32_t offset = 0; offset < offer.size;)
     {
         int const count = min<int32_t>(NNB_XFER_CHUNK, offer.size - offset);
         int const head = NNB_XferPackChunkHead(chunkType, offer.id, (uint32_t)offset, packet);
         if (kread(fil, packet + head, count) != count)
-            break;
+            return false;
         send(ctx, packet, head + count);
         offset += count;
     }
+    return true;
+}
+
+// Blood appends its own CRC to the map. A CRC over that combined file is
+// the same for every valid map. Carry the game's checksum as well.
+static inline bool NNB_BloodMap(char const *game, char const *name)
+{
+    auto const *ext = Bstrrchr(name, '.');
+    return ext && !Bstrcasecmp(ext, ".map") && !Bstrcasecmp(game, "blood");
+}
+
+static inline bool NNB_SendFile(nnb_sendfn send, void *ctx, const char *name,
+                               int fileIndex, int fileTotal, uint8_t hdrType, uint8_t chunkType,
+                               const char *tag, nnb_xferoffer_t *description = nullptr, bool ask = false)
+{
+    buildvfs_kfd const fil = kopen4loadfrommod(name, 0);
+    if (fil == buildvfs_kfd_invalid) { LOG_F(WARNING, "%s: can't open %s to send", tag, name); return false; }
+
+    static uint32_t s_nextId;
+    nnb_xferoffer_t offer = {};
+    offer.id = ++s_nextId;
+    offer.kind = ask ? NNB_XFER_ASK : 0;
+    offer.index = (uint8_t)clamp(fileIndex, 1, 255);
+    offer.total = (uint8_t)clamp(fileTotal, 1, 255);
+    Bstrncpyz(offer.name, NNB_XferBaseName(name), sizeof(offer.name));
+    bool const bloodMap = NNB_BloodMap(tag, name);
+    if (!NNB_XferValidName(NNB_XferBaseName(name)) ||
+        !NNB_XferIdentify(fil, &offer.size, &offer.crc, bloodMap ? &offer.bundleCrc : nullptr))
+    {
+        LOG_F(WARNING, "%s: can't send %s", tag, name);
+        kclose(fil);
+        return false;
+    }
+    if (bloodMap)
+        offer.bundleSize = offer.size - 4;
+    if (description)
+        *description = offer;
+    uint8_t packet[NNB_XFER_OFFER_HEAD + NNB_XFER_NAME_MAX];
+    send(ctx, packet, NNB_XferPackOffer(hdrType, &offer, packet));
+    bool const ok = ask || NNB_SendChunks(send, ctx, fil, offer, chunkType, tag);
     kclose(fil);
+    return ok;
 }
 
 // Do we already have <name> at this size and CRC-32 (nnbxfer.h)? Searches the
@@ -315,77 +347,123 @@ static inline int NNB_HaveFile(const char *name, int size, uint32_t crc)
 }
 
 // Host->joiner file receiver (transport-independent). <pkt> and <len> are the
-// whole packet, with its type byte; <tag> names the game for logs. A file is
-// written to the working folder under its own name, and a group file is
-// mounted once it is all there.
-static inline void NNB_MountReceivedGroup(nnb_filerecv_t *r, const char *name, int32_t size, uint32_t crc, const char *tag)
+// whole packet, with its type byte; <tag> names the game for logs. Only bind
+// a cache entry to the name used by the game after it passes both checks.
+static inline bool NNB_UseReceivedFile(nnb_filerecv_t *r, char const *cached, char const *tag)
 {
+    auto const &o = r->offer;
+    auto const *name = o.name;
+    vfsBindReadPath(name, cached ? cached : name);
     const char *ext = Bstrrchr(name, '.');
     if (!ext || (Bstrcasecmp(ext, ".grp") && Bstrcasecmp(ext, ".zip") && Bstrcasecmp(ext, ".pk3")
              && Bstrcasecmp(ext, ".pk4") && Bstrcasecmp(ext, ".rff")))
-        return;
+        return true;
 
     int slot = 0;
     while (slot < r->numMounted && Bstrcasecmp(r->mounted[slot].name, name))
         ++slot;
-    if (slot < r->numMounted && r->mounted[slot].size == size && r->mounted[slot].crc == crc)
-        return;
+    if (slot < r->numMounted && r->mounted[slot].size == o.size && r->mounted[slot].crc == o.crc)
+        return true;
 
-    if (initgroupfile(name) == -1)
+    if (initgroupfile(cached ? cached : name) == -1)
     {
         LOG_F(ERROR, "%s: could not mount %s", tag, name);
-        return;
+        vfsBindReadPath(name, nullptr);
+        return false;
     }
     LOG_F(INFO, "%s: mounted %s", tag, name);
     if (slot < (int)ARRAY_SIZE(r->mounted))
     {
         auto &group = r->mounted[slot];
         Bstrncpyz(group.name, name, sizeof(group.name));
-        group.size = size;
-        group.crc = crc;
+        group.size = o.size;
+        group.crc = o.crc;
         if (slot == r->numMounted) ++r->numMounted;
     }
+    return true;
+}
+
+static inline void NNB_RecvFileAnswer(nnb_filerecv_t *r, uint8_t status)
+{
+    auto const answer = r->answer;
+    if (status != NNB_XFER_NEED)
+        r->answer = nullptr;
+    if (answer)
+        answer(r->offer.id, status);
+}
+
+static inline void NNB_RecvFilePoll(nnb_filerecv_t *r, const char *tag)
+{
+    int status = r->download.poll();
+    if (status < 0)
+        return;
+
+    auto const &o = r->offer;
+    if (status == NNB_XFER_HAVE && !NNB_UseReceivedFile(r, r->download.in.path, tag))
+        status = NNB_XFER_REJECTED;
+    else if (status == NNB_XFER_REJECTED)
+        LOG_F(ERROR, "%s: could not save %s", tag, o.name);
+    NNB_RecvFileAnswer(r, (uint8_t)status);
 }
 
 static inline void NNB_RecvFileHeader(nnb_filerecv_t *r, const uint8_t *pkt, int len, const char *tag,
+                                      const char *game, void (*reply)(uint32_t, uint8_t),
                                       nnb_xferoffer_t *description = nullptr)
 {
-    nnb_xferoffer_t offer{};
-    NNB_XferInClear(&r->in);
+    r->download.clear();
+    r->answer = nullptr;
     if (description)
         *description = {};
-    if (!NNB_XferParseOffer(pkt, len, &offer) || !NNB_XferValidName(offer.name))
+    auto &offer = r->offer;
+    if (!NNB_XferParseOffer(pkt, len, &offer) || !NNB_XferValidName(offer.name) ||
+        (offer.kind != 0 && offer.kind != NNB_XFER_ASK))
     {
         LOG_F(ERROR, "%s: refused a file offer", tag);
         return;
     }
+    if (offer.kind == NNB_XFER_ASK)
+        r->answer = reply;
     if (description)
         *description = offer;
-    char ofY[24] = "";
-    if (offer.total > 1) Bsnprintf(ofY, sizeof(ofY), " (file %d of %d)", offer.index, offer.total);
-    if (NNB_XferMatches(offer.name, offer.size, offer.crc))
+    // Drop a previous version's binding before checking the actual files.
+    // The local file stays exactly where it was, even if the transfer fails.
+    vfsBindReadPath(offer.name, nullptr);
+    bool const bloodMap = NNB_BloodMap(tag, offer.name);
+    bool const identified = !bloodMap || (offer.size > 4 && offer.bundleSize == offer.size - 4);
+    auto const *mapCrc = bloodMap && identified ? &offer.bundleCrc : nullptr;
+    uint32_t const key = mapCrc ? *mapCrc : offer.crc;
+    std::string const path = NNB_CacheDirectory(key, offer.size) + "/" + offer.name;
+    bool const local = identified && NNB_XferMatches(offer.name, offer.size, offer.crc, mapCrc);
+    if (local || (identified && NNB_XferMatches(path.c_str(), offer.size, offer.crc, mapCrc)))
     {
-        NNB_MountReceivedGroup(r, offer.name, offer.size, offer.crc, tag);
-        LOG_F(INFO, "%s: already have %s%s, skipping", tag, offer.name, ofY);
+        bool const ready = NNB_UseReceivedFile(r, local ? nullptr : path.c_str(), tag);
+        if (ready)
+            LOG_F(INFO, "%s: already have %s, skipping", tag, offer.name);
+        NNB_RecvFileAnswer(r, ready ? NNB_XFER_HAVE : NNB_XFER_REJECTED);
         return;
     }
-    if (!NNB_XferInBegin(&r->in, &offer, offer.name, timerGetTicks(), NNB_DownloadMeter))
+    NNB_CacheDirectory(key, offer.size, true);
+    if (!r->download.begin(offer, path.c_str(), game, bloodMap))
     {
         LOG_F(ERROR, "%s: couldn't write %s", tag, offer.name);
+        NNB_RecvFileAnswer(r, NNB_XFER_REJECTED);
         return;
     }
-    LOG_F(INFO, "%s: receiving %s (%d bytes) from host%s", tag, offer.name, (int)offer.size, ofY);
 }
 
 static inline void NNB_RecvFileChunk(nnb_filerecv_t *r, const uint8_t *pkt, int len, const char *tag)
 {
-    int const result = NNB_XferInChunk(&r->in, pkt, len);
+    int const result = NNB_XferInChunk(&r->download.in, pkt, len);
+    auto const &o = r->offer;
     if (result == -1)
-        LOG_F(ERROR, "%s: %s did not arrive intact, discarding", tag, r->in.path);
+    {
+        LOG_F(ERROR, "%s: %s did not arrive intact, discarding", tag, o.name);
+        NNB_RecvFileAnswer(r, NNB_XFER_REJECTED);
+        return;
+    }
     if (result != 1)
         return;
-    const char *const name = r->in.path;
-    LOG_F(INFO, "%s: wrote %s", tag, name);
-    NNB_MountReceivedGroup(r, name, r->in.size, r->in.want, tag);
-    // .map user maps are just written to the working dir; the game opens them by name.
+    LOG_F(INFO, "%s: wrote %s from game server", tag, o.name);
+    bool const ready = NNB_UseReceivedFile(r, r->download.in.path, tag);
+    NNB_RecvFileAnswer(r, ready ? NNB_XFER_SAVED : NNB_XFER_REJECTED);
 }

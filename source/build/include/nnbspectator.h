@@ -36,7 +36,7 @@ const char *NNB_SpectatorAddress(const char *path);
 
 struct nnb_spectator_frame
 {
-    enum Type { Waiting = 1, World, Inputs } type = Waiting;
+    enum Type { Waiting = 1, World, Inputs, Round } type = Waiting;
     int rate = 0;
     uint32_t check = 0;
     std::string game, map;

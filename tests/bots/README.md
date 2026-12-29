@@ -12,7 +12,7 @@ data. Invalid options in the last few cases should print an error.
 
 ```sh
 c++ -std=c++14 -Wno-narrowing -Isource/build/include -Isource/glue \
-    tests/bots/args.cpp source/build/src/nnbbots.cpp -o /tmp/nnb-bot-args
+    tests/bots/args.cpp source/build/src/nnbbots.cpp source/build/src/nnbround.cpp -o /tmp/nnb-bot-args
 /tmp/nnb-bot-args
 ```
 
@@ -23,7 +23,7 @@ labels. This check also covers the older host flags and a 16-bot server.
 ```sh
 c++ -std=c++14 -funsigned-char -DRENDERTYPESDL=1 -DSDL_TARGET=2 $(sdl2-config --cflags) \
     -Wno-attributes -Wno-narrowing -Isource/build/include -Isource/glue -Isource/glad/include \
-    tests/bots/score.cpp source/build/src/nnbbots.cpp -o /tmp/nnb-bot-score
+    tests/bots/score.cpp source/build/src/nnbbots.cpp source/build/src/nnbround.cpp -o /tmp/nnb-bot-score
 /tmp/nnb-bot-score
 ```
 

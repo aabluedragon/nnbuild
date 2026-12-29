@@ -42,6 +42,7 @@
 #include "names.h"
 #include "nnbnet.h"
 #include "nnbbots.h"
+#include "nnbrotation.h"
 #include "items.h"
 #include "switch.h"
 #include "matchdemo.h"
@@ -50,7 +51,7 @@
 #include "kexbreak.h"
 
 #include "netshared.h"   // NNBuild: shared masterserver client + file transfer
-#include "nnbmapfiles.h"
+#include "nnbmultifiles.h"
 #include "nnbjs.h"       // NNBuild: server scripts (--js)
 #include "config.h"      // KeyboardKeys, gamefunc_SendMessage
 #include "nnbscore.h"    // NNBuild: scoreboard ping
@@ -391,6 +392,7 @@ static int  s_filesDone = 0;   // host said it has finished streaming (joiner si
 static int s_initialLevel = -1;
 static nnb_xferoffer_t s_initialMap;
 static uint32_t s_lastFileMs;
+static nnb_multifiles_t s_hostFiles;
 static nnb_filerecv_t s_recv;
 
 // ---- chat ------------------------------------------------------------------
@@ -1103,8 +1105,21 @@ static nnbots::Interest ExNet_Interest(int n)
     }
 }
 
+static PlayerInput ExNet_NeutralInput()
+{
+    PlayerInput input{};
+    input.nItem = -1;
+    return input;
+}
+
+static PlayerInput ExNet_LocalInput()
+{
+    return nnbround::intermission() ? ExNet_NeutralInput() : sPlayerInput[nLocalPlayer];
+}
+
 static PlayerInput ExNet_BotInput(int slot)
 {
+    if (nnbround::intermission()) return ExNet_NeutralInput();
     nnbots::World w{};
     w.rules = nnbots::mode;
     w.hz = 30;
@@ -2168,7 +2183,8 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
                 break;
             s_lastFileMs = timerGetTicks();
             if (pkt[0] == EXNET_PT_FILE_HEADER)
-                NNB_RecvFileHeader(&s_recv, pkt, len, "Exhumed");
+                NNB_RecvFileHeader(&s_recv, pkt, len, "Exhumed", ISDEMOVER ? "powerslave_demo" : "powerslave_exhumed",
+                                   [](uint32_t id, uint8_t reply) { mmulti_filereply(EXNET_PT_FILE_HEADER, id, reply); });
             else if (pkt[0] == EXNET_PT_FILE_CHUNK)
                 NNB_RecvFileChunk(&s_recv, pkt, len, "Exhumed");
             else
@@ -2315,8 +2331,15 @@ static void ExNet_Pump(bool playing = false)
 {
     int from, len;
 
+    if (ExNet_IsServer())
+        s_hostFiles.poll();
+    else
+        NNB_RecvFilePoll(&s_recv, "Exhumed");
+    if (s_recv.holdPush())
+        mmulti_getpacket(&from, nullptr);
+
     // Stop at a GO (see s_lateGoHold); the rest is read after the rebase.
-    while (!s_lateGoHold && (len = ExNet_Recv(&from, s_packbuf)) > 0)
+    while (!s_lateGoHold && !s_recv.holdPush() && (len = ExNet_Recv(&from, s_packbuf)) > 0)
         ExNet_HandlePacket(from, s_packbuf, len);
 
     if (char const *reason = mmulti_hostclosed(playing, s_lateJoiner))
@@ -2368,6 +2391,7 @@ void ExNet_CaptureLaunch(int argc, const char *const *argv)
 
 static void ExNet_ReturnToMenu(char const *reason)
 {
+    s_recv.reset();
 #ifdef __EMSCRIPTEN__
     mmulti_webrestart("menu", reason);
 #else
@@ -2588,26 +2612,31 @@ static void ExNet_SendCb(void *ctx, const void *buf, int len)
             mmulti_sendpacket(i, (unsigned char *)const_cast<void *>(buf), len);
 }
 
+static void ExNet_FilesSent(int slot, nnb_filebatch_t const &batch)
+{
+    // Always terminate the stream, including when there was nothing to send.
+    s_sendAbort = 0;
+    uint8_t done[NNB_XFER_OFFER_HEAD + NNB_XFER_NAME_MAX];
+    done[0] = EXNET_PT_FILES_DONE;
+    done[1] = bUserMap || batch.level > 32 ? 255 : (batch.level < 0 ? 1 : batch.level);
+    int const size = batch.map.size ? NNB_XferPackOffer(EXNET_PT_FILES_DONE, &batch.map, done) : 2;
+    ExNet_SendCb((void *)(intptr_t)slot, done, size);
+}
+
 void ExNet_SendGameFiles(int slot, int level)
 {
     if (!ExNet_IsServer())
         return;
 
     s_sendAbort = 0;
-
-    char const *const map = bUserMap ? gUserMapFilename : "";
-    nnb_mapfiles_t const files(map, &s_netFiles);
-    auto const selected = files.send(ExNet_SendCb, (void *)(intptr_t)slot, EXNET_PT_FILE_HEADER, EXNET_PT_FILE_CHUNK, "Exhumed");
-
-    // Always terminate the stream, even when there was nothing to send or the
-    // send aborted: joiners block on this marker, so withholding it would turn
-    // "no mod files" into a stall.
-    s_sendAbort = 0;
-    uint8_t done[NNB_XFER_OFFER_HEAD + NNB_XFER_NAME_MAX];
-    done[0] = EXNET_PT_FILES_DONE;
-    done[1] = *map || level > 32 ? 255 : (level < 0 ? 1 : level);
-    int const size = selected.size ? NNB_XferPackOffer(EXNET_PT_FILES_DONE, &selected, done) : 2;
-    ExNet_SendCb((void *)(intptr_t)slot, done, size);
+    nnb_mapfiles_t const files(bUserMap ? gUserMapFilename : "", &s_netFiles);
+    for (int i = 0; i < numplayers; ++i)
+        if (i != myconnectindex && !nnbots::controls(i) &&
+            (slot < 0 ? ExNet_SlotActive(i) : slot == i && mmulti_slotconnected(i)))
+            s_hostFiles.start(i, files, ExNet_SendCb, EXNET_PT_FILE_HEADER, EXNET_PT_FILE_CHUNK,
+                              "Exhumed", ExNet_FilesSent, level);
+    if (slot < 0)
+        s_hostFiles.wait();
 }
 
 // Joiner side of the same exchange. The received files are mounted the moment
@@ -2645,7 +2674,7 @@ int ExNet_ReceiveGameFiles(int level)
     }
     if (s_filesDone < 0 || (s_initialMap.size && !NNB_HaveFile(s_initialMap.name, s_initialMap.size, s_initialMap.crc)))
     {
-        NNB_XferInClear(&s_recv.in);
+        s_recv.reset();
 #ifdef __EMSCRIPTEN__
         ExNet_WebBackToMenu("Could not load the host's map. Please reconnect.");
 #else
@@ -3622,7 +3651,7 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
     s_filesDone     = 0;
     s_initialLevel  = -1;
     s_initialMap    = {};
-    NNB_XferInClear(&s_recv.in);
+    s_recv.reset();
     s_rosterReady   = 0;
     s_activePlayers = 0;
     s_hostSpectates = 0;
@@ -3725,9 +3754,16 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
 // ---------------------------------------------------------------------------
 void ExNet_LevelStart(void)
 {
+    nnbround::reset();
     s_peerJoins.count = 0;
     if (!s_enabled)
         return;
+
+    // Level transitions reuse the player slots. A frag belongs to this
+    // round only. Late joiners restore the running score from the snapshot
+    // and bypass this barrier, as do ordinary respawns.
+    if (!ExNet_Coop())
+        Bmemset(nPlayerScore, 0, sizeof(nPlayerScore[0]) * kMaxPlayers);
 
     s_levelTick = UINT32_MAX;
     ExNet_ResyncNewCount();     // a state on its way to a player is of the level left (state sync)
@@ -3842,7 +3878,7 @@ void ExNet_LevelStart(void)
             Bsnprintf(line, sizeof(line), "Entering %s", mapTitle);
             videoClearScreen(0);
             int row = PrintHudLines(5, line, 12);
-            if (NNB_XferProgress(&s_recv.in, line, sizeof(line), now))
+            if (NNB_XferProgress(&s_recv.download.in, line, sizeof(line), now))
                 PrintHudLines(row, line, 12);
             videoNextPage();
             lastDraw = timerGetTicks();
@@ -4778,7 +4814,7 @@ void ExNet_PublishAsyncInputs(void)
     if (!s_enabled || !s_async || !s_inputTaken)
         return;
 
-    PlayerInput local = sPlayerInput[nLocalPlayer];
+    PlayerInput local = ExNet_LocalInput();
     if (s_chatOpen)
         local.buttons |= kButtonMenu;
     if (local.buttons & kButtonMenu)
@@ -4817,7 +4853,7 @@ void ExNet_PublishAsyncInputs(void)
         // Use the 120 Hz poll at each 30 Hz deadline. The newest poll
         // can be three steps past the last deadline. Using it early
         // makes adjacent inputs span seven steps and then just one.
-        if (!ExNet_IsServer() && !(local.buttons & kButtonMenu) &&
+        if (!ExNet_IsServer() && !nnbround::intermission() && !(local.buttons & kButtonMenu) &&
             !s_velocity.read(s_inputAt, local.xVel, local.yVel))
         {
             // No history after a clock discontinuity or a level change.
@@ -4888,7 +4924,7 @@ void ExNet_Update(void)
     // -- if a peer stalls us, we stop producing too, and nothing runs away.
     while (s_sendTick < s_netTick + ExNet_InputDelay())
     {
-        PlayerInput local = sPlayerInput[nLocalPlayer];
+        PlayerInput local = ExNet_LocalInput();
         if (s_chatOpen) local.buttons |= kButtonMenu;
 
         s_ring[myconnectindex][s_sendTick & EXNET_RINGMASK] = local;
@@ -5537,7 +5573,7 @@ void ExNet_ChatDraw(void)
         row = PrintHudLines(row, line, 12);
     }
     char progress[96];
-    if (NNB_XferProgress(&s_recv.in, progress, sizeof(progress), timerGetTicks()))
+    if (NNB_XferProgress(&s_recv.download.in, progress, sizeof(progress), timerGetTicks()))
         row = PrintHudLines(row, progress, 12);
     DrawNetMessages(row);
 }
@@ -5569,6 +5605,7 @@ void ExNet_SendQuit(void)
 
 void ExNet_Shutdown(void)
 {
+    s_recv.reset();
     s_peerJoins.count = 0;
     if (!s_enabled)
         return;
@@ -5580,6 +5617,47 @@ void ExNet_Shutdown(void)
     s_hostSpectates = 0;
     g_exItemsRespawn = 0;
     mmulti_uninitmultiplayers();
+}
+
+// ---------------------------------------------------------------------------
+void ExNet_CheckRound()
+{
+    if (!nnbround::options.enabled() || !s_enabled || s_broadcastMode || !ExNet_IsServer() ||
+        ExNet_Coop() || s_levelTick != UINT32_MAX) return;
+
+    nnbround::Standings board(ExNet_Teams());
+    for (int slot = 0; slot < numplayers; ++slot)
+    {
+        if (!ExNet_SlotActive(slot) || s_gone[slot] || (slot == connecthead && ExNet_ScoreHostHeadless())) continue;
+        int const p = ExNet_PlayerForSlot(slot);
+        if ((unsigned)p >= kMaxPlayers) continue;
+        if (board.teams) board.team(PlayerColourIndex(p), nPlayerScore[p], false);
+        else board.player(playerNames[p], nPlayerScore[p]);
+    }
+    if (!nnbround::update(timerGetTicks(), nnbround::options, board)) return;
+
+    auto const playable = [](int level) {
+        char filename[24];
+        Bsnprintf(filename, sizeof(filename), "lev%d.map", level);
+        auto const f = kopen4load(filename, 0);
+        if (f == buildvfs_kfd_invalid) return false;
+        kclose(f);
+        return true;
+    };
+    int const last = ISDEMOVER ? (EXHUMED ? 3 : 4) : 32;
+    auto const next = nnbround::nextMap(1, levelnum, gUserMapFilename, [&](nnbround::Map const &m) {
+        return m.episode == 1 && m.level <= last && playable(m.level);
+    });
+    if (next.level) ExNet_ChangeLevel(next.level);
+    else for (int step = 1; step <= last; ++step)
+    {
+        int const level = (max(1, (int)levelnum) - 1 + step) % last + 1;
+        if (playable(level))
+        {
+            ExNet_ChangeLevel(level);
+            break;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

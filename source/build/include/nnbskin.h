@@ -76,6 +76,13 @@ inline bool NNB_SkinArt(int tile)
 {
     return (unsigned)tile < MAXTILES && tilesiz[tile].x > 1 && tilesiz[tile].y > 1;
 }
+// A skin has selected the exact pose and view. Don't let ART animation
+// advance it again, including when projecting the same frame onto a floor.
+inline void NNB_SetSkinFrame(tspriteptr_t t, int tile)
+{
+    t->picnum = tile;
+    t->clipdist = (t->clipdist & ~TSPR_FLAGS_SLAB) | TSPR_FLAGS_NO_AUTOANIM;
+}
 // Build's facing sprites round an odd height up at the centre, in
 // software and Polymost alike. Return the bottom offset in tile pixels.
 inline int NNB_SkinBottom(int tile, bool centered)

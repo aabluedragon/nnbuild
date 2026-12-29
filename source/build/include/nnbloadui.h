@@ -13,3 +13,9 @@ static inline void NNB_DownloadMeter(char const *name, int32_t done, int32_t tot
 {
     NNB_LevelProgress(name, done, total, started, true);
 }
+
+#if defined RENDERTYPESDL && !defined __EMSCRIPTEN__
+// For transfers before the game creates its own window. Returns true while
+// visible. A null caption dismisses it. The caller pumps events as usual.
+bool NNB_StartupProgress(char const *caption, int64_t done, int64_t total);
+#endif

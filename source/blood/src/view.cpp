@@ -3777,6 +3777,14 @@ tspritetype *viewAddEffect(int nTSprite, VIEW_EFFECT nViewEffect)
         pNSprite->xrepeat = pTSprite->xrepeat;
         pNSprite->yrepeat = pTSprite->yrepeat>>2;
         pNSprite->picnum = pTSprite->picnum;
+        // The player pass already resolved the view angle and mirroring.
+        // This also applies while waiting for a peer's skin and when they
+        // switch back to Caleb. The floor projection has its own angle.
+        if ((pTSprite->clipdist & TSPR_FLAGS_NO_AUTOANIM) || (!VanillaMode() && IsPlayerSprite(pTSprite)))
+        {
+            pNSprite->clipdist |= TSPR_FLAGS_NO_AUTOANIM;
+            pNSprite->cstat |= pTSprite->cstat & (CSTAT_SPRITE_XFLIP | CSTAT_SPRITE_YFLIP);
+        }
         if (!VanillaMode() && (pTSprite->type == kThingDroppedLifeLeech)) // fix shadow for thrown lifeleech
             pNSprite->picnum = 800;
         pNSprite->pal = 5;
@@ -4164,10 +4172,10 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
                 s_netMotion.follow(nSprite, *pTSprite);
             pTSprite->ang = pPrevLoc->ang+mulscale16(((pTSprite->ang-pPrevLoc->ang+1024)&2047)-1024, worldSpriteRatio);
         }
-        // Enemy appearances have already selected the camera-facing
+        // Player appearances have already selected the camera-facing
         // frame. Keep the normal game effects, shadows and team colours.
         bool const skinned = (pTSprite->statnum == kStatDude || pTSprite->statnum == kStatThing)
-                          && Blood_DrawEnemySkin(pTSprite, nSprite, cX, cY);
+                          && Blood_DrawPlayerSkin(pTSprite, nSprite, cX, cY);
         if (skinned)
             nTile = pTSprite->picnum;
         else if (!VanillaMode())
@@ -4721,6 +4729,8 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
     for (int nTSprite = spritesortcnt-1; nTSprite >= nViewSprites; nTSprite--)
     {
         tspritetype *pTSprite = &tsprite[nTSprite];
+        if (pTSprite->clipdist & TSPR_FLAGS_NO_AUTOANIM)
+            continue;
         int nAnim = 0;
         switch (picanm[pTSprite->picnum].extra&7)
         {
@@ -4760,40 +4770,6 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
 #ifdef NOONE_EXTENSIONS
     if (gModernMap) lasersProcessView3D(cX, cY, cZ, cA, -1, 0);
 #endif
-
-    bool const host = gNetMode != NETWORK_CLIENT;
-    if (NNB_SkinsVisible(myconnectindex, host))
-        for (int i = 0; i < nViewSprites && i < spritesortcnt; ++i)
-        {
-            auto &t = tsprite[i];
-            if ((unsigned)t.owner >= MAXSPRITES || !IsPlayerSprite(&sprite[t.owner]))
-                continue;
-            int const slot = playerSlotFromType(sprite[t.owner].type);
-            auto const &p = gPlayer[slot];
-            if (p.nSprite != t.owner || !p.pXSprite || (unsigned)p.lifeMode >= kModeMax)
-                continue;
-            int const pack = NNB_PlayerSkin(slot, myconnectindex, host);
-            if (!pack)
-                continue;
-            auto const pose = p.pXSprite->health <= 0 ? NNB_SkinPose::Dead
-                            : p.posture == kPostureSwim ? NNB_SkinPose::Swim
-                            : p.posture == kPostureCrouch ? NNB_SkinPose::Crouch
-                            : p.flashEffect ? NNB_SkinPose::Fire
-                            : zvel[t.owner] < -4096 ? NNB_SkinPose::Jump
-                            : zvel[t.owner] > 4096 ? NNB_SkinPose::Fall
-                            : xvel[t.owner] || yvel[t.owner] ? NNB_SkinPose::Run : NNB_SkinPose::Stand;
-            // The camera is measured from the actor's centre. Use the
-            // standing sequence for the full body, including scale effects.
-            int tile, repeat;
-            if (seqFirstFrame(dudeInfo[kDudePlayer1 - kDudeBase].seqStartID, &tile, &repeat)
-                && (unsigned)tile < MAXTILES)
-            {
-                if (repeat && p.pXSprite->scale)
-                    repeat = ClipRange(mulscale8(repeat, p.pXSprite->scale), 0, 255);
-                int const height = tilesiz[tile].y * (repeat ? repeat : t.yrepeat);
-                NNB_DrawPlayerSkin(&t, slot, pack, cX, cY, pose, height);
-            }
-        }
 
     NNB_ZpAddTsprites();    // NNBuild: what this player's own shots hit
 }
@@ -5125,7 +5101,8 @@ void UpdateDacs(int nPalette, bool bNoTint)
     }
 
     int nRed = 0, nGreen = 0, nBlue = 0;
-    if (!bNoTint && gView != nullptr)
+    // Software Blood bakes damage into the base palette itself.
+    if (!bNoTint && gView != nullptr && !nnbround::intermission())
     {
         int const pain = ClipHigh(gView->painEffect, 85);
         nRed = gView->pickupEffect + pain*2 - gView->blindEffect - (gView->chokeEffect >> 6);

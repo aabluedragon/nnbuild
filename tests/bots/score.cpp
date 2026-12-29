@@ -8,6 +8,20 @@
 
 uint32_t timerGetTicks() { return 1234; }
 
+// Exercise the real wire format without loading any skin files.
+static nnb_skinwire_t guestSkins{};
+int NNB_OfferSkins(uint8_t *data, int room, int host, bool)
+{
+    nnb_skinwire_t skins{};
+    return skins.offer(data, room, true, host, 9876, timerGetTicks());
+}
+
+int NNB_ReceiveSkins(uint8_t const *data, int size, uint8_t *reply, int room, int)
+{
+    assert(guestSkins.receive(data, size, timerGetTicks()));
+    return guestSkins.reply(reply, room, 123);
+}
+
 int main()
 {
     for (int dedicated : {0, 1})
@@ -35,5 +49,27 @@ int main()
         packet[6] = dedicated;
         assert(NNB_PingReceive(&client, packet, n, 0, 0, reply) == sizeof(reply));
         assert(NNB_PingOf(&client, 1) == 0);
+    }
+
+    // A round result must fit alongside the roster. Shadow Warrior uses
+    // the same probe without a roster. Old clients read just the pings.
+    for (bool skins : {false, true})
+    {
+        nnb_ping_t host{}, client{};
+        uint8_t packet[NNB_PROBE_ROOM], reply[NNB_ECHO_ROOM];
+        host.lastProbe = timerGetTicks();
+        nnbround::Standings board;
+        board.player("Winner", 10);
+        assert(!nnbround::update(timerGetTicks(), {0, 10}, board));
+        int const n = NNB_PingSkinProbe(&host, 5, NNB_SCORE_MAXSLOTS, false, 0, packet, skins);
+        assert(n > 8 + 2 * NNB_SCORE_MAXSLOTS && n <= NNB_PROBE_ROOM);
+        nnbround::reset();
+        assert(NNB_PingReceive(&client, packet, n, 0, 0, reply) == 6);
+        assert(!nnbround::intermission());
+        assert(NNB_PingSkinReply(&client, packet, n, 0, 1, reply) == (skins ? NNB_ECHO_ROOM : 6));
+        assert(nnbround::intermission() && !strcmp(nnbround::result.rows[0].name, "Winner"));
+        if (skins) assert(guestSkins.get(0, timerGetTicks()) == 9876);
+        nnbots::leave();
+        assert(!nnbround::intermission());
     }
 }

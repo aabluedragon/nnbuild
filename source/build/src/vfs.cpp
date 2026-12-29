@@ -508,6 +508,43 @@ int vfsUsedFiles(vfsusedfile_t const **list)
     return (int)g_usedFiles.size();
 }
 
+// A network map can be named "/map.map", "maps/map.map" or simply
+// "map.map" depending on the host. The wire offer uses its basename.
+struct ReadPath { std::string name, path; };
+static std::vector<ReadPath> g_readPaths;
+
+void vfsBindReadPath(char const *name, char const *path)
+{
+    for (auto it = g_readPaths.begin(); it != g_readPaths.end(); ++it)
+        if (!Bstrcasecmp(it->name.c_str(), name))
+        {
+            if (path)
+                it->path = path;
+            else
+                g_readPaths.erase(it);
+            return;
+        }
+    if (path)
+        g_readPaths.push_back({ name, path });
+}
+
+void vfsClearReadPaths(void)
+{
+    g_readPaths.clear();
+}
+
+static ReadPath const *boundReadPath(char const *filename)
+{
+    char const *base = filename;
+    for (char const *c = filename; *c; ++c)
+        if (*c == '/' || *c == '\\')
+            base = c+1;
+    for (auto const &file : g_readPaths)
+        if (!Bstrcasecmp(file.name.c_str(), base))
+            return &file;
+    return nullptr;
+}
+
 int initgroupfile(const char *filename)
 {
     char buf[70] = {};
@@ -719,6 +756,7 @@ void uninitgroupfile(void)
 {
     int32_t i;
 
+    vfsClearReadPaths();
     for (i=numgroupfiles-1; i>=0; i--)
         if (groupfil[i] != -1)
         {
@@ -903,7 +941,7 @@ char const * kfileparent(int32_t const handle)
 
 bool g_vfsPreferArchives;
 
-buildvfs_kfd kopen4load(const char *filename, char searchfirst)
+static buildvfs_kfd openUnbound(const char *filename, char searchfirst, char const *cached = nullptr)
 {
     int32_t newhandle = MAXOPENFILES-1;
 
@@ -925,10 +963,10 @@ buildvfs_kfd kopen4load(const char *filename, char searchfirst)
     int32_t h = -1;
     bool const explicitPath = pathsearchmode && (filename[0] == '/' || (filename[0] && filename[1] == ':')) &&
                               buildvfs_exists(filename);
-    if (searchfirst == 0 && g_vfsPreferArchives && !explicitPath)
+    if (!cached && searchfirst == 0 && g_vfsPreferArchives && !explicitPath)
         h = kopen_internal(filename, &lastpfn, 2, 1, 1, newhandle, filegrp, filehan, filepos);
     if (h < 0)
-        h = kopen_internal(filename, &lastpfn, searchfirst, 1, 1, newhandle, filegrp, filehan, filepos);
+        h = kopen_internal(cached ? cached : filename, &lastpfn, searchfirst, 1, 1, newhandle, filegrp, filehan, filepos);
 
     if (h >= 0 && filegrp[h] == GRP_FILESYSTEM)
         vfsNoteUsed(filename, lastpfn, false);
@@ -939,18 +977,42 @@ buildvfs_kfd kopen4load(const char *filename, char searchfirst)
 
 char g_modDir[BMAX_PATH] = "/";
 
-buildvfs_kfd kopen4loadfrommod(const char *fileName, char searchfirst)
+static buildvfs_kfd openForRead(const char *fileName, char searchfirst, bool fromMod)
 {
-    buildvfs_kfd kFile = buildvfs_kfd_invalid;
+    if (!fileName)
+        return buildvfs_kfd_invalid;
+    if (searchfirst == 0 && !g_readPaths.empty())
+    {
+        if (auto const *file = boundReadPath(fileName))
+        {
+            if (file->path != file->name)
+                return openUnbound(fileName, 0, file->path.c_str());
+            // Repeat the lookup that matched the offer, even if the host's
+            // folder exists locally and contains a different revision.
+            fileName = file->name.c_str();
+            fromMod = true;
+        }
+    }
 
-    if (g_modDir[0] != '/' || g_modDir[1] != 0)
+    if (fromMod && (g_modDir[0] != '/' || g_modDir[1] != 0))
     {
         static char staticFileName[BMAX_PATH];
         Bsnprintf(staticFileName, sizeof(staticFileName), "%s/%s", g_modDir, fileName);
-        kFile = kopen4load(staticFileName, searchfirst);
+        auto const kFile = openUnbound(staticFileName, searchfirst);
+        if (kFile != buildvfs_kfd_invalid)
+            return kFile;
     }
+    return openUnbound(fileName, searchfirst);
+}
 
-    return (kFile == buildvfs_kfd_invalid) ? kopen4load(fileName, searchfirst) : kFile;
+buildvfs_kfd kopen4load(const char *filename, char searchfirst)
+{
+    return openForRead(filename, searchfirst, false);
+}
+
+buildvfs_kfd kopen4loadfrommod(const char *filename, char searchfirst)
+{
+    return openForRead(filename, searchfirst, true);
 }
 
 // NNBuild: a block of memory read as a file (a state of the match that came

@@ -147,6 +147,36 @@ nnbuild --name ARENA --startnow --coop 1 --grp arena.pk3 --map "User Arena.map" 
 nnbuild --name ARENA --startnow --coop 1 --volume 1 --level 1 --advertise lobby.example.org --net /n0:8
 ```
 
+## Match limits and results
+
+For a ten-minute Dukematch that ends early if someone scores 20 frags, run
+
+```sh
+nnbuild --startnow --match dm --timelimit 10 --fraglimit 20 --volume 1 --level 1 --net /n0:8
+```
+
+Use `--match tdm` to score by team. All games accept the same
+[limit options](../reference/command-line.md#match-limits) on a dedicated
+server or a host who plays. For a short test, try `--timelimit 30s`.
+Use zero to disable either limit. Co-op keeps its usual level objectives.
+
+The clock starts with the first competitor and resets when the server
+empties. Bots count as competitors. Spectators and the dedicated server
+stay out of the standings. The first limit reached ends the round.
+The host records the final standings when the round ends. Players and
+spectators see the winner or draw, the top scores and an eight-second
+countdown. Tied leaders share first place, including when everyone has zero
+frags. Joining or leaving during the countdown cannot change the result.
+Older clients can follow the map change but need an update to show the result.
+
+Duke and Ion Fury follow the host's [map cycle](server-admin.md#turn-rotation-on)
+when enabled. Other games read the host's `maplist.txt` in order, wrapping
+back to the first playable entry. Use one level code per line, such as
+`E1L2`. Blood and Redneck Rampage can also use paths such as `maps/arena.map`.
+Without a list the server advances through the available built-in levels.
+Duke, Ion Fury, Blood and Redneck Rampage replay a standalone user map
+when no rotation is configured.
+
 ## Number of slots
 
 For Duke, `/n0:` counts the host and accepts 2 to 16 slots. A player
@@ -501,12 +531,13 @@ automatically. See
 | Start without waiting for every player | `--latejoin`, `--startnow` | `--latejoin`, `--startnow` | `--latejoin`, `--startnow` | `--startnow` with `--nplayers <n>`, or with `--latejoin` | `--startnow` with `--nplayers <n>` |
 | Join a running match | With `--latejoin` or `--startnow` | With `--latejoin` or `--startnow`, see [Shadow Warrior](../games/shadow-warrior.md#joining-a-running-match) | With `--latejoin` or `--startnow` | With `--latejoin` | With `--latejoin` |
 | Put the match on a lobby list | `--advertise <lobby>` | `--advertise <lobby>` | `--advertise <lobby>` | `--advertise <lobby>` | `--advertise <lobby>` |
-| Send files to players | Automatic for mod packs and the custom map | `--netfile <file>` and the custom map | `--netfile <file>` | `--netfile <file>` and the custom map | `--netfile <file>` and the custom map |
+| Send files to players | Automatic for mod packs and the custom map | `--netfile <file>` and the custom map | `--netfile <file>` and the custom map | `--netfile <file>` and the custom map | `--netfile <file>` and the custom map |
 
 Notes:
 
-- `--netfile` can be given up to 8 times. The player's game keeps a file it
-  already has and writes a missing one into the folder it runs from.
+- You can give `--netfile` up to 8 times. Joining players check their own
+  files and NukemNet's database before requesting a copy from your server.
+  See [Automatic downloads](playing-online.md#automatic-downloads).
 - `--nplayers <n>` sets how many players must be connected before the match
   starts. The smallest value is 2.
 - In Blood, `--startnow` starts the match with the host alone and

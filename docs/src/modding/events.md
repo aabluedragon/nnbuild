@@ -153,7 +153,7 @@ Be careful with a handler that answers every `chatMessage` with `sendMessage`. I
 
 | Event | Event object | Fires when |
 | --- | --- | --- |
-| `playerJoined` | `{ player: number, name: string }` | A player has come into the match: the player list has a new entry. |
+| `playerJoined` | `{ player: number, name: string, reply?: (text: string) => void }` | A player has come into the match. The host can [reply privately](server-scripts.md#who-joins-and-leaves) to that connection. |
 | `playerLeft` | `{ player: number, name: string }` | A player has left the match. |
 
 - They fire in every game, on every computer, a frame after the player list has changed.
@@ -306,5 +306,6 @@ on('EVENT_DAMAGEWALL', (event) => {
 | `menuOpened`, `menuClosed`, `menuChanged`, `escapeMenuOpened` | `{ menu: number, previousMenu?: number }` |
 | `actorSpawned`, `actorDestroyed` | `{ sprite: number, owner: number, tile: number }` |
 | `chatMessage` | `{ player: number, text: string }` |
-| `playerJoined`, `playerLeft` | `{ player: number, name: string }` |
+| `playerJoined` | `{ player: number, name: string, reply?: (text: string) => void }` |
+| `playerLeft` | `{ player: number, name: string }` |
 | any CON event | `{ sprite: number, player: number, dist: number }` |

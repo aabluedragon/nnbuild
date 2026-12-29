@@ -267,6 +267,12 @@ int initgroupfile(const char *filename);
 // The files of the file system read since the program started (NNBuild: glue/nnbdemo.h).
 struct vfsusedfile_t { char *name, *path; bool group; };
 int vfsUsedFiles(vfsusedfile_t const **list);
+// Session-only read aliases for games whose network state names a file
+// without its local path. Never redirects a write, save or directory scan.
+// Pass the verified basename for a local hit, the cache path for a download,
+// or nullptr to remove the binding before checking a different revision.
+void vfsBindReadPath(char const *name, char const *path);
+void vfsClearReadPaths(void);
 void	uninitgroupfile(void);
 buildvfs_kfd	kopen4load(const char *filename, char searchfirst);	// searchfirst: 0 = anywhere, 1 = first group, 2 = any group
 buildvfs_kfd	kopen4loadfrommod(const char* filename, char searchfirst);

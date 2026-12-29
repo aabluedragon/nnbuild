@@ -57,6 +57,9 @@ int mmulti_webplayersallowed(void);   // whether this program, as a host, takes 
 void mmulti_setclientport(int port);
 int mmulti_clientport(void);
 int mmulti_slotconnected(int slot);
+int mmulti_filechannel(int slot);
+int mmulti_takefilereply(int slot, uint8_t *reply);
+void mmulti_filereply(uint8_t type, uint32_t id, uint8_t answer);
 // Mark a peer lost without releasing it to the queue. The simulation
 // retires it on the agreed tick and calls mmulti_dropslot.
 int mmulti_markgone(int slot);

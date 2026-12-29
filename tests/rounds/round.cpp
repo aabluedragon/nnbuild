@@ -1,0 +1,118 @@
+// No game assets or system clock required.
+#include "nnbround.h"
+#include <cassert>
+#include <cstring>
+#include <initializer_list>
+
+using namespace nnbround;
+
+int main()
+{
+    Standings empty;
+    Standings tied;
+    tied.player("^10Alpha", -1);
+    tied.player("Bravo", -2);
+    tied.player("Charlie", -1);
+    tied.player("Delta", -1);
+    tied.player("Echo", -1);
+    Limits const time{10, 0};
+
+    // A server can be empty, including across clock wrap. The first
+    // competitor gets a full round. A tie must not be decided by slot.
+    assert(!update(0, time, empty));
+    assert(!update(50000, time, tied));
+    assert(!update(51000, time, empty));
+    uint32_t const start = UINT32_MAX-4000;
+    assert(!update(start, time, tied));
+    assert(!update(start+9999, time, tied) && !result.count);
+    uint32_t const end = start+10000;
+    assert(!update(end, time, tied));
+    assert(!result.byFrags && !result.teams && result.count == 3 && result.tied == 4);
+    assert(result.rows[0].score == -1 && !strcmp(result.rows[0].name, "Alpha"));
+    assert(!strcmp(result.rows[1].name, "Charlie"));
+    // The limit can be reached in the same millisecond as a regular probe.
+    assert(probeDue(end, end));
+    uint8_t bytes[maxWire+2] = {};
+    assert(!write(bytes, maxWire-1, end));
+    assert(write(bytes, maxWire, end) && !probeDue(end+990, end) && probeDue(end+1000, end));
+    int const n = write(bytes, maxWire, end+2000);
+    assert(n > 0 && n <= maxWire);
+    bytes[n] = 'S'; bytes[n+1] = 'K';
+    // The result is immutable even after the winner leaves or loses points.
+    tied.rows[0].score = -5;
+    assert(!update(end+2000, time, tied));
+    assert(result.rows[0].score == -1);
+    assert(!update(end+displayMs-1, time, empty));
+    assert(update(end+displayMs, time, empty));
+    assert(!update(end+displayMs+1, time, empty));
+    assert(!write(bytes, maxWire, end+displayMs));
+
+    reset();
+    for (int i = 0; i < n; ++i)
+        assert(!read(bytes, i, 300) && !result.count);
+    bytes[5] = 1; // contradicts the equal top two scores
+    assert(!read(bytes, n, 300) && !result.count);
+    bytes[5] = 4;
+    assert(read(bytes, n+2, 300) == n);
+    assert(result.tied == 4 && result.rows[0].score == -1 && result.left(300) == 6000);
+    assert(read(bytes, n, 1300) == n && result.left(1300) == 5000);
+    // A faster probe corrects a delayed first packet. Reordering cannot
+    // put time back on the clock, even after the panel has disappeared.
+    uint8_t faster[maxWire];
+    memcpy(faster, bytes, n);
+    faster[6] = 1000 & 255;
+    faster[7] = 1000 >> 8;
+    assert(read(faster, n, 1400) == n && result.left(1400) == 1000);
+    assert(read(bytes, n, 2399) == n && result.left(2399) == 1);
+    assert(read(bytes, n, 2400) == n && !result.left(2400));
+    reset();
+    assert(!result.count && !read(bytes+n, 2, 1));
+    for (int i : {2, 3, 4, 5, 7})
+    {
+        auto const original = bytes[i];
+        bytes[i] = 255;
+        assert(!read(bytes, n, 300) && !result.count);
+        bytes[i] = original;
+    }
+
+    // Some games aggregate individual team scores. Others publish a
+    // total on every member. Both must produce the same winner.
+    for (int total = 0; total <= 1; ++total)
+    {
+        reset();
+        Standings teams(true);
+        teams.team(0, total ? 9 : 6, total, "Blue");
+        teams.team(0, total ? 9 : 3, total, "Blue");
+        teams.team(1, 8, total, "Red");
+        assert(teams.count == 2 && teams.rows[0].score == 9);
+        assert(!update(1000, {60,10}, teams) && !result.count);
+        teams.rows[1].score = 10;
+        assert(!update(1100, {60,10}, teams));
+        assert(result.teams && result.byFrags && result.tied == 1);
+        assert(!strcmp(result.rows[0].name, "Red Team"));
+        assert(result.rows[0].score == 10 && result.rows[1].score == 9);
+    }
+
+    reset();
+    Standings full;
+    for (int i = 0; i < NNB_MAX_SLOTS; ++i)
+        full.player("abcdefghijklmnopqrstuvwxyz", 20);
+    assert(!update(123, {0,0}, full) && !result.count);
+    assert(!update(234, {0,20}, full) && result.tied == NNB_MAX_SLOTS);
+    assert(write(bytes, maxWire, 234) == maxWire);
+    reset();
+    assert(read(bytes, maxWire, 0) == maxWire && result.tied == NNB_MAX_SLOTS);
+    assert(result.left(displayMs-1) == 1);
+
+    // A late join must not restart the clock, and a negative score is
+    // still eligible. In particular there is no zero-frag ghost winner.
+    reset();
+    Standings behind;
+    behind.player(" ^7Solo ", -1);
+    assert(!update(0, {6, 2}, behind));
+    behind.player("Late", -2);
+    assert(!update(5999, {6, 2}, behind) && !intermission());
+    assert(!update(6000, {6, 2}, behind) && intermission());
+    assert(result.tied == 1 && !result.byFrags && result.rows[0].score == -1);
+    assert(!strcmp(result.rows[0].name, "Solo"));
+}

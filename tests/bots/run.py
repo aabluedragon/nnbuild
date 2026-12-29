@@ -71,6 +71,41 @@ def launch(folder, cmd, processes, active=False, every_input=False):
                                           cwd=folder, env=env))
 
 
+def connect(runtime, host, client, count, port_number, wait=False, lockstep=False):
+    host += ["--noweb"]
+    if not wait or runtime in ("rr", "exhumed"):
+        host += ["--startnow"]
+    if wait and runtime in ("rr", "exhumed"):
+        host += ["--nplayers", str(count + 2)]
+    if lockstep:
+        host += ["--lockstep"]
+    port = str(port_number)
+    slots = str(count + 2)
+    if runtime == "blood":
+        host += ["-auto", "-server", slots, "-port", port]
+        client += ["-quick", "-client", "127.0.0.1", "-port", port, "-pname", "Guest"]
+    elif runtime == "rr":
+        host += (["--latejoin"] if not wait else []) + ["-server", "-port", port]
+        client += ["-name", "Guest", "-connect", "127.0.0.1:" + port]
+    else:
+        if runtime == "exhumed":
+            host += ["--latejoin"]
+        host += ["-net", "/p" + port, "/n0:" + slots]
+        client += ["-name", "Guest", "-net", "/p" + str(port_number+1), "/n0", "127.0.0.1:" + port]
+
+
+def stop(processes):
+    for p in reversed(processes):
+        if p.poll() is None:
+            p.terminate()
+        try:
+            p.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+        p.stdin.close()
+
+
 def play(game, mode, base, opt):
     runtime = GAMES[game][0]
     count = opt.bots or (2 if opt.wait else 3 if opt.join or opt.local or mode == "coop" else 4)
@@ -113,26 +148,7 @@ def play(game, mode, base, opt):
             host += ["--volume", str(opt.episode), "--level", number]
     if opt.join:
         client = prepare(game, base / "peer")
-        host += ["--noweb"]
-        if not opt.wait or runtime in ("rr", "exhumed"):
-            host += ["--startnow"]
-        if opt.wait and runtime in ("rr", "exhumed"):
-            host += ["--nplayers", str(count + 2)]
-        if opt.lockstep:
-            host += ["--lockstep"]
-        port = str(opt.port)
-        slots = str(count + 2)
-        if runtime == "blood":
-            host += ["-auto", "-server", slots, "-port", port]
-            client += ["-quick", "-client", "127.0.0.1", "-port", port, "-pname", "Guest"]
-        elif runtime == "rr":
-            host += (["--latejoin"] if not opt.wait else []) + ["-server", "-port", port]
-            client += ["-name", "Guest", "-connect", "127.0.0.1:" + port]
-        else:
-            if runtime == "exhumed":
-                host += ["--latejoin"]
-            host += ["-net", "/p" + port, "/n0:" + slots]
-            client += ["-name", "Guest", "-net", "/p" + str(opt.port+1), "/n0", "127.0.0.1:" + port]
+        connect(runtime, host, client, count, opt.port, opt.wait, opt.lockstep)
     processes = []
     try:
         launch(base, host, processes, every_input=bool(opt.arsenal or opt.keys) or opt.reach is not None or opt.lift)
@@ -161,15 +177,7 @@ def play(game, mode, base, opt):
                 if not any(b"Bot input " in line for line in log):
                     raise ValueError("host produced no bot inputs in the last 20 seconds")
     finally:
-        for p in reversed(processes):
-            if p.poll() is None:
-                p.terminate()
-            try:
-                p.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait()
-            p.stdin.close()
+        stop(processes)
     return check(base, count, mode, opt, yard, runtime)
 
 

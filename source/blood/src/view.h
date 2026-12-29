@@ -172,7 +172,7 @@ void Blood_ConfigureEnemySkins();
 bool Blood_CultistAvailable();
 int Blood_EnemyPreview(int id, int frame, int *pal);
 void Blood_RecordSkinBody(int slot, int n);
-bool Blood_DrawEnemySkin(tspriteptr_t t, int n, int x, int y);
+bool Blood_DrawPlayerSkin(tspriteptr_t t, int n, int x, int y);
 void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t smooth);
 void CalcOtherPosition(spritetype *pSprite, int *pX, int *pY, int *pZ, int *vsectnum, int nAng, fix16_t zm);
 void CalcPosition(spritetype *pSprite, int *pX, int *pY, int *pZ, int *vsectnum, int nAng, int zm);

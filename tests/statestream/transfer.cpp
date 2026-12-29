@@ -40,7 +40,7 @@ static void report(const char *file, int32_t done, int32_t total, uint32_t start
     ++reports;
     if (file)
     {
-        assert(!strcmp(file, "meter.map") && total == 4 && started == 80);
+        assert(!strcmp(file, "Game server - meter.map") && total == 4 && started == 80);
         received = done;
     }
     else
@@ -80,6 +80,27 @@ static void checkReports()
     begin();
     assert(chunk(2) == 1 && received == 4 && reports == 9);
     assert(!remove(path));
+
+    // Blood's map footer can straddle two packets. Check the game data
+    // itself in addition to the complete file, before publishing anything.
+    uint8_t map[11] = {1, 2, 3, 4, 5, 6, 7};
+    offer.kind = NNB_XFER_ASK;
+    offer.size = sizeof(map);
+    offer.bundleSize = sizeof(map) - 4;
+    offer.bundleCrc = Bcrc32(map, offer.bundleSize, 0);
+    B_BUF32(map + offer.bundleSize, offer.bundleCrc);
+    offer.crc = Bcrc32(map, sizeof(map), 0);
+    for (int split = 1; split < offer.size; ++split)
+    {
+        assert(NNB_XferInBegin(&incoming, &offer, path, 90));
+        assert(NNB_XferInWrite(&incoming, 0, map, split) == 0);
+        assert(NNB_XferInWrite(&incoming, split, map + split, offer.size - split) == 1);
+        assert(!remove(path));
+    }
+    ++offer.bundleCrc;
+    assert(NNB_XferInBegin(&incoming, &offer, path, 90));
+    assert(NNB_XferInWrite(&incoming, 0, map, sizeof(map)) == -1);
+    assert(!buildvfs_exists(path));
 #ifdef _WIN32
     assert(!_rmdir(target));
 #else
@@ -90,6 +111,13 @@ static void checkReports()
 
 int main()
 {
+    initcrc32table();
+    // Chunks begin immediately after the (unaligned) wire header.
+    alignas(8) uint8_t bytes[NNB_XFER_CHUNK_HEAD + 9]{};
+    auto *payload = bytes + NNB_XFER_CHUNK_HEAD;
+    memcpy(payload, "123456789", 9);
+    for (int i = 0; i <= 9; ++i)
+        assert(Bcrc32(payload+i, 9-i, Bcrc32(payload, i, 0)) == 0xcbf43926u);
     checkReports();
     checkSlowDisplay();
     nnb_xferin_t incoming{};
@@ -109,12 +137,27 @@ int main()
         puts(status);
     };
 
-    check(0, 0, "danzig01.map 0%");
-    check(256 * 1024, 100, "danzig01.map 25%");
-    check(256 * 1024, 500, "danzig01.map 25% 512 KiB/s ETA 2s");
-    check(offer.size - 1, 2000, "danzig01.map 99% 512 KiB/s ETA 1s");
-    check(256, 2000, "danzig01.map 0% 128 B/s ETA 8190s");
+    check(0, 0, "Game server - danzig01.map 0%");
+    check(256 * 1024, 100, "Game server - danzig01.map 25%");
+    check(256 * 1024, 500, "Game server - danzig01.map 25% 512 KiB/s ETA 2s");
+    check(offer.size - 1, 2000, "Game server - danzig01.map 99% 512 KiB/s ETA 1s");
+    check(256, 2000, "Game server - danzig01.map 0% 128 B/s ETA 8190s");
 
+    incoming.catalogue = true;
+    check(0, 0, "Checking NukemNet - danzig01.map");
+    incoming.archiveSize = 128 * 1024;
+    incoming.received = 64 * 1024;
+    check(0, 500, "NukemNet - danzig01.map 50% 128 KiB/s ETA 1s");
+    incoming.catalogue = false;
+    check(0, 0, "Game server - danzig01.map 0%");
+    Bstrcpy(incoming.path, "netcache/key/some-extremely-long-multiplayer-map-revision-012.map");
+    char shortLine[64];
+    incoming.offset = 256 * 1024;
+    assert(NNB_XferProgress(&incoming, shortLine, sizeof(shortLine), start + 500));
+    assert(!strncmp(shortLine, "Game server - some-", 19));
+    assert(strstr(shortLine, "...012.map 25% 512 KiB/s ETA 2s"));
+    assert(NNB_XferProgress(&incoming, status, sizeof(status), start + 500));
+    assert(strstr(status, "multiplayer-map-revision-012.map 25%"));
     NNB_XferInClear(&incoming);
     assert(!NNB_XferProgress(&incoming, status, sizeof(status), start + 2100));
 }

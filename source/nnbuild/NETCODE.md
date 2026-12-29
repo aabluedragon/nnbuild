@@ -2303,7 +2303,8 @@ test WebRTC in a browser without it.
 | `source/glue/nnblatejoin.h` | taking a player into a running match: the host's and the newcomer's steps (`NNB_JoinHostService`, `NNB_JoiningService`), the state sent in pieces (`NNB_ChunkSend`, `nnb_chunkin_t`), the ready barrier (`nnb_barrier_t`), who has gone quiet (`nnb_silence_t`) |
 | `source/glue/nnbsynccrc.h` | the desync check's CRC-16 table and update (Duke/Ion Fury, Redneck Rampage, Shadow Warrior) |
 | `source/glue/nnbscore.h` | scoreboard pings (`NNB_PingOf`, `NNB_PingHostHeadless`), every game but Duke |
-| `source/glue/nnbxfer.h` | the file transfer every game uses (Duke asked-first in `netcontent.cpp`, the others pushed through `netshared.h`) |
+| `source/glue/nnbxfer.h` | file offers, replies, checksums, progress and atomic writes for every game |
+| `source/glue/nnbdownload.h`, `source/build/src/nnbaddons.cpp` | local cache, NukemNet catalogue and game server fallback |
 | `source/glue/nnblobby.h` | what a match says about itself in the lobby's list: `NNB_SetMatchInfo` (edition, map, mode, monsters, skill, web) and `NNB_SetHostInfo` (port, version, bits), for Duke/Ion Fury, Shadow Warrior, Blood and Redneck Rampage; `NNB_LobbyTitleCase` |
 | `source/glue/nnbchatpipe.h` | NukemNet's lobby chat over a named pipe (Windows), for Duke/Ion Fury and Blood; each game keeps only its pipe's name (`NNBuild`, `NotBlood`: NukemNet looks for those) and how a line is shown |
 | `source/glue/netargs.h` | the shared multiplayer flags; Duke reads `--advertise`, `--noweb` and `--lobbylist` through it, and keeps its own `--startnow` (which also lets players join the running match) and `--dedicated` (which reads console commands) |
@@ -2317,17 +2318,26 @@ the game again: to the menu, to join, as the other web build). In
 (Shadow Warrior, Blood, Redneck Rampage, Exhumed). A game's own copy of one of
 these is a bug waiting to happen: use the shared one.
 
-Sending files from the host to a player is one protocol and one
-implementation for every game, `glue/nnbxfer.h` (offer, chunks, reply; CRC-32;
-written to a temporary file and renamed into place). Duke asks first
-(`netcontent.cpp`: the player answers whether it needs the file, which feeds
-its download cache, mod packs and map bundles); the other games push the offer
-and its chunks at once through `NNB_SendFile`/`NNB_RecvFile*` in
-`netshared.h`, ahead of the level message their joins expect. Network protocol
-3 (Blood `kNetVersion` 0x247, Redneck Rampage `NETVERSION` 3) is the version
-with it. `tests/netfile/run.sh` checks a `--netfile` arriving intact for a
-late joiner in Shadow Warrior, Blood, Redneck Rampage and Exhumed;
-`DUKE_LEVEL="-map ..." tests/duke/rejoin.sh` does it for Duke's user maps.
+Joining players check local copies, then the NukemNet add-on catalogue.
+`nnb_download_t` polls HTTP from the networking loop so an outstanding lookup
+does not block a match. Only a verified copy is published in `netcache`.
+Duke uses paths in its map bundle. The other games use session-only read
+aliases to keep the filenames that appear in network state. The aliases
+never redirect writes. Blood maps carry a checksum at the end of the file,
+so an offer includes the checksum of the map data before that footer as well.
+
+Duke uses its existing file replies. For the other games, ENet negotiates
+an extra channel for replies and the host sets `NNB_XFER_ASK` in the offer.
+Each peer can have one outstanding offer. `HAVE` advances the batch. `NEED`
+requests chunks on the existing ordered lane, followed by `SAVED` after
+verification. A rejected file or unanswered offer ends that join. A host
+waits for the batch before sending the level or admitting the player.
+With a legacy peer the host still pushes the chunks. A new client holds
+that stream until the database lookup completes. An old Blood host cannot
+identify a particular checksummed map revision, so its pushed copy wins.
+
+See `tests/netfile/README.md` for catalogue, cache, native join and browser tests.
+`DUKE_LEVEL="-map ..." tests/duke/rejoin.sh` exercises Duke's map bundles.
 
 Shadow Warrior and PowerSlave send the selected map's basename, size
 and checksum from the same offer used for the transfer. Host directory

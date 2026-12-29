@@ -4375,6 +4375,13 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
         // master does whatever it wants
         if (g_netServer)
         {
+            if (Net_LobbyFilesPending())
+            {
+                g_netStartNowPlayers = numplayers;
+                g_netStartNow = 1;
+                G_AddUserQuote("Waiting for players to finish downloading");
+                return;
+            }
             Net_FillNewGame(&pendingnewgame, 1);
             Net_SendNewGame(1, NULL);
             Net_StartNewGame();

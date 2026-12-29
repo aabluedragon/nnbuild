@@ -101,6 +101,7 @@ enum netchan_t
     // back by a packet of another channel that waits to be acknowledged.
     CHAN_STREAM,
     CHAN_KEYS,     // Reliable stream baselines independent of tick inputs.
+    CHAN_FILES,    // Negotiated client replies to content offers.
     CHAN_MAX
 };
 
@@ -201,7 +202,8 @@ enum netdisconnect_t
     DISC_SERVER_FULL,
     DISC_KICKED,
     DISC_BANNED,
-    DISC_STATE_FAILED
+    DISC_STATE_FAILED,
+    DISC_FILES_FAILED
 };
 
 enum netmode_t
@@ -291,9 +293,10 @@ int     Net_QueryLobby(const char *masterAddr);
 void    Net_ClientPunch(void);
 int     Net_JoinLobby(const char *masterAddr);
 
-// NNBuild lobby file transfer (host pushes custom content to joiners)
+// NNBuild lobby and late-join file transfer
 void    Net_AddNetFile(const char *path);
 void    Net_SendGameFiles(ENetPeer *peer);
+bool    Net_LobbyFilesPending();
 
 // NNBuild: connecting after start-up, leaving and joining a running match
 void    Net_ConnectLater(const char *srvaddr);
@@ -476,6 +479,7 @@ void    faketimerhandler(void);
 #define Net_ReceiveClientInfo(...) ((void)0)
 
 #define Net_SendUserMapName(...) ((void)0)
+#define Net_LobbyFilesPending() false
 #define Net_ReceiveUserMapName(...) ((void)0)
 
 #define Net_SendClientSync(...) ((void)0)

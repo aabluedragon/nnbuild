@@ -267,8 +267,8 @@ Players come back in the same way as someone who joins a running match; a
 
 ### What is kept
 
-The restarted server keeps the game mode, the skill, the frag limit, the game
-flags, the rotation setting and the map cycle, including changes you made with
+The restarted server keeps the game mode, skill, time and frag limits, game
+flags, rotation setting and map cycle, including changes you made with
 `mapcycle` and the place the rotation had reached. The ban list is kept in its
 file as always.
 
@@ -295,8 +295,12 @@ too.
 
 ## Map rotation
 
-A server can change the level by itself each time a level ends. A level ends
-when a player uses the exit or when the frag limit is reached.
+A server can change the level automatically when a player uses the exit or
+the match reaches its time or frag limit. For example, put
+`--timelimit 10 --fraglimit 20` before `--net` to play until ten minutes
+pass or a player or team earns 20 net frags. When a limit ends a match,
+the host shows the [final standings](hosting.md#match-limits-and-results)
+for eight seconds before loading the next level.
 
 ### Turn rotation on
 

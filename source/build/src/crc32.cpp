@@ -5,8 +5,8 @@
 
 uint32_t Bcrc32(const void* data, int length, uint32_t crc)
 {
-    const uint32_t* current = (const uint32_t*) data;
-    uint8_t const * currentChar;
+    // File chunks can start at any byte, e.g. after a nine-byte network header.
+    uint8_t const *current = (uint8_t const *)data;
     crc = ~crc;
 
 #ifdef BITNESS64
@@ -14,8 +14,8 @@ uint32_t Bcrc32(const void* data, int length, uint32_t crc)
     while (length >= 8)
     {
 #if B_BIG_ENDIAN != 0
-        uint32_t one = *current ^ B_SWAP32(crc);
-        uint32_t two = *(current+1);
+        uint32_t one = B_UNBUF32(current) ^ B_SWAP32(crc);
+        uint32_t two = B_UNBUF32(current+4);
         crc  = crc32table[0][two       & 0xFF] ^
                crc32table[1][(two>> 8) & 0xFF] ^
                crc32table[2][(two>>16) & 0xFF] ^
@@ -25,8 +25,8 @@ uint32_t Bcrc32(const void* data, int length, uint32_t crc)
                crc32table[6][(one>>16) & 0xFF] ^
                crc32table[7][(one>>24) & 0xFF];
 #else
-        uint32_t one = *current ^ crc;
-        uint32_t two = *(current+1);
+        uint32_t one = B_UNBUF32(current) ^ crc;
+        uint32_t two = B_UNBUF32(current+4);
         crc  = crc32table[0][(two>>24) & 0xFF] ^
                crc32table[1][(two>>16) & 0xFF] ^
                crc32table[2][(two>> 8) & 0xFF] ^
@@ -36,7 +36,7 @@ uint32_t Bcrc32(const void* data, int length, uint32_t crc)
                crc32table[6][(one>> 8) & 0xFF] ^
                crc32table[7][one       & 0xFF];
 #endif
-        current += 2;
+        current += 8;
         length -= 8;
     }
 #else
@@ -44,27 +44,27 @@ uint32_t Bcrc32(const void* data, int length, uint32_t crc)
     while (length >= 4)
     {
 #if B_BIG_ENDIAN != 0
-        uint32_t one = *current++ ^ B_SWAP32(crc);
+        uint32_t one = B_UNBUF32(current) ^ B_SWAP32(crc);
         crc  = crc32table[0][one       & 0xFF] ^
                crc32table[1][(one>> 8) & 0xFF] ^
                crc32table[2][(one>>16) & 0xFF] ^
                crc32table[3][(one>>24) & 0xFF];
 #else
-        uint32_t one = *current++ ^ crc;
+        uint32_t one = B_UNBUF32(current) ^ crc;
         crc  = crc32table[0][(one>>24) & 0xFF] ^
                crc32table[1][(one>>16) & 0xFF] ^
                crc32table[2][(one>> 8) & 0xFF] ^
                crc32table[3][one       & 0xFF];
 #endif
 
+        current += 4;
         length -= 4;
     }
 #endif
 
-    currentChar = (uint8_t const *) current;
     // remaining 1 to 7 bytes (standard algorithm)
     while (length-- > 0)
-        crc = (crc >> 8) ^ crc32table[0][(crc & 0xFF) ^ *currentChar++];
+        crc = (crc >> 8) ^ crc32table[0][(crc & 0xFF) ^ *current++];
 
     return ~crc;
 }

@@ -760,6 +760,45 @@ int seq_PlotPlayer(int index, int sequence, int frame, int xr, int yr, int foot)
     return first;
 }
 
+// PowerSlave projects a round patch sized from the first picture of a
+// sequence. Network players already have a coloured floor marker.
+static bool seq_SetShadow(tspritetype &t, int pic)
+{
+    if (!(t.cstat & 0x101) || (unsigned)t.owner >= MAXSPRITES)
+        return false;
+    auto const &actor = sprite[t.owner];
+    if (actor.statnum == 100 && nNetPlayerCount)
+        return false;
+    int const floorZ = sector[t.sectnum].floorz;
+    if (floorZ <= eyelevel[nLocalPlayer] + initz)
+        return false;
+
+    int width = tilesiz[pic].x;
+    // Skin frames can have a very different pixel density from Joe.
+    if (actor.statnum == 100 && (t.clipdist & TSPR_FLAGS_NO_AUTOANIM) && actor.xrepeat)
+        width = scale(width, t.xrepeat, actor.xrepeat);
+    int const size = ((width << 5) / nShadowWidth) - ((floorZ - t.z) >> 10);
+    t.picnum = nShadowPic;
+    t.cstat = CSTAT_SPRITE_TRANSLUCENT | CSTAT_SPRITE_ALIGNMENT_FLOOR;
+    t.z = videoGetRenderMode() >= REND_POLYMOST ? floorZ : floorZ + 1;
+    t.xrepeat = t.yrepeat = clamp(size, 1, 255);
+    t.statnum = -3;
+    t.pal = 0;
+    return true;
+}
+
+void seq_PlotSkinShadow(tspriteptr_t body)
+{
+    // A one-piece replacement keeps the original sprite for the body.
+    // Only the shadow needs a new slot.
+    if (nNetPlayerCount || spritesortcnt >= maxspritesonscreen)
+        return;
+    auto &shadow = tsprite[spritesortcnt];
+    shadow = *body;
+    if (seq_SetShadow(shadow, body->picnum))
+        ++spritesortcnt;
+}
+
 int seq_PlotSequence(short nSprite, short edx, short nFrame, short ecx)
 {
     tspriteptr_t pTSprite = &tsprite[nSprite];
@@ -804,7 +843,6 @@ int seq_PlotSequence(short nSprite, short edx, short nFrame, short ecx)
     esi += edx;
 
     int var_14 = edx + 1;
-    short nOwner = pTSprite->owner;
 
     while (1)
     {
@@ -854,35 +892,8 @@ int seq_PlotSequence(short nSprite, short edx, short nFrame, short ecx)
         nBase++;
     }
 
-    if (!(pTSprite->cstat & 0x101) || (sprite[nOwner].statnum == 100 && nNetPlayerCount))
-    {
+    if (!seq_SetShadow(*pTSprite, nPict))
         pTSprite->owner = -1;
-    }
-    else
-    {
-        short nSector = pTSprite->sectnum;
-        int nFloorZ = sector[nSector].floorz;
-
-        if (nFloorZ <= eyelevel[nLocalPlayer] + initz) {
-            pTSprite->owner = -1;
-        }
-        else
-        {
-            pTSprite->picnum = nShadowPic;
-
-            int edx = ((tilesiz[nPict].x << 5) / nShadowWidth) - ((nFloorZ - pTSprite->z) >> 10);
-            if (edx < 1) {
-                edx = 1;
-            }
-
-            pTSprite->cstat = 0x22; // transluscence, floor sprite
-            pTSprite->z = videoGetRenderMode() >= REND_POLYMOST ? nFloorZ : nFloorZ + 1;
-            pTSprite->yrepeat = (uint8_t)edx;
-            pTSprite->xrepeat = (uint8_t)edx;
-            pTSprite->statnum = -3;
-            pTSprite->pal = 0;
-        }
-    }
 
     return nPict;
 }

@@ -295,7 +295,7 @@ int natfree;   // -stun: a peer-to-peer player may come from another port than l
 // ---------------------------------------------------------------------------
 
 #define NET_PEERS     64     // enet peers: players, and connections still being let go
-enum { NET_GAME, NET_SNAPSHOTS, NET_KEYS, NET_CHANNELS };
+enum { NET_GAME, NET_SNAPSHOTS, NET_KEYS, NET_FILES, NET_CHANNELS };
 // The largest datagram enet builds. A datagram larger than the path's MTU is
 // cut into IP fragments, and many internet paths drop fragments altogether:
 // one measured path lost every datagram above about 1400 bytes over IPv4 and
@@ -352,6 +352,8 @@ static int lastPosition[NET_PEERS];
 static ENetPeer *slotpeer[MAXPLAYERS];                 // its connection (possibly still being made)
 static char slotlive[MAXPLAYERS];                      // a player holds it (mmulti_slotconnected)
 static char slotgone[MAXPLAYERS];                      // its connection has ended (mmulti_slotgone)
+static uint8_t slotFileReply[MAXPLAYERS][6];           // one outstanding offer per connection
+static bool slotHasReply[MAXPLAYERS];
 static std::deque<ENetPacket *> slotin[MAXPLAYERS];    // arrived, not yet taken by the game
 static std::deque<ENetPacket *> slotstream[MAXPLAYERS];   // ... on the lane that may lose some (mmulti_getstream)
 enum { NET_STREAM_MAX = 256 };                          // of them kept for a game that does not take them
@@ -1030,6 +1032,7 @@ static void net_tryassign(ENetPeer *peer)
     if (waitTicket[idx])
         enet_peer_timeout(peer, ENET_PEER_TIMEOUT_LIMIT, timeoutmin, timeoutmax);
     NNB_ForgetSkin(slot);
+    slotHasReply[slot] = false;
     slotpeer[slot] = peer;
     peerslot[idx] = slot;
     slotlive[slot] = 1;
@@ -1081,6 +1084,7 @@ static void net_connect(int slot)
     // carries the same values the connection request did.)
     enet_peer_timeout(peer, ENET_PEER_TIMEOUT_LIMIT, timeoutmin, timeoutmax);
     NNB_ForgetSkin(slot);
+    slotHasReply[slot] = false;
     slotpeer[slot] = peer;
     peerslot[peerindex(peer)] = slot;
     net_flush();
@@ -1216,6 +1220,16 @@ static void net_event(ENetEvent *ev)
                 slotstream[slot].pop_front();
             }
             slotstream[slot].push_back(p);
+            break;
+        }
+        if (ev->channelID == NET_FILES)
+        {
+            if (net_imhost() && p->dataLength == sizeof(slotFileReply[slot]))
+            {
+                memcpy(slotFileReply[slot], p->data, sizeof(slotFileReply[slot]));
+                slotHasReply[slot] = true;
+            }
+            enet_packet_destroy(p);
             break;
         }
         if (ev->channelID == NET_KEYS && (net_imhost() || slot != connecthead || p->data[0] != MSG_GAME))
@@ -1574,6 +1588,7 @@ static void initmultiplayers_reset(void)
     for (int i = 0; i < MAXPLAYERS; i++)
     {
         slotlive[i] = slotgone[i] = 0;
+        slotHasReply[i] = false;
         slotconnecttry[i] = 0;
         addr_clear(&otheraddr[i]);
     }
@@ -1851,6 +1866,34 @@ static int minlatejoinplayers = 0;
 void mmulti_allowlatejoin(int minplayers)
 {
     minlatejoinplayers = minplayers;
+}
+
+// The fourth channel is negotiated by ENet. A peer with just the old
+// channels gets the original pushed file stream and sends no file replies.
+int mmulti_filechannel(int slot)
+{
+    return (unsigned)slot < MAXPLAYERS && slotpeer[slot] && slotpeer[slot]->channelCount > NET_FILES;
+}
+
+void mmulti_filereply(uint8_t type, uint32_t id, uint8_t answer)
+{
+    if (!mmulti_filechannel(connecthead))
+        return;
+    uint8_t buf[6] = { type };
+    B_BUF32(buf+1, id);
+    buf[5] = answer;
+    auto *p = enet_packet_create(buf, sizeof(buf), ENET_PACKET_FLAG_RELIABLE);
+    if (p && enet_peer_send(slotpeer[connecthead], NET_FILES, p) < 0)
+        enet_packet_destroy(p);
+}
+
+int mmulti_takefilereply(int slot, uint8_t *reply)
+{
+    if ((unsigned)slot >= MAXPLAYERS || !slotHasReply[slot])
+        return 0;
+    slotHasReply[slot] = false;
+    memcpy(reply, slotFileReply[slot], sizeof(slotFileReply[slot]));
+    return 1;
 }
 
 int mmulti_slotconnected(int slot)

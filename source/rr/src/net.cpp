@@ -182,6 +182,7 @@ static char s_netConnectAddr[128];
 // the match at a tick, by a mark in the input that goes to every machine.
 static uint8_t s_quitPending[NNB_MAX_SLOTS];
 static void Net_ForgetPendingJoins(void);
+static void Net_RefreshQueuedMaps(void);
 
 // State sync (see "State sync" further down).
 static void Net_ResyncNewCount(void);
@@ -292,7 +293,6 @@ void Net_SyncPlayer(ENetEvent *event)
     // The client looks up the map when it gets its name. Send the files first
     // on the same reliable channel as the map selection and match start.
     Net_SendGameFiles(event->peer);
-    Net_SendUserMapName();
    // Net_SendNewGame(0, event->peer);
 }
 
@@ -382,7 +382,7 @@ static nnb_filerecv_t s_rrRecv;
 static void Net_DrawMapStatus(int y)
 {
     char status[96];
-    if (!NNB_XferProgress(&s_rrRecv.in, status, sizeof(status), timerGetTicks()))
+    if (!NNB_XferProgress(&s_rrRecv.download.in, status, sizeof(status), timerGetTicks()))
     {
         char const *name = boardfilename;
         if (!name[0] && (unsigned)ud.m_volume_number < MAXVOLUMES && (unsigned)ud.m_level_number < MAXLEVELS)
@@ -2883,6 +2883,12 @@ void Net_GetInput(int rows)
         unsigned const mask = 1u << SK_FIRE;
         localInput.bits = (localInput.bits & ~mask) | NNB_AsyncTriggers(s_asyncOwed, rows, localInput.bits & mask);
     }
+    if (nnbround::intermission())
+    {
+        unsigned const quit = localInput.bits & (1u << SK_GAMEQUIT);
+        localInput = {};
+        localInput.bits = quit;
+    }
     avgfvel += localInput.fvel;
     avgsvel += localInput.svel;
     avgavel += localInput.q16avel;
@@ -2934,7 +2940,9 @@ void Net_GetInput(int rows)
         {
             if (!g_player[i].playerquitflag) continue;
             int const tick = g_player[myconnectindex].movefifoend - 1;
-            RR_BotInput(i, &inputfifo[tick & (MOVEFIFOSIZ-1)][i]);
+            auto &input = inputfifo[tick & (MOVEFIFOSIZ-1)][i];
+            if (nnbround::intermission()) input = {};
+            else RR_BotInput(i, &input);
             g_player[i].movefifoend = tick+1;
         }
 
@@ -3765,6 +3773,7 @@ void Net_StartupDone(void)
 
 void Net_Disconnect(void)
 {
+    s_rrRecv.reset();
     Net_ForgetPendingJoins();
     g_netHostSpectates = 0;
     s_waitingForSlot = false;
@@ -3858,6 +3867,7 @@ void Net_ReceiveDisconnect(ENetEvent *event)
     case DISC_KICKED:           why = "removed by the host"; break;
     case DISC_BANNED:           why = "banned by the host"; break;
     case DISC_STATE_FAILED:     why = "the server could not send the running match"; break;
+    case DISC_FILES_FAILED:     why = "the required map or mod could not be transferred"; break;
     default:                    why = "the connection ended"; break;
     }
 
@@ -3973,13 +3983,8 @@ int Net_JoinLobby(const char *masterAddr)
     return 1;
 }
 
-// --- NNBuild lobby file transfer, ported onto Redneck Rampage --------------
-// RR accepts joiners only in the pre-game lobby, so the host pushes its custom
-// content (user map + -g mods) to each joining client during Net_SyncPlayer. Those
-// packets go host->joiner on CHAN_GAMESTATE (reliable, ordered) and are enqueued
-// before the match-start NEW_GAME packet, so the client has the files by the time
-// it enters the level. Mirrors the Blood/Duke transfer (FNV-1a crc, 1KB chunks).
-// Wire constants + crc/byte helpers are shared in netshared.h (NNB_*).
+// Lobby players and late joiners use the same file offers on CHAN_GAMESTATE.
+// Each player's file replies gate its map selection or first snapshot.
 static nnb_netfiles_t s_rrNetFiles;   // --netfile (netshared.h)
 
 
@@ -3996,12 +4001,26 @@ static void rr_SendFile(ENetPeer *peer, const char *name, int fileIndex, int fil
     enet_host_service(g_netServer, NULL, 0);
 }
 
-void Net_SendGameFiles(ENetPeer *peer)  // host: push custom content to a joining client
+static nnb_enetfiles_t<NNB_MAX_SLOTS, CHAN_FILES> s_rrFiles;
+static void Net_SendUserMapTo(ENetPeer *peer);
+
+bool Net_LobbyFilesPending()
+{
+    return g_netServer && !g_netMatchRunning && s_rrFiles.pending(g_netServer);
+}
+
+static void rr_FilesSent(ENetPeer *peer)
+{
+    if (peer->data)   // a lobby player; a late joiner gets the map in its snapshot
+        Net_SendUserMapTo(peer);
+}
+
+void Net_SendGameFiles(ENetPeer *peer)
 {
     if (!g_netServer || !peer) return;
     nnb_mapfiles_t const files(boardfilename, &s_rrNetFiles);
-    for (int i = 0; i < files.count; ++i)
-        rr_SendFile(peer, files.path[i], i + 1, files.count);
+    if (s_rrFiles.begin(peer, files, rr_SendCb, "RR"))
+        rr_FilesSent(peer);
 }
 
 // The file receiver (NNB_RecvFileHeader/Chunk) + dedup check live in netshared.h.
@@ -4038,7 +4057,7 @@ void Net_GetPackets(void)
         // requested number of players, the host launches the match for everyone using
         // the same sequence as the "Launch" menu item. Fires once (MODE_GAME then set).
         if (g_netStartNow && !g_netMatchRunning && !(g_player[myconnectindex].ps->gm & MODE_GAME)
-            && numplayers >= g_netStartNowPlayers)
+            && numplayers >= g_netStartNowPlayers && !Net_LobbyFilesPending())
         {
             g_netStartNow = 0;
             int const playing = NNB_PlayableSlots(numplayers, RR_ScoreHostHeadless());
@@ -4065,11 +4084,14 @@ void Net_HandleClientPackets(void)
 
     // pull events from the wire into the packet queue without dispatching them, once per Net_GetPackets() call
     enet_host_service(g_netServer, NULL, 0);
+    s_rrFiles.poll(g_netServer, DISC_FILES_FAILED);
 
     // dispatch any pending events from the local packet queue
     while (enet_host_check_events(g_netServer, &event) > 0)
     {
         if (NNB_SpectatorEvent(event, NNB_PlayableSlots(g_netLateJoin ? Net_HostSlots() : numplayers, g_forceHeadless), g_netPassword[0] != 0))
+            continue;
+        if (s_rrFiles.handle(event, rr_FilesSent))
             continue;
         const intptr_t playeridx = (intptr_t)event.peer->data;
 
@@ -4150,7 +4172,8 @@ void Net_HandleServerPackets(void)
 
     enet_host_service(g_netClient, NULL, 0);
 
-    while (enet_host_check_events(g_netClient, &event) > 0)
+    NNB_RecvFilePoll(&s_rrRecv, "RR");
+    while (!s_rrRecv.holdPush() && enet_host_check_events(g_netClient, &event) > 0)
     {
         if (event.type == ENET_EVENT_TYPE_DISCONNECT || event.type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT)
         {
@@ -4352,7 +4375,9 @@ void Net_ParseServerPacket(ENetEvent *event)
         break;
 
     case NNB_FILE_HEADER:   // NNBuild: host is pushing custom content to us
-        NNB_RecvFileHeader(&s_rrRecv, pbuf, (int)event->packet->dataLength, "RR");   // sent without the trailing byte the others carry
+        NNB_RecvFileHeader(&s_rrRecv, pbuf, (int)event->packet->dataLength, "RR",
+                           RRDEMO ? "redneckrampage_demo" : RRRA ? "redneckrampagera" : "redneckrampage",
+                           [](uint32_t id, uint8_t reply) { NNB_EnetFileReply(g_netClientPeer, CHAN_FILES, id, reply); });
         break;
 
     case NNB_FILE_CHUNK:
@@ -4840,6 +4865,11 @@ void Net_ReceiveClientInfo(uint8_t *pbuf, int32_t packbufleng, int32_t fromserve
 
 void Net_SendUserMapName(void)
 {
+    Net_SendUserMapTo(nullptr);
+}
+
+static void Net_SendUserMapTo(ENetPeer *peer)
+{
     int32_t j;
 
     if (numplayers < 2)
@@ -4854,7 +4884,9 @@ void Net_SendUserMapName(void)
     NNB_Put8(&w, myconnectindex);
     j = w.len;
 
-    if (g_netClient)
+    if (peer)
+        enet_peer_send(peer, CHAN_GAMESTATE, enet_packet_create(packbuf, j, ENET_PACKET_FLAG_RELIABLE));
+    else if (g_netClient)
     {
         enet_peer_send(g_netClientPeer, CHAN_GAMESTATE, enet_packet_create(packbuf, j, ENET_PACKET_FLAG_RELIABLE));
     }
@@ -5094,6 +5126,7 @@ void Net_ServerChangeUserMap(const char *filename)
     // Files, the selected filename and NEW_GAME use the same reliable ENet
     // channel. Each client therefore finishes writing the map before loading.
     Bstrncpyz(boardfilename, filename, sizeof(boardfilename));
+    Net_RefreshQueuedMaps();
     nnb_mapfiles_t const files(boardfilename);
     for (size_t i = 0; i < g_netServer->peerCount; ++i)
     {
@@ -5648,6 +5681,18 @@ struct netjoinwait_t
 // Host: players who have connected to a running match and wait to be let in.
 static netjoinwait_t s_joinQueue[NNB_MAX_SLOTS];
 static int32_t       s_joinQueueCnt;
+
+// Waiting players do not have a player slot yet, so the normal map-change
+// broadcast skips them. Offer the current level before their first snapshot.
+static void Net_RefreshQueuedMaps(void)
+{
+    for (int i = 0; i < s_joinQueueCnt; ++i)
+    {
+        auto *peer = s_joinQueue[i].peer;
+        if (peer && peer->state == ENET_PEER_STATE_CONNECTED)
+            Net_SendGameFiles(peer);
+    }
+}
 
 #define NETJOINGO_SIZE (2 + 4 + (int32_t)sizeof(netjoininfo_t) + 4 + 1 + 4)
 #define NETJOINGO_BASE (NNB_MAX_SLOTS * (2 + (int32_t)sizeof(input_t)))
@@ -6264,7 +6309,7 @@ struct RrJoinHost
     // The first in the queue, once nobody is on the way out.
     int pick(uint32_t)
     {
-        if (!s_joinQueueCnt || s_admissions.count)
+        if (!s_joinQueueCnt || s_admissions.count || s_rrFiles.forPeer(s_joinQueue[0].peer).pending)
             return -1;      // (one is on its way in: Net_LateJoinBeforeTick)
 
         // A player who is leaving leaves first.

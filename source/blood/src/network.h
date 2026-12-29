@@ -208,3 +208,5 @@ void Net_ClientPunch(void);                   // client: NAT hole-punch toward t
 void netDeinitialize(void);
 void netSendUserMap(int nDest);
 void netRequestNewGame(PKT_STARTGAME const &request);
+void netChangeLevel(int episode, int level, char const *userMap);
+void netCheckRound();

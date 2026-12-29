@@ -1,12 +1,14 @@
 # Tests for players in a web browser
 
-Run `node --test tests/webnet/{transport,lifecycle,skins}.mjs` to check the browser's
+Run `node --test tests/webnet/{transport,lifecycle,http,skins}.mjs` to check the browser's
 transport selection, including a connection that opens but drops game
 datagrams, a late reply from a previous join, and forced transport choices.
 The lifecycle tests cover reconnecting during a save, returning to the
 menu after a disconnect, cancelling a transfer, preserving the reason a
 game stopped and waiting for the first level view. Skin tests cover
-browser storage, file selection and optional palette import.
+browser storage, file selection and optional palette import. HTTP tests
+check response limits, redirects and cancellation during a download.
+See [netfile](../netfile/README.md) for a browser joining a real host.
 
 A host takes players from web browsers over WebTransport and WebRTC on its
 game port (`source/build/include/webnet.h`, `source/nnbuild/NETCODE.md` §7d).

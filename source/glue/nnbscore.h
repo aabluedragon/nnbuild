@@ -33,6 +33,7 @@
 #include "colmatch.h"
 #include "nnbskin.h"
 #include "nnbbots.h"
+#include "nnbround.h"
 
 #define NNB_SCORE_MAXSLOTS NNB_MAX_SLOTS
 #define NNB_PING_HOSTHEADLESS 1   // flags: the host has no window and does not play
@@ -80,7 +81,7 @@ static inline int NNB_PingHostHeadless(nnb_ping_t const *pt, int amHost, int iAm
 static inline int NNB_PingMakeProbe(nnb_ping_t *pt, uint8_t type, int nslots, int hostHeadless, uint8_t *buf)
 {
     uint32_t const now = timerGetTicks();
-    if (pt->lastProbe && (uint32_t)(now - pt->lastProbe) < 1000)
+    if (!nnbround::probeDue(now, pt->lastProbe))
         return 0;
     pt->lastProbe = now ? now : 1;
     pt->hostFlags = (hostHeadless ? NNB_PING_HOSTHEADLESS : 0) | (nnbots::count << 1);
@@ -137,13 +138,16 @@ static inline int NNB_PingReceive(nnb_ping_t *pt, const uint8_t *pkt, int len, i
 // A compatible host appends an optional roster to its existing score
 // probe. Old peers stop after the pings. A client only sends its local
 // choice if the host requests it. No extra round trip or change to ticks.
-enum { NNB_PROBE_ROOM = 8 + NNB_SCORE_MAXSLOTS * 2 + nnb_skinwire_t::offerSize,
+enum { NNB_PROBE_ROOM = 8 + NNB_SCORE_MAXSLOTS * 2 + nnbround::maxWire + nnb_skinwire_t::offerSize,
        NNB_ECHO_ROOM = 6 + nnb_skinwire_t::replySize };
 
-static inline int NNB_PingSkinProbe(nnb_ping_t *pt, uint8_t type, int slots, int headless, int host, uint8_t *buf)
+static inline int NNB_PingSkinProbe(nnb_ping_t *pt, uint8_t type, int slots, int headless, int host, uint8_t *buf,
+                                   bool skins = true)
 {
-    int const n = NNB_PingMakeProbe(pt, type, slots, headless, buf);
-    return n ? n + NNB_OfferSkins(buf + n, NNB_PROBE_ROOM - n, host, headless) : 0;
+    int n = NNB_PingMakeProbe(pt, type, slots, headless, buf);
+    if (!n) return 0;
+    n += nnbround::write(buf + n, NNB_PROBE_ROOM - n, pt->lastProbe);
+    return skins ? n + NNB_OfferSkins(buf + n, NNB_PROBE_ROOM - n, host, headless) : n;
 }
 
 static inline int NNB_PingSkinReply(nnb_ping_t *pt, uint8_t const *pkt, int len, int host, int local, uint8_t *reply)
@@ -151,7 +155,8 @@ static inline int NNB_PingSkinReply(nnb_ping_t *pt, uint8_t const *pkt, int len,
     int const n = NNB_PingReceive(pt, pkt, len, host, 0, reply);
     if (!n || len < 8 || pkt[7] > NNB_SCORE_MAXSLOTS)
         return n;
-    int const skip = 8 + 2 * pkt[7];
+    int skip = 8 + 2 * pkt[7];
+    if (skip < len) skip += nnbround::read(pkt + skip, len - skip, timerGetTicks());
     return skip < len ? n + NNB_ReceiveSkins(pkt + skip, len - skip, reply + n, NNB_ECHO_ROOM - n, local) : n;
 }
 

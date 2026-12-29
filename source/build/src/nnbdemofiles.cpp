@@ -13,7 +13,7 @@
 #include "../../glue/nnbdemofeed.h"
 
 #include "sjson.h"
-#include "miniz.h"
+#include "nnbaddons.h"
 #include "../../glue/nnbdemolive.h"
 #ifdef __EMSCRIPTEN__
 # include <emscripten.h>
@@ -32,7 +32,6 @@
 // file, and has a list of ZIP files with bigger ones, searched by the name of a
 // file in them.
 static char const s_collection[] = "https://nukemnet.blob.core.windows.net/gameres/";
-static char const s_catalogue[] = "https://irc.nukemnet.com:9999/addons?";
 static uint32_t const s_biggest = 512u << 20;
 
 static std::vector<std::string> s_groups;          // the mods this program was started with for a demo
@@ -189,23 +188,6 @@ static std::string files_known(const nnb_demofile_t &e)
 }
 
 // ---- NukemNet ----
-static std::string files_escape(const std::string &text)
-{
-    std::string out;
-    for (char const c : text)
-    {
-        if (isalnum((uint8_t)c) || strchr("-_.~", c))
-            out += c;
-        else
-        {
-            char hex[4];
-            snprintf(hex, sizeof(hex), "%%%02X", (uint8_t)c);
-            out += hex;
-        }
-    }
-    return out;
-}
-
 static bool files_load(const std::string &url, const char *what, int64_t size, nnb_demotell_t tell, std::vector<uint8_t> &body)
 {
     body.clear();
@@ -242,7 +224,7 @@ static bool files_fromCollection(const nnb_demofile_t &e, const std::string &bas
     {
         if ((i > 0 && names[i] == names[0]) || (i == 2 && names[2] == names[1]))
             continue;
-        if (files_load(s_collection + NNB_Md5Text(e.md5) + "/" + files_escape(names[i]), base.c_str(), e.size, tell, body)
+        if (files_load(s_collection + NNB_Md5Text(e.md5) + "/" + NNB_AddonEscape(names[i]), base.c_str(), e.size, tell, body)
             && files_isBytes(body.data(), body.size(), e))
             return files_write(to, body.data(), body.size());
     }
@@ -252,38 +234,12 @@ static bool files_fromCollection(const nnb_demofile_t &e, const std::string &bas
 // Out of a ZIP file of the catalogue.
 static bool files_fromZip(const std::vector<uint8_t> &zip, const nnb_demofile_t &e, const std::string &base, const std::string &to)
 {
-    // The end of the list of files, behind which only a comment may stand.
-    size_t const n = zip.size();
-    size_t end = n >= 22 ? n - 22 : 0;
-    while (end > 0 && n - end < 22 + 65535 && memcmp(&zip[end], "PK\5\6", 4))
-        end--;
-    if (n < 22 || memcmp(&zip[end], "PK\5\6", 4))
-        return false;
-    int const files = (int)NNB_StateGet16(&zip[end + 10]);
-    size_t at = NNB_StateGet32(&zip[end + 16]);
-    for (int i = 0; i < files && at + 46 <= n && !memcmp(&zip[at], "PK\1\2", 4); i++)
-    {
-        uint32_t const method = NNB_StateGet16(&zip[at + 10]), packed = NNB_StateGet32(&zip[at + 20]), size = NNB_StateGet32(&zip[at + 24]);
-        uint32_t const name = NNB_StateGet16(&zip[at + 28]), more = NNB_StateGet16(&zip[at + 30]) + NNB_StateGet16(&zip[at + 32]);
-        size_t const head = NNB_StateGet32(&zip[at + 42]);
-        if (at + 46 + name > n)
-            return false;
-        std::string const file((const char *)&zip[at + 46], name);
-        at += 46 + (size_t)name + more;
-        if (size != e.size || !NNB_DemoSameText(NNB_DemoBaseName(file.c_str()), base.c_str()) || head + 30 > n)
-            continue;
-        size_t const from = head + 30 + NNB_StateGet16(&zip[head + 26]) + NNB_StateGet16(&zip[head + 28]);
-        if (from > n || packed > n - from || (method && method != 8) || (!method && packed != size))
-            continue;
-        std::vector<uint8_t> out(size);
-        if (!method)
-            memcpy(out.data(), &zip[from], size);
-        else if (tinfl_decompress_mem_to_mem(out.data(), out.size(), &zip[from], packed, 0) != size)
-            continue;
-        if (files_isBytes(out.data(), out.size(), e))
-            return files_write(to, out.data(), out.size());
-    }
-    return false;
+    std::vector<uint8_t> member;
+    auto const matches = [](void const *ctx, uint8_t const *data, size_t n) {
+        return files_isBytes(data, n, *static_cast<nnb_demofile_t const *>(ctx));
+    };
+    return NNB_AddonMember(zip, base.c_str(), e.size, nullptr, matches, &e, member)
+           && files_write(to, member.data(), member.size());
 }
 
 struct files_item_t { std::string url; double size; };
@@ -293,7 +249,7 @@ struct files_item_t { std::string url; double size; };
 static int files_page(const std::string &query, const char *md5, const char *what, nnb_demotell_t tell, std::vector<files_item_t> &out)
 {
     std::vector<uint8_t> body;
-    if (!files_load(s_catalogue + query, what, -1, tell, body))
+    if (!files_load(NNB_ADDON_CATALOGUE + query, what, -1, tell, body))
         return 0;
     body.push_back(0);
     int total = 0;
@@ -327,7 +283,7 @@ static bool files_fromCatalogue(const nnb_demofile_t &e, const std::string &base
     // Else the ones with a file of this name in them, the small ones first.
     std::vector<files_item_t> named;
     if (items.empty())
-        files_page("in=files&q=" + files_escape(base), nullptr, base.c_str(), tell, named);
+        files_page("in=files&q=" + NNB_AddonEscape(base), nullptr, base.c_str(), tell, named);
     std::stable_sort(named.begin(), named.end(), [](const files_item_t &a, const files_item_t &b) { return a.size < b.size; });
     items.insert(items.end(), named.begin(), named.end());
     std::vector<uint8_t> body;

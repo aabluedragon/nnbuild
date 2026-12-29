@@ -13,6 +13,7 @@
 #include "build.h"
 #include "nnbwebjoin.h"
 #include "nnbloadui.h"
+#include "../../glue/nnbround.h"
 #ifdef __EMSCRIPTEN__
 # include <emscripten.h>
 #endif
@@ -12544,6 +12545,19 @@ static LevelProgress fileProgress, levelProgress;
 
 void NNB_LevelProgress(char const *name, int32_t done, int32_t total, uint32_t started, bool bytes, char const *map)
 {
+#if defined RENDERTYPESDL && !defined __EMSCRIPTEN__
+    if (bytes && xres <= 0)
+    {
+        if (name && total > 0 && done >= 0 && done < total)
+        {
+            char text[256];
+            Bsnprintf(text, sizeof(text), "NNBuild - %s   %d%%", name, int(100LL * done / total));
+            NNB_StartupProgress(text, done, total);
+        }
+        else
+            NNB_StartupProgress(nullptr, 0, 0);
+    }
+#endif
     auto &p = bytes ? fileProgress : levelProgress;
     if (total <= 0 || done < 0)
     {
@@ -12564,6 +12578,170 @@ void NNB_LevelProgress(char const *name, int32_t done, int32_t total, uint32_t s
     UNREFERENCED_PARAMETER(map);
 #endif
     Bstrncpyz(p.name, name && *name ? name : "Level", sizeof(p.name));
+}
+
+// Screen-pixel overlays shared by all the games. Keep the software and
+// Polymost paths on the same grid, independent of HUD scaling and game ART.
+namespace {
+class ScreenOverlay
+{
+#ifdef USE_OPENGL
+    bool const gl = videoGetRenderMode() >= REND_POLYMOST;
+    int batchColor = -1;
+#endif
+public:
+    ScreenOverlay()
+    {
+        videoBeginDrawing();
+#ifdef USE_OPENGL
+        if (gl)
+        {
+            polymostSet2dView();
+            polymost_useColorOnly(true);
+        }
+#endif
+    }
+
+    ~ScreenOverlay()
+    {
+#ifdef USE_OPENGL
+        if (gl)
+        {
+            if (batchColor >= 0) glEnd();
+            polymost_useColorOnly(false);
+        }
+#endif
+        videoEndDrawing();
+    }
+
+    void rect(int x, int y, int w, int h, int color)
+    {
+        if (x < 0) { w += x; x = 0; }
+        if (y < 0) { h += y; y = 0; }
+        w = min(w, xdim - x);
+        h = min(h, ydim - y);
+        if (w <= 0 || h <= 0) return;
+#ifdef USE_OPENGL
+        if (gl)
+        {
+            // Emscripten packs a glColor inside glBegin into the vertex
+            // stream. Set one constant per run of same-colour rectangles
+            // outside glBegin so every vertex has the same layout.
+            if (batchColor != color)
+            {
+                if (batchColor >= 0) glEnd();
+                batchColor = color;
+                palette_t const c = paletteGetColor(color);
+                glColor4ub(c.r, c.g, c.b, 255);
+                glBegin(GL_QUADS);
+            }
+            glVertex2i(x, y); glVertex2i(x, y+h);
+            glVertex2i(x+w, y+h); glVertex2i(x+w, y);
+            return;
+        }
+#endif
+        if (!frameplace) return;
+        for (int j = 0; j < h; ++j)
+            Bmemset((void *)(frameplace + ylookup[y+j] + x), color, w);
+    }
+
+    void text(int x, int y, char const *str, int size, int color, int maxChars = 64)
+    {
+        for (int i = 0; i < maxChars && str[i]; ++i, x += 8 * size)
+        {
+            auto const glyph = &textfont[8 * (unsigned char)str[i]];
+            for (int r = 0; r < 8; ++r)
+                for (int c = 0; c < 8;)
+                {
+                    if (!(glyph[r] & (128 >> c))) { ++c; continue; }
+                    int const start = c;
+                    while (c < 8 && (glyph[r] & (128 >> c))) ++c;
+                    rect(x + start * size, y + r * size, (c - start) * size, size, color);
+                }
+        }
+    }
+
+    void center(int middle, int y, char const *str, int size, int color)
+    {
+        text(middle - 4 * int(Bstrlen(str)) * size, y, str, size, color);
+    }
+};
+}
+
+static void drawRoundResult()
+{
+    auto const &r = nnbround::result;
+    if (!r.count || g_forceHeadless || xdim < 200 || ydim < 120) return;
+    int const left = r.left(timerGetTicks());
+    if (!left) return;
+
+    // The losing player's last damage flash would colour the podium too.
+    // Clear only the displayed palette and tint, never the player's state.
+    videoFadePalette(0, 0, 0, 0);
+#ifdef USE_OPENGL
+    if (videoGetRenderMode() >= REND_POLYMOST)
+        videoSetScreenTint(0, 0, 0);
+#endif
+
+    bool const draw = r.tied > 1;
+    int const first = draw ? 0 : 1;
+    int const rows = r.count - first;
+    int const height = 100 + 14 * rows;
+    int const s = max(1, min(xdim / 300, (ydim + 50) / 210));
+    int const width = min(xdim - 10, 270 * s);
+    int const cx = xdim / 2, x = cx - width / 2, y = (ydim - height * s) / 2;
+    int const panel = paletteGetClosestColorUpToIndex(12, 19, 30, 254);
+    int const stripe = paletteGetClosestColorUpToIndex(29, 42, 59, 254);
+    int const gray = paletteGetClosestColorUpToIndex(176, 199, 224, 254);
+    int const accent = draw ? paletteGetClosestColorUpToIndex(88, 211, 255, 254)
+                            : paletteGetClosestColorUpToIndex(255, 193, 55, 254);
+
+    ScreenOverlay screen;
+    screen.rect(x - s, y - s, width + 2*s, height*s + 2*s, blackcol);
+    screen.rect(x, y, width, height*s, panel);
+    screen.rect(x, y, width, 2*s, accent);
+    char const *title = draw ? "MATCH DRAW" : r.teams ? "TEAM VICTORY" : "MATCH WINNER";
+    screen.center(cx, y + 11*s, title, s, accent);
+    for (int side : {-1, 1})
+    {
+        // Stepped wings framing the title.
+        for (int i = 0; i < 3; ++i)
+        {
+            int const w = (22 - 7*i)*s;
+            int const edge = cx + side*(55 + 2*i)*s;
+            screen.rect(side < 0 ? edge - w : edge, y + (10 + 3*i)*s, w, 2*s, accent);
+        }
+    }
+    char line[64];
+    if (draw) Bsnprintf(line, sizeof(line), "%d-WAY TIE", r.tied);
+    char const *hero = draw ? line : r.rows[0].name;
+    int const size = min(3*s, max(1, (width - 12*s) / (8 * int(Bstrlen(hero)))));
+    int const top = y + 36*s - 4*size;
+    screen.center(cx + s, top + s, hero, size, blackcol);
+    screen.center(cx, top, hero, size, whitecol);
+    int const score = r.rows[0].score;
+    Bsnprintf(line, sizeof(line), "%s LIMIT  /  %d %s", r.byFrags ? "FRAG" : "TIME", score,
+              score == 1 || score == -1 ? "FRAG" : "FRAGS");
+    screen.center(cx, y + 55*s, line, s, gray);
+
+    for (int i = first; i < r.count; ++i)
+    {
+        int const row = y + (70 + 14*(i - first))*s;
+        if ((i - first) % 2 == 0)
+            screen.rect(x + 7*s, row - 3*s, width - 14*s, 14*s, stripe);
+        int rank = i;
+        while (rank > 0 && r.rows[rank].score == r.rows[rank-1].score) --rank;
+        Bsnprintf(line, sizeof(line), "%02d", rank + 1);
+        screen.text(x + 12*s, row, line, s, rank == 0 ? accent : gray);
+        Bsnprintf(line, sizeof(line), "%d", r.rows[i].score);
+        int const right = x + width - (12 + 8*int(Bstrlen(line)))*s;
+        screen.text(x + 36*s, row, r.rows[i].name, s, whitecol, (right - x - 42*s) / (8*s));
+        screen.text(right, row, line, s, whitecol);
+    }
+    Bsnprintf(line, sizeof(line), "NEXT MAP IN %d", (left + 999)/1000);
+    screen.center(cx, y + (height - 20)*s, line, s, whitecol);
+    screen.rect(x, y + (height - 3)*s, width, 3*s, stripe);
+    screen.rect(x, y + (height - 3)*s, width * left / nnbround::displayMs, 3*s, accent);
 }
 
 // Paint in screen pixels, independent of the current status bar, viewport,
@@ -12623,64 +12801,17 @@ static void drawLevelProgress()
     int const left = (xdim - width) / 2;
     int const top = download ? 6 * scale : (ydim * 67 / 100) - 3 * scale;
 
-    videoBeginDrawing();
-    if (videoGetRenderMode() == REND_CLASSIC && !frameplace)
-    {
-        videoEndDrawing();
-        return;
-    }
-#ifdef USE_OPENGL
-    bool const gl = videoGetRenderMode() >= REND_POLYMOST;
-    if (gl)
-    {
-        polymostSet2dView();
-        polymost_useColorOnly(true);
-        glBegin(GL_QUADS);
-    }
-#endif
-    // Coordinates and text lengths are bounded to the panel.
-    auto const rect = [&](int x, int y, int w, int h, int color) {
-        if (w <= 0)
-            return;
-#ifdef USE_OPENGL
-        if (gl)
-        {
-            palette_t const c = paletteGetColor(color);
-            glColor4ub(c.r, c.g, c.b, 255);
-            glVertex2i(x, y); glVertex2i(x, y+h);
-            glVertex2i(x+w, y+h); glVertex2i(x+w, y);
-            return;
-        }
-#endif
-        for (int j = 0; j < h; ++j)
-            Bmemset((void *)(frameplace + ylookup[y+j] + x), color, w);
-    };
+    ScreenOverlay screen;
     auto const row = [&](char const *text, int y) {
         int const n = min<int>(Bstrlen(text), (width - 8 * scale) / (8 * scale));
-        int x = (xdim - 8 * n * scale) / 2;
-        for (int i = 0; i < n; ++i, x += 8 * scale)
-        {
-            auto const glyph = &textfont[8 * (unsigned char)text[i]];
-            for (int r = 0; r < 8; ++r)
-                for (int c = 0; c < 8; ++c)
-                    if (glyph[r] & (128 >> c))
-                        rect(x + c * scale, y + r * scale, scale, scale, whitecol);
-        }
+        screen.text((xdim - 8 * n * scale) / 2, y, text, scale, whitecol, n);
     };
-    rect(left, top, width, 29 * scale, blackcol);
+    screen.rect(left, top, width, 29 * scale, blackcol);
     row(p.name, top + 3 * scale);
     row(line, top + 13 * scale);
-    rect(left + 4 * scale, top + 23 * scale, width - 8 * scale, 4 * scale, whitecol);
+    screen.rect(left + 4 * scale, top + 23 * scale, width - 8 * scale, 4 * scale, whitecol);
     int const fill = (width - 10 * scale) * percent / 100;
-    rect(left + 5 * scale + fill, top + 24 * scale, width - 10 * scale - fill, 2 * scale, blackcol);
-#ifdef USE_OPENGL
-    if (gl)
-    {
-        glEnd();
-        polymost_useColorOnly(false);
-    }
-#endif
-    videoEndDrawing();
+    screen.rect(left + 5 * scale + fill, top + 24 * scale, width - 10 * scale - fill, 2 * scale, blackcol);
 }
 
 void videoNextPage(void)
@@ -12721,6 +12852,7 @@ void videoNextPage(void)
             benchmarkScreenshot = 0;
         }
 
+        drawRoundResult();
         drawLevelProgress();
         OSD_Draw();
         videoShowFrame(0);

@@ -137,6 +137,7 @@ uint32_t ExNet_AheadSeen(void);                // the host's ticks come (a run i
 void GameMoveAhead(void);                      // a run's tick (exhumed.cpp)
 void View_AheadAnalyze(int smoothratio);       // the sprite pass on a run's tsprites (view.cpp)
 void ExNet_SendQuit(void);                     // announce a clean local quit
+void ExNet_CheckRound();
 int  ExNet_ChangeLevel(int level);             // console changelevel in a network game (host); 0: not networked
 void ExNet_Shutdown(void);
 

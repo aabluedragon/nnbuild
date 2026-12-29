@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "duke3d.h"
 #include "nnbhudtext.h"
+#include "nnbround.h"
 #include "compat.h"
 #include "sbar.h"
 #include "timer.h"
@@ -1099,7 +1100,8 @@ void G_PrintGameQuotes(int32_t snum)
     int32_t fta = ps->fta, ftq = ps->ftq;
     if (snum == myconnectindex)
         Net_AheadQuoteOver(&fta, &ftq);
-    if ((unsigned)ftq >= MAXQUOTES || G_ReservedPlaceholder(ftq))
+    if ((unsigned)ftq >= MAXQUOTES || G_ReservedPlaceholder(ftq) ||
+        (ftq == QUOTE_DEAD && nnbround::intermission()))
         fta = 0;
     const char *targetName = nullptr;
     if (fta <= 1 && ud.idplayers && (g_netServer || ud.multimode > 1) &&

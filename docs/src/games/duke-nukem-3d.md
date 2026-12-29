@@ -139,8 +139,9 @@ Details:
   terminal: kick and ban, map changes, mod pack changes and map rotation. See
   [Dedicated server](../multiplayer/dedicated-server.md) and
   [Console commands](../reference/console-commands.md).
-- **Automatic downloads.** Custom maps and mod packs used by a server are sent
-  to players when they join.
+- [**Automatic downloads.**](../multiplayer/playing-online.md#automatic-downloads)
+  Joining players get missing custom maps and mod packs from NukemNet or,
+  if needed, from the game server.
 - **Enemy skins.** In multiplayer you can appear as one of the enemies. Set it
   with the console setting [`skin`](../reference/console-commands.md#skin).
 - **Mods in JavaScript or TypeScript.** See

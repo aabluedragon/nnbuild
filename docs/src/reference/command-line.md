@@ -220,6 +220,20 @@ See [Playing with bots](../multiplayer/bots.md) for examples and player limits.
 Duke and Redneck Rampage also accept the legacy `-q4` or `--players 4` spelling,
 where the number counts *everyone*, so these add three bots.
 
+## Match limits
+
+These are host options for deathmatch and team deathmatch in every game.
+Put them before the `--net` block when the game uses one.
+
+| Option | Alias | Meaning |
+| --- | --- | --- |
+| `--timelimit 10` | `--time-limit` | End after 10 minutes. Accepts 0 to 1440 whole minutes, or seconds such as `90s` up to `86400s`. |
+| `--fraglimit 20` | `--frag-limit` | End when a player or team reaches 20 net frags. Accepts 0 to 255. |
+
+Zero turns off that limit. An omitted option preserves the game's setting.
+When both are on, the first one reached ends the round. See
+[match results and rotation](../multiplayer/hosting.md#match-limits-and-results).
+
 ## Multiplayer with `-net`
 
 The Duke, SW and Exhumed runtimes start network games with `-net`.
@@ -241,14 +255,14 @@ The Duke, SW and Exhumed runtimes start network games with `-net`.
 | `--clientport` | `-clientport` | port | Duke, SW, Blood, RR, Exhumed | Player: the UDP port this computer joins from, 1025 to 65534. In Duke, SW and Exhumed it is the same as `/p<port>` in the `-net` words and can stand before or after `-net`; a `/p` given there wins. Without it a player uses 23513 (Duke, SW, Exhumed; another free port when that one is taken) or any free port (Blood, RR). |
 | `--zeroping` | `-zeroping`, `-zp` | `hitscan`, `projectiles`, `environment` (joined with `,` or `+`), `all`, or `off` | Duke, SW, Blood, RR, Exhumed | What you do is shown the moment you do it, not when the host has answered. `hitscan` (the default; also `on`, `true`, `yes`): your gun, its sound, and where a bullet lands. `projectiles`: a rocket or grenade leaves the gun at once, and the host moves it forward by your lag (the **host's** choice decides for its whole match). `environment`: doors, switches, lifts, items picked up, enemies hit or killed (the host turns it on for everybody, or a player for themselves). `all`: every one. `off` (also `false`, `no`, `none`) turns it off. Any letter case. See [Zero ping](../multiplayer/playing-online.md#optional-settings-for-your-own-game). |
 | `--nplayers` | `-np` | number | Exhumed, RR | Number of players to wait for before the match starts. The default is 2. |
-| `--netfile` | `-nf` | file | Exhumed, RR | Host: send this file to players who join. Blood accepts `--netfile` only. |
+| `--netfile` | `-nf` | file | Exhumed, RR, SW, Blood | Offer this file to joining players. Blood accepts `--netfile` only. See [Automatic downloads](../multiplayer/playing-online.md#automatic-downloads). |
 
 Rules for the Duke runtime:
 
 - `--startnow` includes `--latejoin`.
 - A host that only gives `-net` waits until every slot is filled.
-- Mod packs given with `--grp` and map files are sent to joining players
-  automatically. There is no `--netfile` in this runtime.
+- The game automatically offers mod packs given with `--grp` and map files
+  to joining players. There is no `--netfile` in this runtime.
 
 ### The `-net` block
 

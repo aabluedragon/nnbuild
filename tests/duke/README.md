@@ -8,6 +8,8 @@ the logs. Linux only. Nothing here runs as part of the build.
 | --- | --- |
 | `rejoin.sh` | A dedicated host runs a match; player after player joins it into the same slot, picks up weapons the host puts in front of it, walks, fires and is stopped. Counts the lines that report a loss of sync. |
 | `ambience.py` | Checks random ambience cooldowns on Hollywood Holocaust and Red Light District and continuous wind playback on the Hollywood Holocaust rooftop while a headless host streams snapshots. Run with the shareware `DUKE3D.GRP`. |
+| `skin-shadows.sh` | Compares the player and shadow frames in the E1L2 bookstore while standing, firing, moving and changing skins. Also checks restoring Duke and disabling shadows. |
+| `fury-shadows.sh` | Checks the floor shadow palette and height after Ion Fury's animation scripts run. Set `NNB_FURY` to the base game or Aftershock folder. |
 
 ```sh
 make nnbuild

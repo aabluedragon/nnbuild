@@ -552,7 +552,7 @@ bool NNB_DrawPlayerSkin(tspriteptr_t t, int slot, int index, int viewX, int view
     int const foot = NNB_SkinBottom(tile, centered) * ry;
     t->z += (oldFoot - foot) * 4;
     t->xoffset = t->yoffset = 0;
-    t->picnum = tile;
+    NNB_SetSkinFrame(t, tile);
     t->pal = 0;
     t->cstat &= ~CSTAT_SPRITE_XFLIP;
     if (rotation > 0 && rotation < 4 && pose != NNB_SkinPose::Dead)
@@ -664,10 +664,7 @@ bool NNB_PlaceEnemy(tspriteptr_t t, int slot, int enemy, NNB_SkinPose pose, int 
 {
     if (!NNB_SkinArt(tile) || !t->xrepeat || !t->yrepeat ||
         (t->cstat & (CSTAT_SPRITE_ALIGNMENT | CSTAT_SPRITE_INVISIBLE))) return false;
-    t->picnum = tile;
-    // Some actor ART has its own animation for map previews. Letting
-    // Build advance a second time can turn an idle pose into a walk.
-    t->clipdist = (t->clipdist & ~TSPR_FLAGS_SLAB) | TSPR_FLAGS_NO_AUTOANIM;
+    NNB_SetSkinFrame(t, tile);
     t->pal = palette;
     t->xoffset = t->yoffset = 0;
     t->xrepeat = clamp(xr, 1, 255);

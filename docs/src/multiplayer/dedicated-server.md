@@ -38,6 +38,11 @@ A dedicated server has nobody at the keyboard, so always give it:
 nnbuild --headless --startnow --name ARENA --coop 1 --volume 1 --level 1 --net /p23513 /n0:9
 ```
 
+Add `--timelimit 10 --fraglimit 20` before `--net` to finish each
+deathmatch at ten minutes or twenty frags, whichever comes first.
+The [round result](hosting.md#match-limits-and-results) appears on native
+and web clients before the next map loads.
+
 As on the hosting page, `--net` and what follows it must come last.
 
 ## The admin console

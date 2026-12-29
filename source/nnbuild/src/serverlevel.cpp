@@ -2,6 +2,7 @@
 #include "cmdline.h"
 #include "netcontent.h"
 #include "serverlevel.h"
+#include "nnbround.h"
 
 #include <fstream>
 #include <iomanip>
@@ -425,8 +426,64 @@ void Net_RequestMapRotation(void)
     rotateRequested = true;
 }
 
+static void checkRoundLimits()
+{
+    nnbround::Limits const limits{ nnbround::options.seconds, ud.fraglimit };
+    if ((!limits.enabled() && !nnbround::result.count) || !hostCanSwitch() ||
+        !(ud.gm & MODE_GAME) || (ud.gm & (MODE_EOL | MODE_RESTART)) || ud.recstat == 2 ||
+        GTFLAGS(GAMETYPE_COOP | GAMETYPE_LIMITEDLIVES))
+        return;
+
+    nnbround::Standings board(GTFLAGS(GAMETYPE_TDM));
+    int i;
+    TRAVERSE_CONNECT(i)
+    {
+        auto const &player = g_player[i];
+        if ((g_netServerDedicated && i == connecthead) || !player.connected || !player.ps) continue;
+        if (!board.teams)
+            board.player(player.user_name, player.ps->frag - player.ps->fraggedself);
+        else if ((unsigned)player.ps->team < MAXPLAYERS)
+        {
+            auto const &team = teams[player.ps->team];
+            board.team(player.ps->team, team.frags - team.suicides, true, team.name);
+        }
+    }
+    if (!nnbround::update(timerGetTicks(), limits, board)) return;
+
+    // Use the normal host change, including custom content staging and the
+    // NEW_GAME broadcast. Without a cycle, advance within the current episode.
+    readCycle();
+    if (g_mapRotationMode && !cycle.empty())
+    {
+        Net_RequestMapRotation();
+        return;
+    }
+    nextFromEndOfLevel = true;
+    if (!boardfilename[0])
+    {
+        int const volume = ud.volume_number;
+        for (int step = 1; step <= MAXLEVELS; ++step)
+        {
+            int const level = (ud.level_number + step) % MAXLEVELS;
+            auto const &map = g_mapInfo[volume * MAXLEVELS + level];
+            if (!map.name || !map.filename) continue;
+            auto const file = kopen4loadfrommod(map.filename, 0);
+            if (file == buildvfs_kfd_invalid) continue;
+            kclose(file);
+            char code[24];
+            Bsnprintf(code, sizeof(code), "E%dL%d", volume + 1, level + 1);
+            if (Net_QueueServerLevel(nullptr, code)) return;
+        }
+    }
+    // A single user map with no rotation is played again.
+    nextFromEndOfLevel = false;
+    G_NewGame(NEWGAME_RESETALL);
+}
+
 void Net_CheckMapRotation(void)
 {
+    if (!rotateRequested && !Net_ServerLevelChangePending() && !g_lateJoinFreeze)
+        checkRoundLimits();
     if (!rotateRequested || Net_ServerLevelChangePending() || g_lateJoinFreeze)
         return;
 

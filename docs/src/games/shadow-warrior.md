@@ -119,10 +119,10 @@ nnbuild --game sw --skip-menu --joinlobby lobby.example.org
 The short forms `-ad` (for `--advertise`) and `-ll` (for `--lobbylist`) work
 too. Write `--joinlobby` in full: Shadow Warrior ignores its short form `-jl`.
 
-When the host has loaded a map file with `-map`, it is sent to the other
-players before the level starts, and their games load it. The other players
-need neither the file nor the `-map` option: the host's choice counts, also
-when a player was started with a `-map` of their own.
+When the host selects a map with `-map`, joining players automatically get
+that version before the level starts. Players can leave out `-map`. Their
+own copy stays in place if it differs from the host's.
+See [Automatic downloads](../multiplayer/playing-online.md#automatic-downloads).
 
 ### Joining a running match
 

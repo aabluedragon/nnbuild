@@ -693,7 +693,12 @@ function joinSync(percent, download, loading = false) {
   const transfer = percent >= 0 && percent < 100;
   progress(transfer || loading ? percent / 100 : null);
   if (loading) setStatus(download);
-  else if (download && transfer) setStatus('Downloading ' + download);
+  else if (download && transfer) {
+    // Older builds send only the filename and meter.
+    const source = /^(NukemNet|Game server) - /.test(download);
+    setStatus(download.startsWith('Checking NukemNet - ') ? download :
+      (source ? 'Downloading from ' : 'Downloading ') + download);
+  }
   else if (transfer) setStatus('Synchronizing the match… ' + percent + '%');
   else if (percent >= 100) setStatus('Loading the level…');
   else setStatus('Connected. Joining the match…');

@@ -101,7 +101,7 @@ const keyInfo = name => {
         ControlLeft: [17, 'ControlLeft'], ControlRight: [17, 'ControlRight'], ShiftLeft: [16, 'ShiftLeft'], AltLeft: [18, 'AltLeft'],
         Backquote: [192, 'Backquote', '`'], Minus: [189, 'Minus', '-'], Equal: [187, 'Equal', '='],
         PageUp: [33, 'PageUp'], PageDown: [34, 'PageDown'], Home: [36, 'Home'], End: [35, 'End'],
-        F1: [112, 'F1'], F2: [113, 'F2'], F3: [114, 'F3'], F5: [116, 'F5'], F6: [117, 'F6'], F9: [120, 'F9'], F10: [121, 'F10'],
+        F1: [112, 'F1'], F2: [113, 'F2'], F3: [114, 'F3'], F5: [116, 'F5'], F6: [117, 'F6'], F7: [118, 'F7'], F9: [120, 'F9'], F10: [121, 'F10'],
     };
     if (table[name]) { const [vk, code, text] = table[name]; return { vk, code, key: text === undefined ? code.replace(/(Left|Right)$/, '') : (code === 'Enter' ? 'Enter' : text), text }; }
     // A letter or a digit: w, or as a browser names its key, KeyW (Digit1: 1).

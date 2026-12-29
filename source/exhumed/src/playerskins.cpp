@@ -153,7 +153,10 @@ bool Ex_DrawEnemySkin(int index, int slot, int id, int playerFrames)
         // The last frames disintegrate. Keep the fallen remains in
         // frame 8 without freezing the separate spray effect in the air.
         int const tile = seq_GetSeqPicnum2(clip.sequence, 8);
-        return NNB_PlaceEnemy(&tsprite[index], slot, id, pose, tile, repeat, yr, foot, false, t.pal);
+        if (!NNB_PlaceEnemy(&tsprite[index], slot, id, pose, tile, repeat, yr, foot, false, t.pal))
+            return false;
+        seq_PlotSkinShadow(&tsprite[index]);
+        return true;
     }
     int const first = seq_PlotPlayer(index, clip.sequence, frame, repeat, yr, foot);
     if (first < 0) return false;

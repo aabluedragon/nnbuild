@@ -2958,6 +2958,8 @@ void playerInitRoundCheck(void)
 
 void playerProcessRoundCheck(PLAYER *pPlayer)
 {
+    // Network matches use netCheckRound, outside the predicted simulation.
+    if (gNetMode != NETWORK_NONE) return;
     if (gGameOptions.nGameType <= kGameTypeCoop) // frag limits do not apply here, return
         return;
     if (gPlayerRoundEnding) // we're already ending the round, don't trigger this again

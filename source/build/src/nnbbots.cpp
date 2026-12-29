@@ -2,6 +2,7 @@
 // recordings. It has no transport peer and never runs on a joining machine.
 #include "compat.h"
 #include "../../glue/nnbbots.h"
+#include "../../glue/nnbround.h"
 #include <vector>
 
 namespace nnbots
@@ -14,6 +15,7 @@ Mode mode;
 // in-game disconnect can be followed by a connection to a different host.
 void leave()
 {
+    nnbround::reset();
     count = 0;
     local = false;
     mode = Deathmatch;
@@ -80,6 +82,7 @@ bool prepare(Game game, int &argc, char const *const *&argv)
     static char slots[24], autoNet[80];
     args.clear();
     leave();
+    nnbround::options = {};
     bool explicitMode = false, dedicated = false;
     int net = -1;
     bool server = false, client = false, nativeMode = false, monsters = false, respawn = false;
@@ -90,6 +93,23 @@ bool prepare(Game game, int &argc, char const *const *&argv)
     {
         const char *arg = argv[i];
         if (i == 0) { args.push_back(arg); continue; }
+        bool limit = false;
+        for (auto key : { "timelimit", "time-limit", "fraglimit", "frag-limit" })
+        {
+            char const *value = inlineValue(arg, key);
+            if (!value && !option(arg, key)) continue;
+            if (!value) value = ++i < argc ? argv[i] : nullptr;
+            bool const time = *key == 't';
+            if (!nnbround::setLimit(time, value))
+            {
+                if (time) fprintf(stderr, "Expected --timelimit 0..1440 minutes or 0s..86400s.\n");
+                else fprintf(stderr, "Expected --fraglimit 0..%d.\n", nnbround::maxFrags);
+                return false;
+            }
+            limit = modified = true;
+            break;
+        }
+        if (limit) continue;
         bool const shortCount = duke && (*arg == '-' || *arg == '/') && (arg[1] == 'q' || arg[1] == 'Q') &&
             (!arg[2] || (arg[2] >= '0' && arg[2] <= '9'));
         bool const legacy = duke && (shortCount || option(arg, "players") || inlineValue(arg, "players"));

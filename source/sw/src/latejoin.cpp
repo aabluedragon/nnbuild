@@ -1129,11 +1129,14 @@ struct SwJoinHost
     void prepare(int slot)
     {
         Net_SendGameFiles(slot);
-        HostSendLevel();
+        if (!SW_SendingGameFiles(slot))
+            HostSendLevel();
     }
 
     int prepared(int, uint32_t now)
     {
+        if (SW_SendingGameFiles(s_hSlot))
+            return now - s_hHeardMs > LJ_PREPARE_SILENT ? -1 : 0;
         if (s_hSentLevel != s_levelCount)
             HostSendLevel();            // the level has changed since it was told
         else if (s_hReadyLevel == s_levelCount && ready2send && !ExitLevel

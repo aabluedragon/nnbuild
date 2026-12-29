@@ -403,7 +403,13 @@ void levelAddUserMap(const char *pzMap)
     IniFile UserINI(buffer);
     int nEpisode = ClipRange(UserINI.GetKeyInt(NULL, "Episode", 0), 0, 5);
     EPISODEINFO *pEpisodeInfo = &gEpisodeInfo[nEpisode];
-    int nLevel = ClipRange(UserINI.GetKeyInt(NULL, "Level", pEpisodeInfo->nLevels), 0, 15);
+    // A round can replay the same map indefinitely. Reuse its menu slot
+    // without overriding a level number explicitly assigned by its DEF.
+    ChangeExtension(buffer, "");
+    int slot = 0;
+    while (slot < pEpisodeInfo->nLevels && Bstrcasecmp(pEpisodeInfo->levelsInfo[slot].Filename, buffer))
+        ++slot;
+    int nLevel = ClipRange(UserINI.GetKeyInt(NULL, "Level", slot), 0, kMaxLevels - 1);
     if (nLevel >= pEpisodeInfo->nLevels)
     {
         if (pEpisodeInfo->nLevels == 0)
@@ -414,7 +420,6 @@ void levelAddUserMap(const char *pzMap)
         nLevel = pEpisodeInfo->nLevels++;
     }
     LEVELINFO *pLevelInfo = &pEpisodeInfo->levelsInfo[nLevel];
-    ChangeExtension(buffer, "");
     strncpy(pLevelInfo->Filename, buffer, BMAX_PATH);
     levelLoadMapInfo(&UserINI, pLevelInfo, NULL);
     gGameOptions.nEpisode = nEpisode;

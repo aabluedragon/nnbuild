@@ -36,6 +36,7 @@ extern int g_nnbNoLagComp; // mmulti.cpp: --nolagcomp
 #endif
 #include <sys/stat.h>
 #include <deque>
+#include "../../glue/nnbround.h"
 
 #ifdef __EMSCRIPTEN__
 # include <emscripten.h>
@@ -415,7 +416,7 @@ static void Net_SendPing(void)
     static uint32_t lastPingTime;
 
     uint32_t tics = timerGetTicks();
-    if (tics - lastPingTime >= 1000)
+    if (nnbround::probeDue(tics, lastPingTime))
     {
         nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
         NNB_Put8(&w, PACKET_TYPE_PING);
@@ -428,6 +429,8 @@ static void Net_SendPing(void)
         {
             NNB_Put32(&w, g_player[i].ping);
         }
+        uint8_t round[nnbround::maxWire];
+        NNB_PutBytes(&w, round, nnbround::write(round, sizeof(round), tics));
         uint8_t skins[nnb_skinwire_t::offerSize];
         NNB_PutBytes(&w, skins, NNB_OfferSkins(skins, sizeof(skins), myconnectindex, g_forceHeadless));
 
@@ -1869,7 +1872,9 @@ void Net_HandleInput(int rows)
         {
             if (!g_player[i].connected || !g_player[i].isBot) continue;
             int const tick = g_player[myconnectindex].movefifoend - 1;
-            DukeBot_GetInput(i, &inputfifo[tick & (MOVEFIFOSIZ-1)][i]);
+            auto &input = inputfifo[tick & (MOVEFIFOSIZ-1)][i];
+            if (nnbround::intermission()) input = {};
+            else DukeBot_GetInput(i, &input);
             g_player[i].movefifoend = tick + 1;
         }
 
@@ -2244,6 +2249,7 @@ void Net_ParsePackets(void)
 {
     extern int g_nnbLocalDepth;
     ++g_nnbLocalDepth;
+    Net_PollContent();
     Net_ParsePackets_();
     --g_nnbLocalDepth;
     if (!g_gameQuit && !netQuitSend && !g_netReconnectPending && !contentReconnectPending)
@@ -2842,7 +2848,8 @@ static void Net_ParsePackets_(void)
                     int len;
                     auto const data = NNB_GetRest(&r, &len);
                     uint8_t skin[nnb_skinwire_t::replySize];
-                    int const size = NNB_ReceiveSkins(data, len, skin, sizeof(skin), myconnectindex);
+                    int const skip = nnbround::read(data, len, timerGetTicks());
+                    int const size = NNB_ReceiveSkins(data + skip, len - skip, skin, sizeof(skin), myconnectindex);
                     // Send ping time we got from master back to it, to calculate how long it took.
                     nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
                     NNB_Put8(&w, PACKET_TYPE_PING);
@@ -5263,7 +5270,7 @@ void Net_SendNewGame(uint32_t flags)
 void Net_EndOfLevel(bool secret)
 {
     // (Nor in the match run ahead, glue/nnbahead.h: the match ends the level.)
-    if (/*(myconnectindex != connecthead) ||*/ oldnet_predicting || g_nnbAhead)
+    if (oldnet_predicting || g_nnbAhead || nnbround::intermission())
         return;
 
     // Map rotation is host-authoritative: on level end the host starts the

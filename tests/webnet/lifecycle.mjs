@@ -175,6 +175,14 @@ test('the first game view releases the join screen after an offer, queue and sna
     assert.match(p.$('status').textContent, /number 3/);
     p.joinQueue(0);
     assert.equal(p.overlay.hidden, false);
+    p.joinSync(0, 'Checking NukemNet - game.map');
+    assert.equal(p.$('status').textContent, 'Checking NukemNet - game.map');
+    p.joinSync(84, 'NukemNet - game.map 84%');
+    assert.equal(p.$('status').textContent, 'Downloading from NukemNet - game.map 84%');
+    assert.equal(progress, 0.84);
+    p.joinSync(0, 'Game server - game.map 0%');
+    assert.equal(p.$('status').textContent, 'Downloading from Game server - game.map 0%');
+    assert.equal(progress, 0);
     p.joinSync(24, 'game.map 24% 220 KiB/s ETA 2s');
     assert.match(p.$('status').textContent, /Downloading game.map.*ETA 2s/);
     assert.equal(progress, 0.24);

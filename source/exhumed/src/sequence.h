@@ -169,6 +169,7 @@ short seq_GetFrameFlag(short val, short nFrame);
 // Inspect a complete view without running its sounds or actor events.
 int seq_ActorFrames(int file, int action, int *height = nullptr);
 int seq_PlotPlayer(int sprite, int sequence, int frame, int xr, int yr, int foot);
+void seq_PlotSkinShadow(tspriteptr_t body);
 int seq_PlotSequence(short nSprite, short edx, short nFrame, short ecx);
 int seq_PlotArrowSequence(short nSprite, short nSeq, int nVal);
 void seq_DrawPilotLightSeq(int xOffset, int yOffset);

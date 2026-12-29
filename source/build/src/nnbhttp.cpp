@@ -29,7 +29,8 @@ bool NNB_HttpGet(const std::string &url, std::vector<uint8_t> &body, int *status
 #include "nnbwebwait.h"
 
 extern "C" {
-int nnb_http_start(const char *url, const char *method, const char *headers, const void *body, int bodySize, double from, double to);
+int nnb_http_start(const char *url, const char *method, const char *headers, const void *body, int bodySize,
+                   double from, double to, int maxBytes, int followRedirects);
 void nnb_http_header(int id, const char *name, char *to, int size);
 int nnb_http_status(int id);
 int nnb_http_done(int id);          // 1 done, -1 failed
@@ -47,7 +48,8 @@ nnb_http_t *NNB_HttpStart(const nnb_httprequest_t &r)
     std::string headers;
     for (auto const &h : r.headers)
         headers += h + "\n";
-    return new nnb_http_t { nnb_http_start(r.url.c_str(), r.method.empty() ? "GET" : r.method.c_str(), headers.c_str(), r.body.data(), (int)r.body.size(), (double)r.from, (double)r.to) };
+    return new nnb_http_t { nnb_http_start(r.url.c_str(), r.method.empty() ? "GET" : r.method.c_str(),
+        headers.c_str(), r.body.data(), (int)r.body.size(), (double)r.from, (double)r.to, r.maxBytes, r.followRedirects) };
 }
 
 bool NNB_HttpDone(nnb_http_t *h) { return nnb_http_done(h->id) != 0; }
@@ -125,6 +127,7 @@ struct nnb_http_t
     httplock_t lock;
     std::atomic<int> status { 0 }, done { 0 }, stop { 0 };
     std::atomic<int64_t> size { -1 };
+    int64_t received = 0;                  // only used by the receiving thread
     std::atomic<int> users { 2 };          // the caller and the thread: the last one deletes it
 };
 
@@ -162,6 +165,12 @@ static void http_begins(nnb_http_t *h, int status)
 
 static bool http_body(nnb_http_t *h, const char *data, size_t n)
 {
+    h->received += n;
+    if (h->request.maxBytes > 0 && h->received > h->request.maxBytes)
+    {
+        h->answer.error = "response too large";
+        return false;
+    }
     http_lock(&h->lock);
     h->answer.body.append(data, n);
     http_unlock(&h->lock);
@@ -222,8 +231,11 @@ static void http_perform(nnb_http_t *h)
         snprintf(text, sizeof(text), "%s (error %lu)", what, (unsigned long)GetLastError());
         h->answer.error = text;
     };
+    DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     if (!handle)
         failed("no HTTP client");
+    else if (!r.followRedirects && !WinHttpSetOption(handle, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy)))
+        failed("cannot disable redirects");
     else
     {
         WinHttpSetTimeouts(handle, 10000, 10000, 30000, 30000);
@@ -414,7 +426,7 @@ static void http_perform(nnb_http_t *h)
     if (headers)
         curl::setopt(c, curl::HTTPHEADER, headers);
     curl::setopt(c, curl::USERAGENT, "NNBuild");
-    curl::setopt(c, curl::FOLLOWLOCATION, 1L);
+    curl::setopt(c, curl::FOLLOWLOCATION, r.followRedirects ? 1L : 0L);
     curl::setopt(c, curl::NOSIGNAL, 1L);
     curl::setopt(c, curl::TCP_NODELAY, 1L);
     curl::setopt(c, curl::CONNECTTIMEOUT, 10L);

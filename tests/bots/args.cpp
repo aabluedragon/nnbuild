@@ -1,5 +1,6 @@
 // Check the common bot arguments before any game or assets are loaded.
 #include "nnbbots.h"
+#include "nnbround.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
@@ -31,7 +32,17 @@ int main()
 {
     for (auto g : {Duke, Wang, Caleb, Redneck, Exhumed})
     {
+        auto const limits = parse(g, {"--timelimit", "10", "--fraglimit=25", "-net", "/p1234", "/n0:8"});
+        assert((limits == Args{"-net", "/p1234", "/n0:8"}));
+        assert(nnbround::options.seconds == 600 && nnbround::options.frags == 25);
+        parse(g, {"--timelimit=1440", "--fraglimit", "255"});
+        assert(nnbround::options.seconds == 86400 && nnbround::options.frags == 255);
+        parse(g, {"--time-limit=45s", "--frag-limit", "0"});
+        assert(nnbround::options.seconds == 45 && nnbround::options.frags == 0);
+        parse(g, {"--timelimit", "0", "--fraglimit", "0"});
+        assert(!nnbround::options.withDefaults(60, 10).enabled());
         auto a = parse(g, {"--bots", "2"});
+        assert(nnbround::options.seconds == -1 && nnbround::options.frags == -1);
         assert(local && count == 2 && mask() == 6 && mode == Deathmatch);
         assert(!controls(0) && controls(1) && controls(2) && !controls(3));
         assert(!has(a, "--bots") && !has(a, "-a") && !has(a, "--ai"));
@@ -78,5 +89,12 @@ int main()
     parse(Wang, {"--match", "bad"}, false);
     parse(Redneck, {"--connect", "localhost", "--bots", "1"}, false);
     parse(Duke, {"--bots", "1", "--spectator"}, false);
-    puts("Bot argument checks passed.");
+    parse(Duke, {"--timelimit", "-1"}, false);
+    parse(Caleb, {"--time-limit="}, false);
+    parse(Exhumed, {"--fraglimit", "--match", "coop"}, false);
+    parse(Wang, {"--timelimit", "1441"}, false);
+    parse(Redneck, {"--frag-limit", "256"}, false);
+    parse(Redneck, {"--frag-limit", "0s"}, false);
+    parse(Redneck, {"--timelimit", "98765432101s"}, false);
+    puts("Bot and match argument checks passed.");
 }

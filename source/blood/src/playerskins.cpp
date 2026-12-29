@@ -214,13 +214,14 @@ void Blood_RecordSkinBody(int slot, int n)
     NNB_RecordSkinBody(n, sprite[n].extra, slot, selected(slot));
 }
 
-bool Blood_DrawEnemySkin(tspriteptr_t t, int n, int x, int y)
+bool Blood_DrawPlayerSkin(tspriteptr_t t, int n, int x, int y)
 {
     if (gGameOptions.uNetGameFlags & kNetGameFlagCalebOnly) return false;
     auto const &s = sprite[n];
     int const extra = s.extra;
     if (extra <= 0 || extra >= kMaxXSprites) return false;
     bool const corpse = s.type == kThingBloodChunks || s.type == kThingVoodooHead;
+    int pack = 0;
     int slot, id;
     if (corpse)
     {
@@ -235,13 +236,33 @@ bool Blood_DrawEnemySkin(tspriteptr_t t, int n, int x, int y)
         if (!IsPlayerSprite(&s)) return false;
         slot = playerSlotFromType(s.type);
         if ((unsigned)slot >= kMaxPlayers || gPlayer[slot].nSprite != n || !gPlayer[slot].pXSprite ||
-            gPlayer[slot].lifeMode == kModeBeast) return false;
-        id = selected(slot);
+            (unsigned)gPlayer[slot].lifeMode >= kModeMax) return false;
+        pack = NNB_PlayerSkin(slot, myconnectindex, gNetMode != NETWORK_CLIENT);
+        if (!pack && gPlayer[slot].lifeMode == kModeBeast) return false;
+        id = pack ? -1 : selected(slot);
         if (xsprite[extra].health <= 0) Blood_RecordSkinBody(slot, n);
     }
-    if (id < 0 || (id == Cultist ? !hasCultist : !NNB_EnemyName(id)[0])) return false;
+    if (!pack && (id < 0 || (id == Cultist ? !hasCultist : !NNB_EnemyName(id)[0]))) return false;
 
     auto const &p = gPlayer[slot];
+    // Resolve both kinds of skin before the view creates the shadow. Scale
+    // from Caleb's standing sequence even when the current frame is shorter.
+    if (!NNB_SkinArt(calebTile)) return false;
+    int repeat = calebRepeat ? calebRepeat : t->yrepeat;
+    if (xsprite[extra].scale && calebRepeat) repeat = ClipRange(mulscale8(repeat, xsprite[extra].scale), 1, 255);
+    int const height = tilesiz[calebTile].y * repeat;
+    if (pack)
+    {
+        auto const pose = p.pXSprite->health <= 0 ? Pose::Dead
+                        : p.posture == kPostureSwim ? Pose::Swim
+                        : p.posture == kPostureCrouch ? Pose::Crouch
+                        : p.flashEffect ? Pose::Fire
+                        : zvel[n] < -4096 ? Pose::Jump
+                        : zvel[n] > 4096 ? Pose::Fall
+                        : xvel[n] || yvel[n] ? Pose::Run : Pose::Stand;
+        return NNB_DrawPlayerSkin(t, slot, pack, x, y, pose, height);
+    }
+
     bool const dead = corpse || xsprite[extra].health <= 0;
     bool const fire = p.flashEffect || p.input.buttonFlags.shoot || p.input.buttonFlags.shoot2;
     bool const moving = xvel[n] || yvel[n];
@@ -285,10 +306,7 @@ bool Blood_DrawEnemySkin(tspriteptr_t t, int n, int x, int y)
     RotateVector(&dx, &dy, 128 - t->ang);
     int const dir = GetOctant(dx, dy);
     int const tile = image.tile[dir];
-    if (!NNB_SkinArt(tile) || !NNB_SkinArt(calebTile)) return false;
-    int repeat = calebRepeat ? calebRepeat : t->yrepeat;
-    if (xsprite[extra].scale && calebRepeat) repeat = ClipRange(mulscale8(repeat, xsprite[extra].scale), 1, 255);
-    int const height = tilesiz[calebTile].y * repeat;
+    if (!NNB_SkinArt(tile)) return false;
     int const xr = max(1, (height * actors[id].scale / 100 + data.height / 2) / data.height);
     int yr = xr;
     if (pose == Pose::Crouch || pose == Pose::Crawl || pose == Pose::CrouchFire || pose == Pose::Swim)

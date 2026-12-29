@@ -96,12 +96,17 @@ server when a player comes into the match or leaves it. The players who are
 already there when the script starts are not announced.
 
 ```ts
-import { on, sendMessage } from 'nnb';
+import { on } from 'nnb';
 
-on('playerJoined', ({ name }) => {
-  setTimeout(() => sendMessage(`Welcome, ${name}! Type !help for the commands.`), 4000);
+on('playerJoined', ({ name, reply }) => {
+  if (reply) setTimeout(() => reply(`Welcome, ${name}! Type !help for the commands.`), 4000);
 });
 ```
+
+On the server, `playerJoined` and each entry in `session().players` provide
+a private `reply(text)` function.
+If the player leaves before the timeout, the reply is discarded even if
+someone else has taken their slot.
 
 A dedicated server is one of the players: its entry has `isHost: true`.
 Leave it out when you count the people who play.
@@ -116,7 +121,7 @@ import { sendMessage } from 'nnb';
 sendMessage('Welcome. Type !help for commands.');
 ```
 
-To talk to one player, use `reply` inside a command handler.
+To talk to one player, use `reply` from `playerJoined` or a command handler.
 
 `sendMessage` does not fire the `chatMessage` event on the server itself. The players' computers receive the message as a `chatMessage` from the host. See [Chat events](events.md#chat-events).
 

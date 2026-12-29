@@ -23,6 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 //-------------------------------------------------------------------------
 
 #include "duke3d.h"
+#include "nnbround.h"
 #include "nnbspawn_eduke.h"
 #include "nnbloadprogress.h"
 #include "nnbloadui.h"
@@ -2513,6 +2514,7 @@ int G_EnterLevel(int g)
 
     // NEED these just before starting, after setting up everything else.
     clearfifo();
+    nnbround::reset();
     G_ClearGametypeStats();
     DukeBot_ResetAll();
 

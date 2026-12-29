@@ -82,21 +82,6 @@ static int osdcmd_automap_peek(osdcmdptr_t parm)
     return OSDCMD_OK;
 }
 
-// NNBuild: a level change in a network game. The start packet names the level every machine loads: a user map by
-// its file (sent to every player first: theirs may lack it), else the episode's level. Both commands kept the user map
-// of the match's start, so after a start on a user map every change loaded that map again, and "map <file>" sent the
-// players to the level the slot had before.
-static void netChangeLevel(int nEpisode, int nLevel, const char *pzUserMap)
-{
-    PKT_STARTGAME request = gPacketStartGame;
-    request.episodeId = nEpisode;
-    request.levelId = nLevel;
-    request.userMap = pzUserMap != NULL;
-    Bstrncpyz(request.userMapName, pzUserMap ? pzUserMap : "", sizeof(request.userMapName));
-    netRequestNewGame(request);
-    gGameMenuMgr.Deactivate();
-}
-
 static int osdcmd_changelevel(osdcmdptr_t parm)
 {
     int32_t volume,level;

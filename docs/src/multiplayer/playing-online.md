@@ -300,28 +300,30 @@ come back after a lost connection and after the server changed its mod pack.
 
 ## Automatic downloads
 
-When you join, the host tells your game which files the match uses. For each
-one your game checks the name, the size and a checksum. Only files you do not
-have are sent.
+When you join, the host tells NNBuild which files the match uses. Each
+player still needs the correct base game. NNBuild checks the size and
+checksum of local files and previously downloaded copies.
 
-The host sends:
+For a missing map or mod, the progress display names the file and its source.
 
-- the mod packs the match is using,
-- the custom map being played, together with the files that belong to it: a
-  map-hack file (`.mhk`), map music, and map art files such as
-  `arena_00.art`.
+1. **Checking NukemNet** means the game is looking up the filename in
+   NukemNet's public maps and mods database.
+2. **NukemNet** means the game is downloading a candidate archive. NNBuild
+   checks the requested file against the host's version before using it.
+3. **Game server** means the host is supplying the file. This happens
+   automatically if the database is unavailable, the transfer stalls or
+   none of the versions match. The percentage restarts for the new source.
 
-The host does not send the base game data. Each player needs their own copy.
+Downloads go into `netcache` under the game's working folder. On Linux and
+macOS that is normally `~/.config/nnbuild` unless you use `-usecwd`. You can
+keep your own map with the same name. The match uses the verified copy,
+and your original stays in place. In a browser the cache lives in the game's
+virtual filesystem.
 
-Your game looks for a file you already have in three places before it
-downloads: its download cache, its normal game folders, and the folders below
-the one it runs from. A file with the same name and the same content is used
-even if it sits in another folder.
-
-Downloads are kept in a folder named `netcache` inside the folder the game
-runs from. On Linux and macOS that is `~/.config/nnbuild` unless you start
-the game with `-usecwd`. A file that is already in the cache is not downloaded
-again.
+Duke Nukem 3D and its related games can also find files in subfolders.
+A map bundle can include a map hack (`.mhk`), music and art such as
+`arena_00.art`. Hosts running other games can offer extra files with
+`--netfile`.
 
 ## Leaving and coming back
 
@@ -763,7 +765,7 @@ means the code of that runtime does not contain the feature.
 | Join the first match on a lobby with `--joinlobby <lobby>` | No | Yes | Yes | Yes | Yes |
 | Join a running match | Yes | Yes, if the host allows it with `--latejoin` or `--startnow` and has a free slot | Yes, if the host allows it with `--latejoin` or `--startnow` and has a free slot | Yes, on a host accepting new players | Yes, if the host allows it with `--latejoin` and has a free slot |
 | Come back with your score | Yes, except after a normal quit | No. You can come back, as a new player. | No. You can come back, as a new player. | No | Yes, into the slot you left |
-| Files sent to you | Mod packs and custom maps, checked against what you have | Files the host names with `--netfile`, and the custom map | Files the host names with `--netfile` | Files the host names with `--netfile`, and the custom map | Files the host names with `--netfile`, and the custom map |
+| Files sent to you | Mod packs and custom maps, checked against what you have | Files the host names with `--netfile`, and the custom map | Files the host names with `--netfile`, and the custom map | Files the host names with `--netfile`, and the custom map | Files the host names with `--netfile`, and the custom map |
 | Lag countdown and F9 vote | Yes | No | No | No | No. A silent player is removed after 12 seconds. |
 | Brought back in sync by the host, and to the present when far behind | Yes | Yes | Yes | Yes | Yes |
 | [Built-in enemy skins](#skins) | Yes | Yes | Yes | Yes | Yes |

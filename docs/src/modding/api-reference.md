@@ -269,6 +269,8 @@ The returned object is a copy. It does not change later. Call `session()` again 
 | `hostPlayer` | number or `undefined` | Index of the hosting player. |
 | `hostName` | string or `undefined` | Name of the hosting player. |
 | `isServer` | boolean | `true` when this computer hosts a master/slave match: `registerCommand` works. |
+| `inIntermission` | boolean | The match result is on screen and the host is preparing to change maps. |
+| `timeLimitSeconds` | number or undefined | On the host, the explicit `--timelimit` in seconds. Zero disables the clock. Leave map timing to the engine whenever this field is defined. |
 | `serverAddress` | string or `undefined` | On a client that joined through an address: that address. `undefined` on the host. |
 | `players` | array | One entry per player in the match. |
 
@@ -281,6 +283,7 @@ Each entry of `players`:
 | `sprite` | number | The player's sprite index, or `-1`. Duke Nukem 3D only. |
 | `isLocal` | boolean | `true` for the player on this computer. |
 | `isHost` | boolean | `true` for the hosting player. |
+| `reply` | optional function | On the host, `reply(text)` sends a private server message to this connection. |
 | `connected` | boolean | Always `true`: the list holds the players who are in the match. |
 
 In Shadow Warrior and Exhumed `episode` is always 1 and `level` is the

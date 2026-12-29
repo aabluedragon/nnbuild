@@ -24,6 +24,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "nnbspectator.h"
 #include "nnbbots.h"
+#include "nnbround.h"
+#include "nnbrotation.h"
 #include "duke3d.h"
 #include "nnboverhead.h"
 #include "compat.h"
@@ -5074,8 +5076,9 @@ void G_DoSpriteAnimations(int32_t ourx, int32_t oury, int32_t ourz, int32_t oura
     // NNBuild: this player's own shots were shown at once: the match's sprites
     // for the same shots are left out (glue/nnbzeroping.h).
     int const flight = s_netMotion.flight(smoothratio);
-    int const bodies = spritesortcnt;
     NNB_ZpHideTsprites();
+    int const bodies = spritesortcnt;
+    nnb_duke_shadows_t shadows;
 
     if (spritesortcnt == 0)
     {
@@ -6126,6 +6129,8 @@ skip:
 
                     if ((pSprite->z-shadowZ) < ZOFFSET3 && g_player[screenpeek].ps->pos.z < shadowZ)
                     {
+                        if (pSprite->picnum == APLAYER || pSprite->picnum == DUKELYINGDEAD)
+                            shadows.record(j, shadowZ);
                         tspritetype *const tsprShadow = &tsprite[spritesortcnt];
 
                         *tsprShadow         = *t;
@@ -6421,6 +6426,7 @@ rrcoolexplosion1:
 
     NNB_DrawDukeSkins(g_player, NNB_MAX_SLOTS, myconnectindex, myconnectindex == connecthead,
                       APLAYER, bodies, ourx, oury);
+    shadows.apply();
     NNB_ZpAddTsprites();
 
 #ifdef DEBUGGINGAIDS
@@ -8276,6 +8282,53 @@ void G_MaybeAllocPlayer(int32_t pnum)
 EDUKE32_STATIC_ASSERT(sizeof(actor_t)%4 == 0);
 EDUKE32_STATIC_ASSERT(sizeof(DukePlayer_t)%4 == 0);
 
+#ifndef NETCODE_DISABLE
+static void RR_CheckRound()
+{
+    if (!nnbround::options.enabled() || !g_netServer || GTFLAGS(GAMETYPE_COOP) ||
+        !(g_player[myconnectindex].ps->gm & MODE_GAME)) return;
+    nnbround::Standings board(GTFLAGS(GAMETYPE_TDM));
+    for (int TRAVERSE_CONNECT(i))
+    {
+        auto const &player = g_player[i];
+        if ((i == connecthead && RR_ScoreHostHeadless()) || !player.playerquitflag || !player.ps) continue;
+        int const score = player.ps->frag - player.ps->fraggedself;
+        if (board.teams) board.team(player.ps->team, score, false);
+        else board.player(player.user_name, score);
+    }
+    if (!nnbround::update(timerGetTicks(), nnbround::options, board)) return;
+
+    auto const playable = [](int v, int l) {
+        char const *file = g_mapInfo[v*MAXLEVELS + l].filename;
+        return file && testkopen(file, VOLUMEONE);
+    };
+    auto const next = nnbround::nextMap(ud.volume_number+1, ud.level_number+1, boardfilename,
+        [&](nnbround::Map const &m) {
+            if (m.file[0])
+            {
+                auto const f = kopen4loadfrommod(m.file, 0);
+                if (f == buildvfs_kfd_invalid) return false;
+                kclose(f);
+                return true;
+            }
+            return m.episode <= MAXVOLUMES && m.level <= MAXLEVELS && playable(m.episode-1, m.level-1);
+        });
+    if (next.file[0]) return Net_ServerChangeUserMap(next.file);
+    if (next.level) return Net_ServerChangeLevel(next.episode-1, next.level-1);
+    if (boardfilename[0])
+    {
+        char current[BMAX_PATH];
+        Bstrncpyz(current, boardfilename, sizeof(current));
+        return Net_ServerChangeUserMap(current);
+    }
+    for (int step = 1; step <= MAXLEVELS; ++step)
+    {
+        int const level = (ud.level_number+step) % MAXLEVELS;
+        if (playable(ud.volume_number, level)) return Net_ServerChangeLevel(ud.volume_number, level);
+    }
+}
+#endif
+
 int RR_app_main(int argc, char const * const * argv)
 {
     if (!nnbots::prepare(nnbots::Redneck, argc, argv)) return 1;
@@ -8915,6 +8968,9 @@ MAIN_LOOP_RESTART:
         // NNBuild: scripts' timers, events and player commands; then the console commands they asked for
         NNBJS_RunFrame((g_player[myconnectindex].ps->gm & MODE_GAME) && !(g_player[myconnectindex].ps->gm & MODE_MENU) && !ud.pause_on);
         NNBJS_DispatchCommands();
+#ifndef NETCODE_DISABLE
+        RR_CheckRound();
+#endif
 
         static bool frameJustDrawn;
         char gameUpdate = false;

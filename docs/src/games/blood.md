@@ -211,7 +211,7 @@ Lobby options:
 | `--lobbylist <address>` | Write the games listed on that lobby server to the log. |
 | `--masteraddr <address>` | Use this lobby server in **Browse Servers**. |
 | `--joinlobby <address>` | Connect to the first game listed on that lobby server. `-client` is not needed. |
-| `--netfile <file>` | Server: send this file to players who connect. Can be given up to eight times. |
+| `--netfile <file>` | Offer a file to joining players. Repeat for up to eight files. |
 
 ```sh
 # Server listed on a lobby server, sharing a mod file
@@ -225,9 +225,10 @@ nnbuild --game blood --skip-menu --joinlobby lobby.example.org
 Write the lobby options in full. Blood does not know their short forms, such
 as `-ad` or `-jl`, and stops when it is given one.
 
-A player who receives a file with `--netfile` gets it written into the folder
-the game runs from. Files of type `.grp`, `.zip`, `.pk3`, `.pk4` and `.rff`
-are loaded at once. A file the player already has is not sent again.
+Joining players check their own files, then NukemNet, then the game server.
+NNBuild keeps downloads in `netcache` and leaves same-name local maps in
+place. It loads verified `.grp`, `.zip`, `.pk3`, `.pk4` and `.rff` files
+automatically. See [Automatic downloads](../multiplayer/playing-online.md#automatic-downloads).
 
 ### The player list
 

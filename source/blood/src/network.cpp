@@ -45,6 +45,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "tile.h"
 #include "gameutil.h"
 #include "nnbbots.h"
+#include "nnbrotation.h"
 #include "netshared.h"       // NNBuild: shared masterserver-client + file-transfer glue
 #include "netshared_enet.h"  // shared enet-transport glue (NAT punch)
 #include <deque>
@@ -428,6 +429,7 @@ enum {
     kNetByeDifferentBuild,
     kNetByeShutdown,
     kNetByeState,
+    kNetByeFiles,
 };
 
 // The state of the match is a saved game, and a saved game is made of the
@@ -519,6 +521,7 @@ enum BLOOD_ENET_CHANNEL {
     // other two that waits for its acknowledgement.
     BLOOD_ENET_STREAM,
     BLOOD_ENET_KEYS,
+    BLOOD_ENET_FILES,  // client replies to content offers
     BLOOD_ENET_CHANNEL_MAX
 };
 
@@ -1051,25 +1054,79 @@ static nnb_filerecv_t s_blRecv;   // incoming file reassembly (shared receiver, 
 
 void Net_AddNetFile(const char *path) { NNB_NetFilesAdd(&s_blNetFiles, path); }
 
-// Blood transport callback for the shared NNB_SendFile: reliable send to one player.
+#ifndef NETCODE_DISABLE
+static nnb_enetfiles_t<kMaxPlayers, BLOOD_ENET_FILES> s_blFiles;
+static int netPlayerOfPeer(ENetPeer *pPeer);
+
+static void netFilesSent(ENetPeer *pPeer)
+{
+    int const nPlayer = netPlayerOfPeer(pPeer);
+    if (nPlayer <= 0 || s_joinState[nPlayer] != kNetJoinConnected)
+        return;
+    uint8_t buffer[2];
+    nnb_writer_t w = NNB_Writer(buffer, sizeof(buffer));
+    NNB_Put8(&w, BLOOD_SERVICE_LATEJOIN);
+    NNB_Put8(&w, nPlayer);
+    ENetPacket *pEPacket = enet_packet_create(buffer, w.len, ENET_PACKET_FLAG_RELIABLE);
+    enet_peer_send(pPeer, BLOOD_ENET_SERVICE, pEPacket);
+}
+
+// A file reply can arrive in netUpdate itself. Do not recurse into netUpdate
+// through netSendPacket, and keep the sender byte of the normal game lane.
 static void Net_SendCbBlood(void *ctx, const void *buf, int len)
 {
-    netSendPacket((int)(intptr_t)ctx, (char *)buf, len);
+    auto *peer = (ENetPeer *)ctx;
+    auto *packet = enet_packet_create(nullptr, len+1, ENET_PACKET_FLAG_RELIABLE);
+    if (!packet)
+        return;
+    packet->data[0] = (uint8_t)myconnectindex;
+    memcpy(packet->data + 1, buf, len);
+    if (enet_peer_send(peer, BLOOD_ENET_GAME, packet) < 0)
+        enet_packet_destroy(packet);
+    enet_host_service(gNetENetServer, nullptr, 0);
 }
+
 static void Net_SendFileBlood(int nDest, const char *name, int fileIndex, int fileTotal)
 {
-    NNB_SendFile(Net_SendCbBlood, (void *)(intptr_t)nDest, name, fileIndex, fileTotal, NNB_FILE_HEADER, NNB_FILE_CHUNK, "Blood");
+    auto *peer = gNetPlayerPeer[nDest];
+    if (!peer)
+        return;
+    // A map change can race a late join. Restart the pending offers with
+    // the new map instead of inserting a pushed header in an open request.
+    if (s_blFiles.forPeer(peer).pending)
+        Net_SendGameFiles(nDest);
+    else
+        NNB_SendFile(Net_SendCbBlood, peer, name, fileIndex, fileTotal, NNB_FILE_HEADER, NNB_FILE_CHUNK, "Blood");
 }
 
-void Net_SendGameFiles(int nDest)  // host: send offered files to a joiner
+static void netFileHeader(uint8_t const *data, int len)
 {
-    if (gNetMode != NETWORK_SERVER) return;
-    for (int i = 0; i < s_blNetFiles.count; i++)
-        Net_SendFileBlood(nDest, s_blNetFiles.path[i], i + 1, s_blNetFiles.count);
-    netSendUserMap(nDest);
+    NNB_RecvFileHeader(&s_blRecv, data, len, "Blood", gBloodShareware ? "blood_shareware" : "blood",
+                       [](uint32_t id, uint8_t reply) { NNB_EnetFileReply(gNetENetPeer, BLOOD_ENET_FILES, id, reply); });
 }
 
-// NNBuild: the user map the match plays (gPacketStartGame) to one player, or to every player (-1): their computer may
+static void netOfferedMap(char *name)
+{
+    *name = 0;
+    if (!gPacketStartGame.userMap || !gPacketStartGame.userMapName[0])
+        return;
+    Bstrncpyz(name, gPacketStartGame.userMapName, BMAX_PATH);
+    if (!Bstrrchr(NNB_XferBaseName(name), '.') && strlen(name) + 4 < BMAX_PATH)
+        strcat(name, ".map");
+}
+
+void Net_SendGameFiles(int nDest)
+{
+    if (gNetMode != NETWORK_SERVER || !gNetPlayerPeer[nDest]) return;
+    char name[BMAX_PATH];
+    netOfferedMap(name);
+    nnb_mapfiles_t const files(name, &s_blNetFiles, false);
+    auto *peer = gNetPlayerPeer[nDest];
+    if (s_blFiles.begin(peer, files, Net_SendCbBlood, "Blood"))
+        netFilesSent(peer);
+}
+
+// A host can also change to a user map while playing. A player may
 // not have it. Before, only --netfile files went, so a joiner lacked a map the host had loaded with "map <file>" and
 // players already in loaded the wrong level. One who has it (same size and CRC) skips it. Sent before the message that
 // names it, on the same ordered lane.
@@ -1078,9 +1135,7 @@ void netSendUserMap(int nDest)
     if (gNetMode != NETWORK_SERVER || !gPacketStartGame.userMap || !gPacketStartGame.userMapName[0])
         return;
     char name[BMAX_PATH];
-    Bstrncpyz(name, gPacketStartGame.userMapName, sizeof(name));
-    if (!Bstrrchr(NNB_XferBaseName(name), '.') && strlen(name) + 4 < sizeof(name))
-        strcat(name, ".map");
+    netOfferedMap(name);
     for (int i = 0; i < s_blNetFiles.count; i++)
         if (!Bstrcasecmp(NNB_XferBaseName(s_blNetFiles.path[i]), NNB_XferBaseName(name)))
             return;   // (it goes with the --netfile files)
@@ -1096,7 +1151,11 @@ void netSendUserMap(int nDest)
             Net_SendFileBlood(p, name, 1, 1);
 }
 
-// The file receiver (NNB_RecvFileHeader/Chunk) + dedup check live in netshared.h.
+#else
+static void netFileHeader(uint8_t const *, int) {}
+void Net_SendGameFiles(int) {}
+void netSendUserMap(int) {}
+#endif
 
 #ifndef NETCODE_DISABLE
 static void netServerDropJoiner(int nPlayer, int nReason);
@@ -1518,7 +1577,7 @@ void netGetPackets(void)
             break;
         case NNB_FILE_HEADER:   // NNBuild mid-game file transfer (host -> joiner)
             if (nPlayer == connecthead && gNetMode == NETWORK_CLIENT)
-                NNB_RecvFileHeader(&s_blRecv, (const uint8_t *)packet, nSize, "Blood");
+                netFileHeader((const uint8_t *)packet, nSize);
             break;
         case NNB_FILE_CHUNK:
             if (nPlayer == connecthead && gNetMode == NETWORK_CLIENT)
@@ -1710,6 +1769,53 @@ static void netStartRequestedGame()
     netSendPacketAll(packet, w.len);
 }
 
+// NNBuild: a level change in a network game. The start packet names the level every machine loads: a user map by
+// its file (sent to every player first: theirs may lack it), else the episode's level. Both commands kept the user map
+// of the match's start, so after a start on a user map every change loaded that map again, and "map <file>" sent the
+// players to the level the slot had before.
+void netChangeLevel(int nEpisode, int nLevel, const char *pzUserMap)
+{
+    PKT_STARTGAME request = gPacketStartGame;
+    request.episodeId = nEpisode;
+    request.levelId = nLevel;
+    request.userMap = pzUserMap != NULL;
+    Bstrncpyz(request.userMapName, pzUserMap ? pzUserMap : "", sizeof(request.userMapName));
+    netRequestNewGame(request);
+    gGameMenuMgr.Deactivate();
+}
+
+void netCheckRound()
+{
+    if (gNetMode != NETWORK_SERVER || !gGameStarted || gStartNewGame || s_newGamePending ||
+        gGameOptions.nGameType < kGameTypeBloodBath) return;
+    auto const limits = nnbround::options.withDefaults(gPlayerRoundTimeLimit / kTicsPerSec, gPlayerRoundScoreLimit);
+    if (!limits.enabled()) return;
+
+    nnbround::Standings board(gGameOptions.nGameType == kGameTypeTeams);
+    for (int p = connecthead; p >= 0; p = connectpoint2[p])
+    {
+        if (playerIsSpectator(p) || (p == connecthead && netScoreHostHeadless()) || !gPlayer[p].pSprite) continue;
+        if (!board.teams) board.player(gProfile[p].name, gPlayer[p].fragCount);
+        else if ((unsigned)gPlayer[p].teamId < 2)
+        {
+            int const id = gPlayer[p].teamId;
+            board.team(id, gPlayerScores[id], true, id ? "Red" : "Blue");
+        }
+    }
+    if (!nnbround::update(timerGetTicks(), limits, board)) return;
+
+    int const episode = gGameOptions.nEpisode, level = gGameOptions.nLevel;
+    char const *file = gPacketStartGame.userMap ? gPacketStartGame.userMapName : nullptr;
+    auto const next = nnbround::nextMap(episode+1, level+1, file, [](nnbround::Map const &m) {
+        if (m.file[0]) return testkopen(m.file, 0) != 0;
+        return m.episode <= gEpisodeCount && m.level <= gEpisodeInfo[m.episode-1].nLevels;
+    });
+    if (next.level) return netChangeLevel(next.episode-1, next.level-1, nullptr);
+    if (next.file[0] || file) return netChangeLevel(episode, level, next.file[0] ? next.file : file);
+    int const count = gEpisodeInfo[episode].nLevels;
+    netChangeLevel(episode, level+1 < count ? level+1 : 0, nullptr);
+}
+
 void netRequestNewGame(PKT_STARTGAME const &request)
 {
     // Commands can run while collecting inputs. Keep the current options
@@ -1874,7 +1980,7 @@ void netWaitForEveryone(char a1, bool changingLevel)
         {
             char progress[96];
             viewLoadingScreen(gStatsPicnum, "Entering map", levelGetTitle(),
-                              NNB_XferProgress(&s_blRecv.in, progress, sizeof(progress), now) ? progress : nullptr);
+                              NNB_XferProgress(&s_blRecv.download.in, progress, sizeof(progress), now) ? progress : nullptr);
             videoNextPage();
             lastDraw = timerGetTicks();
         }
@@ -2277,6 +2383,7 @@ void netGetInput(GINPUT const &sample, int rows)
         buttons.shoot = fire & 1;
         buttons.shoot2 = (fire >> 1) & 1;
     }
+    if (nnbround::intermission() && !input.keyFlags.quit) input = {};
     // Lag compensation (glue/nnbrewind.h): how many ticks old the view is that
     // this input is made in: its number less the ticks this computer has
     // run. (Not in lockstep, whose inputs are not the host's to bound.)
@@ -2312,7 +2419,7 @@ void netGetInput(GINPUT const &sample, int rows)
         for (int p = 1; p <= nnbots::count; ++p)
         {
             int const tick = gNetFifoHead[myconnectindex] - 1;
-            gFifoInput[tick&255][p] = bloodBotInput(p);
+            gFifoInput[tick&255][p] = nnbround::intermission() ? GINPUT{} : bloodBotInput(p);
             gNetFifoHead[p] = tick+1;
         }
     for (int p = connecthead; p >= 0; p = connectpoint2[p])
@@ -2402,6 +2509,7 @@ static const char *netByeText(unsigned int nReason)
     {
     case kNetByeShutdown:       return ": the server has shut down";
     case kNetByeState:          return ": the server could not send the running match";
+    case kNetByeFiles:          return ": the required map or mod could not be transferred";
     case kNetByeFull:           return ": the match is full";
     case kNetByeInProgress:     return ": the match is running and the host does not let players in (it needs --latejoin or --startnow)";
     case kNetByeDifferentBuild: return ": the host runs a different build of the program, or another episode file (its log says which)";
@@ -2590,12 +2698,6 @@ static void netServerAcceptLate(ENetPeer *pPeer)
     gNetPlayerPeer[nPlayer] = pPeer;
     s_joinState[nPlayer] = kNetJoinConnected;
     Net_SendGameFiles(nPlayer);
-    uint8_t buffer[2];
-    nnb_writer_t w = NNB_Writer(buffer, sizeof(buffer));
-    NNB_Put8(&w, BLOOD_SERVICE_LATEJOIN);
-    NNB_Put8(&w, nPlayer);
-    ENetPacket *pEPacket = enet_packet_create(buffer, w.len, ENET_PACKET_FLAG_RELIABLE);
-    enet_peer_send(pPeer, BLOOD_ENET_SERVICE, pEPacket);
 }
 
 // Run the simulation up to the tick the host stops at. Every machine has the
@@ -4359,7 +4461,7 @@ void netInitialize(bool bConsole)
             viewLoadingScreen(gMenuPicnum, "Network Game", NULL, buffer);
             videoNextPage();
         }
-        while (numplayers < nWaitPlayers)
+        while (numplayers < nWaitPlayers || s_blFiles.pending(gNetENetServer))
         {
             handleevents();
             if (g_forceHeadless)
@@ -4379,9 +4481,10 @@ void netInitialize(bool bConsole)
             }
             enet_host_service(gNetENetServer, NULL, 0);
             enet_poll_server_idle(gNetENetServer);
+            s_blFiles.poll(gNetENetServer, kNetByeFiles);
             if (enet_host_check_events(gNetENetServer, &event) > 0)
             {
-                if (NNB_SpectatorEvent(event, NNB_PlayableSlots(gNetMaxPlayers, g_forceHeadless)))
+                if (NNB_SpectatorEvent(event, NNB_PlayableSlots(gNetMaxPlayers, g_forceHeadless)) || s_blFiles.handle(event, netFilesSent))
                     continue;
                 switch (event.type)
                 {
@@ -4594,7 +4697,8 @@ void netInitialize(bool bConsole)
                 return;
             }
             enet_host_service(gNetENetClient, NULL, 0);
-            if (enet_host_check_events(gNetENetClient, &event) > 0)
+            NNB_RecvFilePoll(&s_blRecv, "Blood");
+            if (!s_blRecv.holdPush() && enet_host_check_events(gNetENetClient, &event) > 0)
             {
                 switch (event.type)
                 {
@@ -4679,7 +4783,7 @@ void netInitialize(bool bConsole)
                         if (len >= 1)
                         {
                             if (event.packet->data[0] == connecthead && pkt[0] == NNB_FILE_HEADER)
-                                NNB_RecvFileHeader(&s_blRecv, pkt, len, "Blood");
+                                netFileHeader(pkt, len);
                             else if (event.packet->data[0] == connecthead && pkt[0] == NNB_FILE_CHUNK)
                                 NNB_RecvFileChunk(&s_blRecv, pkt, len, "Blood");
                             else
@@ -4711,6 +4815,7 @@ void netInitialize(bool bConsole)
 
 void netDeinitialize(void)
 {
+    s_blRecv.reset();
 #ifndef NETCODE_DISABLE
     s_admissions.count = 0;
     s_newGamePending = false;
@@ -4883,6 +4988,7 @@ void netUpdate(void)
     {
         enet_host_service(gNetENetServer, NULL, 0);
         enet_poll_server_idle(gNetENetServer);
+        s_blFiles.poll(gNetENetServer, kNetByeFiles);
         for (int i = 1; i < kMaxPlayers; ++i)
         {
             ENetPeer *const waiting = s_rejoinPeer[i];
@@ -4894,7 +5000,7 @@ void netUpdate(void)
         }
         while (enet_host_check_events(gNetENetServer, &event) > 0)
         {
-            if (NNB_SpectatorEvent(event, NNB_PlayableSlots(gNetMaxPlayers, g_forceHeadless)))
+            if (NNB_SpectatorEvent(event, NNB_PlayableSlots(gNetMaxPlayers, g_forceHeadless)) || s_blFiles.handle(event, netFilesSent))
                 continue;
             switch (event.type)
             {
@@ -4982,7 +5088,8 @@ void netUpdate(void)
     else if (gNetENetClient)
     {
         enet_host_service(gNetENetClient, NULL, 0);
-        while (enet_host_check_events(gNetENetClient, &event) > 0)
+        NNB_RecvFilePoll(&s_blRecv, "Blood");
+        while (!s_blRecv.holdPush() && enet_host_check_events(gNetENetClient, &event) > 0)
         {
             switch (event.type)
             {
@@ -5019,7 +5126,7 @@ void netUpdate(void)
                     // Skip the sender-index byte netSendPacket prepends; our command is next.
                     const uint8_t *pkt = (const uint8_t *)event.packet->data + 1;
                     if (event.packet->dataLength < 2)   enet_packet_destroy(event.packet);
-                    else if (event.packet->data[0] == connecthead && pkt[0] == NNB_FILE_HEADER) { NNB_RecvFileHeader(&s_blRecv, pkt, (int)event.packet->dataLength - 1, "Blood"); enet_packet_destroy(event.packet); }
+                    else if (event.packet->data[0] == connecthead && pkt[0] == NNB_FILE_HEADER) { netFileHeader(pkt, (int)event.packet->dataLength - 1); enet_packet_destroy(event.packet); }
                     else if (event.packet->data[0] == connecthead && pkt[0] == NNB_FILE_CHUNK)  { NNB_RecvFileChunk(&s_blRecv, pkt, (int)event.packet->dataLength - 1, "Blood"); enet_packet_destroy(event.packet); }
                     else if (pkt[0] == kNetPktJoinState) // a piece of the state of the running match: put together here
                     {

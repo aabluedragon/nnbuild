@@ -20,6 +20,8 @@ struct nnb_httprequest_t
     std::vector<std::string> headers;      // "Name: value"
     std::string body;
     int64_t from = -1, to = -1;            // only from this byte on, and up to that one
+    int32_t maxBytes = 0;                  // 0: no limit. Enforced while receiving, even between polls.
+    bool followRedirects = true;
 };
 
 struct nnb_httpanswer_t

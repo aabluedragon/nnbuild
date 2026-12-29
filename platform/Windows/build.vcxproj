@@ -302,6 +302,7 @@
     <ClCompile Include="..\..\source\build\src\miniz_tdef.c" />
     <ClCompile Include="..\..\source\build\src\miniz_tinfl.c" />
     <ClCompile Include="..\..\source\build\src\mmulti.cpp" />
+    <ClCompile Include="..\..\source\build\src\nnbaddons.cpp" />
     <ClCompile Include="..\..\source\build\src\nnbhttp.cpp" />
     <ClCompile Include="..\..\source\build\src\nnbimport.cpp" />
     <ClCompile Include="..\..\source\build\src\nnbskin.cpp" />
@@ -310,6 +311,7 @@
     <ClCompile Include="..\..\source\build\src\nnbdemofeed.cpp" />
     <ClCompile Include="..\..\source\build\src\nnbbrain.cpp" />
     <ClCompile Include="..\..\source\build\src\nnbbots.cpp" />
+    <ClCompile Include="..\..\source\build\src\nnbround.cpp" />
     <ClCompile Include="..\..\source\build\src\nnbdemofiles.cpp" />
     <ClCompile Include="..\..\source\build\src\nnbspectator.cpp" />
     <ClCompile Include="..\..\source\build\src\nnbdemolive.cpp" />
@@ -410,6 +412,9 @@
     <ClInclude Include="..\..\source\build\include\miniz_tinfl.h" />
     <ClInclude Include="..\..\source\build\include\mio.hpp" />
     <ClInclude Include="..\..\source\build\include\mmulti.h" />
+    <ClInclude Include="..\..\source\build\include\nnbaddons.h" />
+    <ClInclude Include="..\..\source\glue\nnbround.h" />
+    <ClInclude Include="..\..\source\glue\nnbrotation.h" />
     <ClInclude Include="..\..\source\build\include\nnbhttp.h" />
     <ClInclude Include="..\..\source\build\include\nnbimport.h" />
     <ClInclude Include="..\..\source\build\include\nnbskin.h" />

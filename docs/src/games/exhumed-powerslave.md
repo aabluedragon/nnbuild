@@ -141,7 +141,7 @@ Options written before `-net`:
 | `--advertise <address>` | `-ad` | Host: list this game on the lobby server at `address`. |
 | `--lobbylist <address>` | `-ll` | Write the games listed on that lobby server to the log, then continue starting. |
 | `--joinlobby <address>` | `-jl` | Join the first game listed on that lobby server. No `-net` block is needed. |
-| `--netfile <file>` | `-nf` | Host: send this file to players before the level loads. |
+| `--netfile <file>` | `-nf` | Offer this file to joining players before the level loads. See [Automatic downloads](../multiplayer/playing-online.md#automatic-downloads). |
 | `--dedicated` or `--headless` | `-dd`, `-hl` | Run a server without a window and type console commands in its terminal. |
 | `--nplayers <n>` | `-np` | Start once `n` players are connected. The default is 2. |
 | `--startnow` | `-sn` | Start with the players who are present. The other slots stay reserved. |

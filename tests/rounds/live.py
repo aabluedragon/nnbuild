@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Play two consecutive rounds on a loopback host and guest. See README.md."""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/bots"))
+import run as match
+
+
+def web_guest(game, folder, args):
+    runtime, _, _, archive = match.GAMES[game]
+    web_game = {"atomic": "duke", "aftershock": "ionfury", "ionfury": "ionfury-base"}.get(game, game)
+    dist = "web-" + runtime if runtime in ("sw", "rr", "blood", "exhumed") else "web"
+    query = f"net=wt&join=127.0.0.1%3A{args.port}&args=-name%20Guest&bits={args.web}"
+    env = dict(os.environ, WORK=str(folder / "browser"), WEB_GAME=web_game,
+               NNB_GRP=str((folder / archive).resolve()), WEB_DIR=str((args.dist / dist).resolve()),
+               WEB_QUERY=query, WEB_EXPECT_BITS=str(args.web), WEB_SECS="65")
+    # Wait for the second result rather than just the loading screen.
+    subprocess.run(["bash", ROOT / "tests/webnet/game/web_run.sh", "rounds",
+                    "wait:logLines.filter(l=>/Round. client time limit/.test(l)).length>=2:55"],
+                   env=env, check=True)
+    run = Path((folder / "browser/run-last.txt").read_text().strip())
+    return (run / "out/console.txt").read_text(errors="replace")
+
+
+def check_welcome(server, client):
+    if client.count("Server: Welcome to ") != 1 or "Server: Welcome to " in server:
+        raise ValueError("missing, repeated or public greeting")
+
+
+def check_solo(results):
+    # A monster can kill the lone player on a campaign map (e.g. NAM).
+    # Even on a negative score they must finish ahead of the empty slots.
+    for result in results:
+        if not re.fullmatch(r"time limit, winner guest \(-?\d+\), 1 at the top\.", result, re.I):
+            raise ValueError(f"expected only the guest in the standings: {result}")
+
+
+def play(game, folder, args):
+    runtime = match.GAMES[game][0]
+    host = match.prepare(game, folder)
+    guest = match.prepare(game, folder / "peer")
+    # PowerSlave requires two occupied slots to start. A bot can play the
+    # opening round alone on a dedicated host before the human arrives.
+    bot_opener = args.countdown and runtime == "exhumed"
+    bots = 3 if args.frags else 2 if args.spectator else int(bot_opener)
+    if args.listen and not bot_opener:
+        host += ["-pname" if runtime == "blood" else "-name", "Host"]
+        if runtime in ("duke", "nam", "ww2gi", "ionfury", "rr"):
+            host += ["-m"]  # Keep both idle players at zero frags.
+        if runtime == "blood":
+            host += ["-mp_dudes", "0"]
+    else:
+        host += ["--headless"]
+    host += ["--match", "tdm" if args.teams else "dm", "--timelimit", "45s" if args.frags else "6s",
+             "--fraglimit", "1" if args.frags else "20"]
+    if bots:
+        host += ["--bots", str(bots)]
+    if args.frags:
+        if runtime in ("duke", "rr", "blood"):
+            room = "blood_room.py" if runtime == "blood" else "room.py"
+            subprocess.run([sys.executable, ROOT / "tests/lagcomp" / room, folder / "yard.map"]
+                           + (["--rr"] if runtime == "rr" else []), check=True)
+            host += ["-mp_map" if runtime == "blood" else "-map", "yard.map"]
+    if not bots or bot_opener:
+        host += ["--js", str(args.script.resolve())]
+    if args.spectator:
+        match.connect(runtime, host, [], bots, args.port, lockstep=args.lockstep)
+        guest += ["--spectator", f"127.0.0.1:{args.port}"]
+    else:
+        match.connect(runtime, host, guest, bots, args.port, lockstep=args.lockstep)
+    if args.web:
+        host.remove("--noweb")
+    processes = []
+    try:
+        match.launch(folder, host, processes)
+        if args.countdown:
+            # The first competitor should already have won by the time the
+            # guest appears. Check the original result, then the new roster.
+            deadline = time.monotonic() + 16
+            while "Round: host " not in (folder / "out.txt").read_text(errors="replace"):
+                if time.monotonic() >= deadline or processes[0].poll() is not None:
+                    raise ValueError("the playing host did not finish its first round")
+                time.sleep(.1)
+        else:
+            time.sleep(args.delay)
+        if args.web:
+            client = web_guest(game, folder, args)
+            server = (folder / "out.txt").read_text(errors="replace")
+            published = re.findall(r"Round: host (.+)", server)
+            seen = re.findall(r"Round: client (.+)", client)
+            if len(seen) < 2 or seen != published[:len(seen)]:
+                raise ValueError(f"browser {seen} disagrees with host {published}")
+            check_solo(seen)
+            check_welcome(server, client)
+            print(f"{game} WASM{args.web}: both rounds and private welcome passed", flush=True)
+            return
+        match.launch(folder / "peer", guest, processes)
+        start = time.monotonic()
+        results = []
+        while time.monotonic() - start < (105 if args.frags else 36):
+            if any(p.poll() is not None for p in processes):
+                raise ValueError("one game exited early")
+            server, client = [(p / "out.txt").read_text(errors="replace") for p in (folder, folder / "peer")]
+            if re.search("out of sync|desynchroni|script exception", server + client, re.I):
+                raise ValueError("simulation or script error")
+            published = re.findall(r"Round: host (.+)", server)
+            seen = re.findall(r"Round: client (.+)", client)
+            if len(seen) > len(results):
+                if seen != published[:len(seen)]:
+                    raise ValueError(f"host {published} disagrees with guest {seen}")
+                if not seen[-1].startswith("frag limit" if args.frags else "time limit"):
+                    raise ValueError(f"wrong end condition: {seen[-1]}")
+                if args.teams and "team" not in seen[-1].lower():
+                    raise ValueError(f"individual result in team play: {seen[-1]}")
+                results.append(time.monotonic() - start)
+                print(f"{game} at {results[-1]:.1f}s: {seen[-1]}", flush=True)
+                if len(seen) == 2:
+                    if results[1] - results[0] < (7 if args.frags or args.countdown else 13):
+                        raise ValueError("the countdown or the next round ended too soon")
+                    if args.frags and "Bot input " not in server.split("Round: host ", 2)[1]:
+                        raise ValueError("a stale score ended the next map before the bots played")
+                    if args.spectator and ("Spectator connected" not in server or "Spectator synchronized" not in client):
+                        raise ValueError("guest did not join as a spectator")
+                    if not bots or bot_opener:
+                        check_welcome(server, client)
+                        opener = "rook" if bot_opener else "host"
+                        if args.countdown and f"winner {opener} " not in seen[0].lower():
+                            raise ValueError("late join changed the winner")
+                        shared = seen[1:] if args.countdown else seen
+                        if args.listen and not bot_opener and any("2 at the top" not in result for result in shared):
+                            raise ValueError("the two playing peers did not share first place")
+                        if not args.listen and not args.teams:
+                            check_solo(seen)
+                    return
+            time.sleep(.1)
+        raise ValueError("no second result after rotation")
+    finally:
+        match.stop(processes)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("game", nargs="+", choices=match.GAMES)
+    parser.add_argument("--teams", action="store_true")
+    parser.add_argument("--frags", action="store_true", help="use bot combat to end rounds")
+    parser.add_argument("--spectator", action="store_true", help="watch the bots without taking a slot")
+    parser.add_argument("--listen", action="store_true", help="verify a draw and private welcome with a playing host")
+    parser.add_argument("--countdown", action="store_true", help="join during the results screen")
+    parser.add_argument("--web", type=int, choices=(32, 64), help="connect a browser guest over WebTransport")
+    parser.add_argument("--dist", type=Path, default=ROOT / "dist", help="directory with the web builds")
+    parser.add_argument("--lockstep", action="store_true")
+    parser.add_argument("--delay", type=float, default=1.5, help="host warm-up in seconds")
+    parser.add_argument("--port", type=int, default=36718)
+    parser.add_argument("--script", type=Path, default=ROOT / "tests/scripts/build247/server.ts")
+    args = parser.parse_args()
+    if args.countdown:
+        args.listen = True
+    if args.listen and (args.frags or args.spectator or args.teams):
+        parser.error("--listen is a two-player deathmatch test")
+    if args.web and (args.frags or args.spectator or args.teams or args.listen):
+        parser.error("--web checks timed rounds on a dedicated host")
+    for game in args.game:
+        with tempfile.TemporaryDirectory(prefix="rounds-") as work:
+            try:
+                play(game, Path(work), args)
+            except (ValueError, subprocess.CalledProcessError):
+                for pattern in ("**/out.txt", "browser/run-*/out/console.txt"):
+                    for log in Path(work).glob(pattern):
+                        print(log, log.read_text(errors="replace")[-1500:], file=sys.stderr)
+                raise
+
+
+if __name__ == "__main__":
+    main()

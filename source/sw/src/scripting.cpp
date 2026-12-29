@@ -230,12 +230,7 @@ static int osdcmd_changelevel(osdcmdptr_t parm)
             OSD_Printf("changelevel: only the host changes the level\n");
             return OSDCMD_OK;
         }
-        LOG_F(INFO, "changelevel: the host starts level %ld (%s) for every player", level, LevelInfo[level].Description);
-        SW_ClearNetworkUserMap();
-        short const keep = gs.NetLevel;
-        gs.NetLevel = (short)(level - 1);
-        MNU_StartNetGame();
-        gs.NetLevel = keep;
+        SW_StartHostLevel((int)level);
         return OSDCMD_OK;
     }
 

@@ -2,13 +2,14 @@
 # Redneck Rampage: joining a match that is already running, leaving it and
 # coming back. Everything runs on this computer, without a window.
 #
-#   NNB_RR_DATA=/path/to/the/game/folder tests/rr/latejoin.sh [join|together|usermap|solo]
+#   NNB_RR_DATA=/path/to/the/game/folder tests/rr/latejoin.sh [join|together|usermap|usermap-local|usermap-download|solo]
 #
 #   join      (the default) A host starts a match alone. Player A joins after
 #             12 seconds, player B 25 seconds later. A's process is killed and
 #             a new one joins. Everybody walks and fires on a script.
 #   together  A host waits for one player; both enter the level together.
 #   usermap   Start a custom map with one player who has it and one who needs it.
+#             usermap-local and usermap-download run each case with just one client.
 #   solo      One player, no network: the level starts and runs.
 #   desync    A host starts alone and A joins, with RR_DESYNC_AT=300 in A's
 #             environment: A spoils its random numbers at its 300th tick. The
@@ -167,28 +168,48 @@ together)
     } | tee "$T/result.txt"
     ;;
 
-usermap)
+usermap|usermap-local|usermap-download)
     map_source="${NNB_RR_USER_MAP:?set NNB_RR_USER_MAP to a compatible .map file}"
     map="nnlinks/Room Test.map"
-    mkdir -p "$T/host/nnlinks" "$T/a/nnlinks"
-    cp -- "$map_source" "$T/host/$map" && cp -- "$map_source" "$T/a/$map" || exit 2
+    mkdir -p "$T/host/nnlinks" "$T/a/nnlinks" "$T/b"
+    cp -- "$map_source" "$T/host/$map" || exit 2
+    # Alice has the exact file in the root but a conflicting one under the
+    # host's path. Bob has his own version in the root and needs a download.
+    printf 'A different map on this computer\n' > "$T/original.map"
+    cp -- "$map_source" "$T/a/Room Test.map" || exit 2
+    cp "$T/original.map" "$T/a/$map" || exit 2
+    cp "$T/original.map" "$T/b/Room Test.map" || exit 2
 
-    run host 50 "" -nologo -ns -nm -name HOST -server -port "$PORT" --startnow --nplayers 3 -map "$map"
+    players=(host)
+    [[ $mode == usermap-download ]] || players+=(a)
+    [[ $mode == usermap-local ]] || players+=(b)
+    run host 50 "" -nologo -ns -nm -name HOST -server -port "$PORT" --startnow --nplayers "${#players[@]}" -map "$map"
     sleep 3
-    address
-    run a 45 "" -nologo -ns -nm -name ALICE -connect "$ADDR" -map "$map"
-    address
-    run b 45 "" -nologo -ns -nm -name BOB -connect "$ADDR"
+    if [[ $mode != usermap-download ]]; then
+        address
+        run a 45 "" -nologo -ns -nm -name ALICE -connect "$ADDR" -map "Room Test.map"
+    fi
+    if [[ $mode != usermap-local ]]; then
+        address
+        run b 45 "" -nologo -ns -nm -name BOB -connect "$ADDR"
+    fi
 
-    for player in host a b; do
+    for player in "${players[@]}"; do
         wait_for "$T/$player/out.txt" 'User Map:' 10
     done
     {
-        check "the host started with all 3 players" "$(wait_for "$T/host/out.txt" 'Starting the match with 3 players' 1 && echo 1)"
-        for player in host a b; do
+        check "the host started with all players" "$(wait_for "$T/host/out.txt" "Starting the match with ${#players[@]} players" 1 && echo 1)"
+        for player in "${players[@]}"; do
             check "$player entered Room Test.map" "$(wait_for "$T/$player/out.txt" 'User Map: .*Room Test\.map' 1 && echo 1)"
         done
-        check "the joining player received the host's map" "$(cmp -s "$map_source" "$T/b/Room Test.map" && echo 1)"
+        if [[ $mode != usermap-download ]]; then
+            check "Alice reused the verified local map" "$(grep -aqF 'already have Room Test.map' "$T/a/out.txt" && echo 1)"
+            check "Alice's other map is intact" "$(cmp -s "$T/original.map" "$T/a/$map" && echo 1)"
+        fi
+        if [[ $mode != usermap-local ]]; then
+            check "Bob received the host's map" "$(cmp -s "$map_source" "$T/b/netcache"/*/"Room Test.map" && echo 1)"
+            check "Bob's own map is intact" "$(cmp -s "$T/original.map" "$T/b/Room Test.map" && echo 1)"
+        fi
     } | tee "$T/result.txt"
     ;;
 
@@ -315,7 +336,7 @@ all)
     exit $st ;;
 
 *)
-    echo "usage: $0 [join|together|usermap|solo|desync|levels|all]"; exit 2 ;;
+    echo "usage: $0 [join|together|usermap|usermap-local|usermap-download|solo|desync|levels|all]"; exit 2 ;;
 esac
 
 if grep -q "FAIL" "$T/result.txt"; then echo "FAILED ($T)"; exit 1; fi

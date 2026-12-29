@@ -120,7 +120,7 @@ Lobby and server options:
 | `--advertise <address>` | Start a server and list it on the lobby server at `address`. |
 | `--lobbylist <address>` | Write the games listed on that lobby server to the log. |
 | `--joinlobby <address>` | Connect to the first game listed on that lobby server. |
-| `--netfile <file>` | Server: send this file to players who connect. Can be given up to eight times. |
+| `--netfile <file>` | Offer a file to joining players. Repeat for up to eight files. |
 | `--headless` or `--dedicated` | Start a server without a window. It waits for players and starts the match by itself. |
 | `--nplayers <n>` | How many players the server waits for before it starts the match. The default is 2, or 1 with `--latejoin`. |
 | `--wait` | Server without a window: do not start the match automatically. |
@@ -139,9 +139,11 @@ nnbuild --game rr --headless --advertise lobby.example.org --nplayers 3
 nnbuild --game rr --joinlobby lobby.example.org
 ```
 
-A player who receives a file with `--netfile` gets it written into the folder
-the game runs from. Files of type `.grp`, `.zip`, `.pk3`, `.pk4` and `.rff`
-are loaded at once. A file the player already has is not sent again.
+Joining players check their local files and NukemNet's database first.
+The server supplies anything still missing. NNBuild puts downloads in
+`netcache`, so a player's own map with the same name stays intact.
+It mounts `.grp`, `.zip`, `.pk3`, `.pk4` and `.rff` files after verification.
+See [Automatic downloads](../multiplayer/playing-online.md#automatic-downloads).
 
 The game's console has its own `connect`, `disconnect`, `listplayers`, `kick`,
 `kickban` and `password` commands.
@@ -168,8 +170,8 @@ for more players.
 
 When a player connects to a running match:
 
-1. The server sends the player the custom map and the `--netfile` files it
-   lacks, while the match goes on.
+1. While the match continues, NNBuild checks the custom map and the files
+   listed with `--netfile`. It downloads any missing versions.
 2. The match stops for a moment on every machine at the same point. The
    server sends the joining player the state of the match, some 300 KB.
 3. Every machine puts the new player into the level at the same start point,

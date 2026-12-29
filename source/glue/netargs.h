@@ -47,7 +47,9 @@ extern int g_nnbZeroPing;                 // mmulti.cpp: --zeroping (1 unless tu
 // Also included by Duke and PowerSlave in their game-specific help.
 #define NNB_BOTARGS_HELP \
 "  --bots <N>                    add N computer players locally or on the host\n" \
-"  --match dm|tdm|coop           deathmatch, team deathmatch or cooperative\n"
+"  --match dm|tdm|coop           deathmatch, team deathmatch or cooperative\n" \
+"  --timelimit <minutes>         host: end DM/TDM by time (e.g. 10 or 90s, 0 off)\n" \
+"  --fraglimit <N>               host: end DM/TDM at N net frags (0 off)\n"
 
 #define NNB_NETARGS_HELP \
 "\nMultiplayer (NNBuild):\n" \

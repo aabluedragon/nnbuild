@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbspawn_eduke.h"
 #include "nnbloadprogress.h"
 #include "nnbloadui.h"
+#include "nnbround.h"
 #include "nnbmapmusic.h"
 #include "nnbxfer.h"
 #include "anim.h"
@@ -2776,6 +2777,7 @@ int G_EnterLevel(int gameMode, bool changingLevel)
 
     g_player[myconnectindex].ps->over_shoulder_on = 0;
 
+    nnbround::reset();
     clearfrags();
 
     G_ResetTimers(0);  // Here we go

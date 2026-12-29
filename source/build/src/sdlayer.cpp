@@ -14,6 +14,7 @@
 #include "renderlayer.h"
 #include "sdl_inc.h"
 #include "softsurface.h"
+#include "nnbloadui.h"
 
 #if SDL_MAJOR_VERSION >= 2
 # include "imgui.h"
@@ -304,6 +305,79 @@ static int sdl_minimized;
 static SDL_Window *sdl_window;
 static SDL_GLContext sdl_context;
 static int vsync_unsupported;
+#endif
+
+#ifndef __EMSCRIPTEN__
+#if SDL_MAJOR_VERSION >= 2
+static SDL_Window *s_startupWindow;
+#endif
+
+// Some network games need a mod before the engine reads its art. Share the
+// demo loader's small progress window, without consuming the game's events.
+bool NNB_StartupProgress(char const *caption, int64_t done, int64_t total)
+{
+#if SDL_MAJOR_VERSION >= 2
+    SDL_Window *&window = s_startupWindow;
+    static uint32_t since, shown;
+    static bool waiting;
+    if (!caption || sdl_window || g_forceHeadless || getenv("NNB_HIDE_WINDOW"))
+    {
+        if (window)
+            SDL_DestroyWindow(window);
+        window = nullptr;
+        waiting = false;
+        return false;
+    }
+    uint32_t const now = timerGetTicks();
+    if (!waiting)
+    {
+        since = shown = now;
+        waiting = true;
+    }
+    // A cached or very small download shouldn't flash a window.
+    if (now - since < 400 || now - shown < 80)
+        return window != nullptr;
+    shown = now;
+    int const width = 728, height = 75;
+    if (!window && (SDL_WasInit(SDL_INIT_VIDEO) || !SDL_InitSubSystem(SDL_INIT_VIDEO)))
+        window = SDL_CreateWindow(caption, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, 0);
+    if (!window)
+        return false;
+    SDL_SetWindowTitle(window, caption);
+    if (SDL_Surface *const s = SDL_GetWindowSurface(window))
+    {
+        SDL_Rect const bar = { 20, 42, width - 40, 13 };
+        SDL_Rect part = bar;
+        part.w = total > 0 && done >= 0 ? (int)(bar.w * min(done, total) / total) : bar.w / 4;
+        if (total <= 0 || done < 0)
+            part.x += (int)((now / 5) % (bar.w - part.w));
+        SDL_FillRect(s, nullptr, SDL_MapRGB(s->format, 24, 26, 32));
+        SDL_FillRect(s, &bar, SDL_MapRGB(s->format, 52, 56, 66));
+        SDL_FillRect(s, &part, SDL_MapRGB(s->format, 232, 176, 64));
+        extern char textfont[2048];
+        auto const ink = SDL_MapRGB(s->format, 235, 238, 244);
+        char const *label = !Bstrncmp(caption, "NNBuild - ", 10) ? caption + 10 : caption;
+        int const scale = Bstrlen(label) <= (size_t)bar.w / 16 ? 2 : 1;
+        int const n = min<int>(Bstrlen(label), bar.w / (8 * scale));
+        for (int i = 0; i < n; ++i)
+        {
+            auto const glyph = &textfont[8 * (unsigned char)label[i]];
+            for (int r = 0; r < 8; ++r)
+                for (int c = 0; c < 8; ++c)
+                    if (glyph[r] & (128 >> c))
+                    {
+                        SDL_Rect pixel = { bar.x + scale*(8*i + c), 19 + 2*r, scale, 2 };
+                        SDL_FillRect(s, &pixel, ink);
+                    }
+        }
+        SDL_UpdateWindowSurface(window);
+    }
+    return true;
+#else
+    (void)caption; (void)done; (void)total;
+    return false;
+#endif
+}
 #endif
 
 static int32_t vsync_renderlayer;
@@ -3505,6 +3579,17 @@ int32_t handleevents_pollsdl(void)
                 break;
 
             case SDL_WINDOWEVENT:
+#ifndef __EMSCRIPTEN__
+                // A download can open and close a small window before the
+                // game has one. Do not apply its position or focus to video.
+                if (!sdl_window || ev.window.windowID != SDL_GetWindowID(sdl_window))
+                {
+                    if (s_startupWindow && ev.window.windowID == SDL_GetWindowID(s_startupWindow) &&
+                        ev.window.event == SDL_WINDOWEVENT_CLOSE)
+                        quitevent = 1;
+                    break;
+                }
+#endif
                 switch (ev.window.event)
                 {
                     case SDL_WINDOWEVENT_MINIMIZED:

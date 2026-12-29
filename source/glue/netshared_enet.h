@@ -6,8 +6,78 @@
 // engine/netcode headers before this).
 //
 #include "netshared.h"
+#include "nnbmapfiles.h"
 #include "enet_budget.h"
 #include "nnblatejoin.h"
+
+// ENet negotiates the smaller channel count. Only a new client and a new
+// host have the additional channel for content replies.
+static inline void NNB_EnetFileReply(ENetPeer *host, uint8_t channel, uint32_t id, uint8_t answer)
+{
+    if (!host || host->channelCount <= channel)
+        return;
+    uint8_t bytes[6];
+    NNB_XferPackReply(NNB_FILE_HEADER, id, answer, bytes);
+    auto *packet = enet_packet_create(bytes, sizeof(bytes), ENET_PACKET_FLAG_RELIABLE);
+    if (packet && enet_peer_send(host, channel, packet) < 0)
+        enet_packet_destroy(packet);
+}
+
+// A reply belongs to this connection, not a player number in the packet.
+// Both ENet games allocate up to two peers per slot plus two spares.
+template<int Slots, int Channel>
+struct nnb_enetfiles_t
+{
+    nnb_filebatch_t batches[2 * Slots + 2];
+
+    nnb_filebatch_t &forPeer(ENetPeer *peer)
+    {
+        return batches[peer - peer->host->peers];
+    }
+
+    bool begin(ENetPeer *peer, nnb_mapfiles_t const &files, nnb_sendfn send, char const *tag)
+    {
+        auto &batch = forPeer(peer);
+        if (batch.replaceQueuedMap(files))
+            return false;
+        return batch.begin(files, send, peer, NNB_FILE_HEADER, NNB_FILE_CHUNK,
+                           tag, peer->channelCount > Channel);
+    }
+
+    bool pending(ENetHost const *host) const
+    {
+        for (size_t i = 0; i < host->peerCount; ++i)
+            if (batches[i].pending && host->peers[i].state != ENET_PEER_STATE_DISCONNECTED)
+                return true;
+        return false;
+    }
+
+    void poll(ENetHost *host, uint32_t reason)
+    {
+        auto const now = timerGetTicks();
+        for (size_t i = 0; i < host->peerCount; ++i)
+            if (batches[i].expired(now) && host->peers[i].state == ENET_PEER_STATE_CONNECTED)
+                enet_peer_disconnect(&host->peers[i], reason);
+    }
+
+    // Consume file replies before sender-slot lookup, gameplay and relaying.
+    template<typename Finish>
+    bool handle(ENetEvent const &event, Finish finish)
+    {
+        auto &batch = forPeer(event.peer);
+        if (event.type != ENET_EVENT_TYPE_RECEIVE)
+        {
+            batch.pending = false;
+            return false;
+        }
+        if (event.channelID != Channel)
+            return false;
+        if (batch.reply(event.packet->data, (int)event.packet->dataLength))
+            finish(event.peer);
+        enet_packet_destroy(event.packet);
+        return true;
+    }
+};
 
 // A full IPv6 address can exceed 32 bytes. Keep conversion failures
 // printable even when the OS leaves the destination untouched.

@@ -3188,6 +3188,7 @@ LATEJOIN_READY:
         }
         NNBJS_RunFrame(!bPause);    // NNBuild: scripts' timers, events, player commands
         NNBJS_DispatchCommands();   // and the console commands they asked for
+        ExNet_CheckRound();
 
         // mus_enabled is live in the remaster's Audio Settings.  Future
         // tracks already honour it; stop an existing soundtrack too, without

@@ -12,6 +12,7 @@
 #include "nnbspectator.h"
 #include "nnbendpoint.h"
 #include "../../glue/nnbpacket.h"
+#include "../../glue/nnbround.h"
 #include <deque>
 #include <algorithm>
 
@@ -28,6 +29,7 @@ struct Viewer
 {
     ENetPeer *peer;
     bool ready = false, requested = false;
+    bool wantsResults = false, sentResult = false;
     double nextRequest = 0;
     explicit Viewer(ENetPeer *p) : peer(p) {}
 };
@@ -103,9 +105,13 @@ bool NNB_SpectatorEvent(ENetEvent const &event, int limit, bool passwordProtecte
         return false;
     if (event.type == ENET_EVENT_TYPE_RECEIVE)
     {
-        // Only a request for a fresh world is understood on this connection.
-        if (event.packet->dataLength == 1 && event.packet->data[0] == Frame::World)
-            it->requested = true;
+        // Results are opt-in. Older viewers only understand world and input
+        // frames, and older hosts ignore the extra one-byte subscription.
+        if (event.packet->dataLength == 1)
+        {
+            if (event.packet->data[0] == Frame::World) it->requested = true;
+            if (event.packet->data[0] == Frame::Round) it->wantsResults = true;
+        }
         enet_packet_destroy(event.packet);
     }
     else if (event.type == ENET_EVENT_TYPE_DISCONNECT || event.type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT)
@@ -201,6 +207,7 @@ void NNB_SpectatorState(const char *game, const uint8_t *state, int32_t size)
         if (!v.ready)
         {
             v.ready = deliver(v, packet.data(), w.len + packed);
+            v.sentResult = false;
             v.requested = false;
             v.nextRequest = a.lastState + 1500;
         }
@@ -226,8 +233,17 @@ void NNB_SpectatorInputs(nnb_spec_bytes const &inputs, uint32_t check)
         return;
     }
     for (Viewer &v : audience.viewers)
-        if (v.ready)
-            v.ready = deliver(v, packet, w.len);
+    {
+        if (!v.ready) continue;
+        v.ready = deliver(v, packet, w.len);
+        if (!nnbround::intermission()) v.sentResult = false;
+        if (v.ready && v.wantsResults && !v.sentResult && nnbround::intermission())
+        {
+            uint8_t bytes[1 + nnbround::maxWire] = {Frame::Round};
+            int const n = nnbround::write(bytes + 1, nnbround::maxWire, timerGetTicks());
+            if (n) v.sentResult = deliver(v, bytes, 1 + n);
+        }
+    }
 }
 
 // Viewer. No network-supplied filename is opened and nothing is saved.
@@ -275,6 +291,15 @@ static bool receiveFrame(const ENetPacket *p)
         if (LZ4_decompress_safe((const char *)r.buf + r.pos, (char *)f.bytes.data(), NNB_ReadLeft(&r), (int)raw) != (int)raw)
             return false;
         synchronized = true;
+    }
+    else if (type == Frame::Round)
+    {
+        f.type = Frame::Round;
+        if (NNB_ReadLeft(&r) > nnbround::maxWire || queue.size() >= 512)
+            return false;
+        if (!synchronized)
+            return true;
+        f.bytes.assign(r.buf + r.pos, r.buf + r.len);
     }
     else if (type == Frame::Inputs)
     {
@@ -368,6 +393,11 @@ const char *NNB_SpectatorPoll()
     int rc = 0;
     for (int i = 0; i < 128 && (rc = enet_host_service(client, &ev, 0)) > 0; ++i)
     {
+        if (ev.type == ENET_EVENT_TYPE_CONNECT)
+        {
+            uint8_t const request = Frame::Round;
+            sendBytes(ev.peer, &request, 1);
+        }
         if (ev.type == ENET_EVENT_TYPE_RECEIVE)
         {
             bool const valid = receiveFrame(ev.packet);
@@ -412,6 +442,7 @@ void NNB_SpectatorResync()
 
 void NNB_SpectatorClose()
 {
+    if (client) nnbround::reset();
     if (hostPeer)
         enet_peer_disconnect_now(hostPeer, 0);
     if (client)

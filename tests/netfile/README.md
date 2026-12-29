@@ -1,23 +1,59 @@
-# Sending a file to a player who joins late
+# Joining a match with custom content
 
-`run.sh`: a host offers a file with `--netfile` and starts its match; a player
-who does not have the file joins while it runs. The test passes when the
-player has a byte-for-byte copy and got into the match with no loss of sync.
-For Shadow Warrior, Blood, Redneck Rampage and Exhumed, which push their files with the
-shared transfer (`source/glue/nnbxfer.h` through `netshared.h`).
+Run the catalogue tests without a network connection or game data.
 
 ```sh
-NNB_DATA=$HOME/dev/build247/data tests/netfile/run.sh            # all four
-NNB_DATA=$HOME/dev/build247/data tests/netfile/run.sh sw blood   # some of them
+tests/netfile/catalogue.sh
 ```
 
-`NNB_DATA` holds the free versions: `sw-shareware/SW.GRP`, `blood-shareware/`
-`rr-demo/` and `exhumed-demo/` (the 1996 PowerSlave demo's STUFF.DAT and the
-other data files of its `pwrslave.zip`). Duke Nukem 3D sends its files with the same transfer, asking
-the player first; its user maps are tested with
-`DUKE_LEVEL="-map /path/to/file.map" tests/duke/rejoin.sh` (a full version of
-the game: the shareware one takes no user maps).
+The test substitutes HTTP responses and uses the real JSON and ZIP readers.
+It covers stored and deflated entries, whole mods, wrong revisions, truncated
+responses, bad archive paths, cancellation and timeouts.
 
-Two things to know when changing the command lines: in Shadow Warrior
-everything after `-net` is the transport's, so `--netfile` goes before it, and
-Blood does not take `-masteraddr`.
+## Native joins
+
+`run.sh` runs one hidden host and one client at a time. Both have a file named
+`nftest.dat` with different bytes. The client must receive the server's copy
+in `netcache`, keep its own file and get into the match. Set
+`NF_CATALOGUE_FILE` to an exact copy of a published file to also check that
+the client gets it from NukemNet and the host sends no chunks for it.
+Redneck Rampage and Blood also join generated maps with a different local
+revision of the same size. The Redneck host uses a subfolder. Blood checks
+the map data separately from its checksum footer.
+
+```sh
+export NNB_DATA="$HOME/dev/build247/data"
+tests/netfile/run.sh
+NF_CATALOGUE_FILE="$HOME/dev/build247/vienna/duke/maps/iod2.map" tests/netfile/run.sh rr sw
+```
+
+The data directory contains the free versions in `sw-shareware`,
+`blood-shareware`, `rr-demo` and `exhumed-demo`. Set `NNB_BIN` to test a
+different native executable. For Duke use
+`DUKE_LEVEL="-map /path/to/file.map" tests/duke/rejoin.sh`.
+
+The Redneck Rampage lobby tests use a host map in a subfolder. One client
+has the verified file under its basename and an unrelated copy under the
+host's path. The other needs a download and must keep its own same-name map.
+Run each case with one host and one client.
+
+```sh
+export NNB_RR_DATA="$NNB_DATA/rr-demo" NNB_RR_USER_MAP=/path/to/level.map
+tests/rr/latejoin.sh usermap-local
+tests/rr/latejoin.sh usermap-download
+```
+
+## Browser join
+
+With the same native binary and data, a built `dist/web-rr` and the browser
+setup from [webnet](../webnet/README.md), run the WebTransport test.
+
+```sh
+tests/netfile/web.sh
+WEB_QUERY=jspi=0 tests/netfile/web.sh
+```
+
+The browser receives an exact mod and a wrong map revision from a simulated
+catalogue. The test checks the displayed sources, the mounted mod, the map
+bytes delivered by the server, and the original local map. It also checks
+that the host never sent the mod. Use `WEB_DIR` to select a different web build.

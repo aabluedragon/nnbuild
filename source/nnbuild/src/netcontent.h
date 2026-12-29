@@ -11,6 +11,7 @@ void G_CommandGroupNames(char *out, size_t size);
 bool Net_BootstrapContent(void);
 bool Net_SendStartupContent(int slot);
 void Net_KeepWaitingPlayersAlive(int activeSlot);
+void Net_PollContent();
 bool Net_HandleContentPacket(int slot, const char *packet, int length);
 bool Net_ContentOnly(void);
 bool Net_SendGameFiles(int slot);

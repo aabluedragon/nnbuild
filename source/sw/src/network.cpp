@@ -39,7 +39,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "nnbtimestamp.h"
 #include "panel.h"
 #include "netshared.h"   // NNBuild: shared masterserver-client + file-transfer glue
-#include "nnbmapfiles.h"
+#include "nnbmultifiles.h"
 #include "nnbscore.h"    // NNBuild: scoreboard ping
 #include "nnblatejoin.h" // NNBuild: taking players into a running match, the waits (every game)
 #include "nnbpacket.h"   // NNBuild: the bytes of a message, one writer and reader for every game
@@ -1620,6 +1620,12 @@ UpdateInputs(int rows)
         loc.bits &= ~s_inventoryHeld;
         s_inventoryHeld = held;
     }
+    if (nnbround::intermission())
+    {
+        loc.bits &= BIT(SK_QUIT_GAME);
+        loc.vel = loc.svel = 0;
+        loc.q16angvel = loc.q16aimvel = 0;
+    }
     AveragePacket.vel += loc.vel;
     AveragePacket.svel += loc.svel;
     AveragePacket.q16angvel += loc.q16angvel;
@@ -1688,7 +1694,13 @@ UpdateInputs(int rows)
             auto &bot = Player[i];
             unsigned const tick = pp->movefifoend - 1;
             auto &input = bot.inputfifo[tick & (MOVEFIFOSIZ-1)];
-            computergetinput(i, &input);
+            if (nnbround::intermission())
+            {
+                input = {};
+                input.q16ang = bot.camq16ang;
+                input.q16horiz = bot.camq16horiz;
+            }
+            else computergetinput(i, &input);
             // The receivers repeat this packet over all of its ticks.
             // Fill the same rows here, including the ones UpdateInputs
             // skips under -f2, -f4 or -f8.
@@ -2280,14 +2292,22 @@ static void Net_ReceiveUserMapName(const uint8_t *pkt, int pktlen)
     LOG_F(INFO, "SW: the host's match is on user map %s", UserMapName);
 }
 
-// Host: push every file a joiner needs (extra GRPs + the current usermap), then
-// name the user map.
+static nnb_multifiles_t s_swFiles;
+
 void Net_SendGameFiles(int slot)
 {
     if (myconnectindex != connecthead) return;
     nnb_mapfiles_t const files(UserMapName, &s_swNetFiles, false);
-    auto const map = files.send(Net_SendCbSW, (void *)(intptr_t)slot, PACKET_TYPE_FILE_HEADER, PACKET_TYPE_FILE_CHUNK, "SW");
-    Net_SendUserMapName(slot, map);
+    for (int i = 0; i < numplayers; ++i)
+        if (i != myconnectindex && !nnbots::controls(i) && (slot < 0 || slot == i) && mmulti_slotconnected(i))
+            s_swFiles.start(i, files, Net_SendCbSW, PACKET_TYPE_FILE_HEADER, PACKET_TYPE_FILE_CHUNK, "SW",
+                            [](int to, nnb_filebatch_t const &batch) { Net_SendUserMapName(to, batch.map); });
+}
+
+void SW_WaitForGameFiles() { s_swFiles.wait(); }
+bool SW_SendingGameFiles(int slot)
+{
+    return (unsigned)slot < MAXMULTIPLAYERS && s_swFiles.batches[slot].pending;
 }
 
 // NNBuild: scoreboard ping (glue/nnbscore.h). The host probes every player
@@ -2307,8 +2327,8 @@ static void SW_ScorePingPulse(void)
 {
     if (myconnectindex != connecthead || numplayers < 2)
         return;
-    uint8_t buf[16 + 2 * NNB_SCORE_MAXSLOTS];
-    int const len = NNB_PingMakeProbe(&s_swPing, PACKET_TYPE_SCORE_PING, numplayers, g_forceHeadless, buf);
+    uint8_t buf[NNB_PROBE_ROOM];
+    int const len = NNB_PingSkinProbe(&s_swPing, PACKET_TYPE_SCORE_PING, numplayers, g_forceHeadless, myconnectindex, buf, false);
     if (len <= 0)
         return;
     short i;
@@ -2322,7 +2342,7 @@ static void SW_ScorePingPulse(void)
 static nnb_filerecv_t s_swRecv;   // incoming file reassembly (shared receiver, netshared.h)
 bool SW_DownloadProgress(char *out, size_t capacity)
 {
-    return NNB_XferProgress(&s_swRecv.in, out, capacity, timerGetTicks());
+    return NNB_XferProgress(&s_swRecv.download.in, out, capacity, timerGetTicks());
 }
 // The file receiver (NNB_RecvFileHeader/Chunk) reads SW's global packbuf; see the
 // dispatch below. Reassembly/CRC/write/mount are shared in netshared.h.
@@ -2500,6 +2520,8 @@ getpackets(void)
 
     Net_HostAdvertise();  // masterserver/lobby heartbeat + NAT punch (host only)
 
+    if (!CommEnabled || QuitFlag || MultiPlayQuitFlag)
+        s_swRecv.reset();
     if (!CommEnabled)
         return;
 
@@ -2507,6 +2529,7 @@ getpackets(void)
     {
         if (char const *reason = mmulti_hostclosed(ready2send, SW_NetIsLateJoiner()))
         {
+            s_swRecv.reset();
 #ifdef __EMSCRIPTEN__
             mmulti_webrestart("menu", reason);
 #else
@@ -2516,6 +2539,18 @@ getpackets(void)
             QuitFlag = TRUE;
             return;
 #endif
+        }
+    }
+
+    if (myconnectindex == connecthead)
+        s_swFiles.poll();
+    else
+    {
+        NNB_RecvFilePoll(&s_swRecv, "SW");
+        if (s_swRecv.holdPush())
+        {
+            mmulti_getpacket(&otherconnectindex, nullptr);
+            return;
         }
     }
 
@@ -2900,7 +2935,13 @@ getpackets(void)
 
         case PACKET_TYPE_FILE_HEADER:   // mid-game file transfer (host -> joiner)
             if (otherconnectindex == connecthead && myconnectindex != connecthead)
-                NNB_RecvFileHeader(&s_swRecv, (const uint8_t *)packbuf, packbufleng, "SW", &s_lastFile);
+            {
+                NNB_RecvFileHeader(&s_swRecv, (const uint8_t *)packbuf, packbufleng, "SW",
+                                   SW_SHAREWARE ? "shadow_warrior_shareware" : "shadow_warrior",
+                                   [](uint32_t id, uint8_t reply) { mmulti_filereply(PACKET_TYPE_FILE_HEADER, id, reply); },
+                                   &s_lastFile);
+                if (s_swRecv.holdPush()) return;
+            }
             break;
         case PACKET_TYPE_FILE_CHUNK:
             if (otherconnectindex == connecthead && myconnectindex != connecthead)
@@ -2917,11 +2958,14 @@ getpackets(void)
             break;
         case PACKET_TYPE_SCORE_PING:    // scoreboard ping; not game state
         {
-            uint8_t reply[8];
-            int const rlen = NNB_PingReceive(&s_swPing, (const uint8_t *)packbuf, packbufleng, otherconnectindex,
-                                             myconnectindex == connecthead, reply);
-            if (rlen > 0 && otherconnectindex == connecthead)
-                sendpacket(connecthead, reply, rlen);
+            uint8_t reply[NNB_ECHO_ROOM];
+            if (myconnectindex == connecthead)
+                NNB_PingReceive(&s_swPing, packbuf, packbufleng, otherconnectindex, 1, reply);
+            else if (otherconnectindex == connecthead)
+            {
+                int const rlen = NNB_PingSkinReply(&s_swPing, packbuf, packbufleng, connecthead, myconnectindex, reply);
+                if (rlen > 0) sendpacket(connecthead, reply, rlen);
+            }
             break;
         }
 

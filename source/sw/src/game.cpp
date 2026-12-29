@@ -67,6 +67,8 @@ Things required to make savegames work:
 #include "network.h"
 #include "ai.h"
 #include "nnbbots.h"
+#include "nnbround.h"
+#include "nnbrotation.h"
 #include "netargs.h"   // NNBuild: unified multiplayer command-line flags
 #include "latejoin.h"  // NNBuild: joining a match that is already running
 #include "nnbjs.h"
@@ -19904,6 +19906,7 @@ InitGame(int32_t argc, char const * const * argv)
         }
         else
             Net_SendGameFiles(-1);
+        SW_WaitForGameFiles();
     }
 
     initsynccrc();
@@ -20559,6 +20562,7 @@ void InitLevelGlobals(void)
     screenpeek = myconnectindex;
     numinterpolations = short_numinterpolations = 0;
 
+    nnbround::reset();
     gNet.TimeLimitClock = gNet.TimeLimit;
 
     serpwasseen = FALSE;
@@ -22017,6 +22021,11 @@ StatScreen(PLAYERp mpp)
     COVER_SetReverb(0); // Reset reverb
     StopSound();
 
+    // The host and every player have already seen the round standings.
+    // Do not wait for Space (or a second ten-second timer) as well.
+    if (nnbround::result.count)
+        return;
+
     if (FinishAnim)
     {
         EndGameSequence();
@@ -22723,6 +22732,40 @@ static void PublishDueInputs()
     }
 }
 
+void SW_StartHostLevel(int level)
+{
+    LOG_F(INFO, "changelevel: the host starts level %d (%s) for every player", level, LevelInfo[level].Description);
+    SW_ClearNetworkUserMap();
+    short const keep = gs.NetLevel;
+    gs.NetLevel = (short)(level - 1);
+    MNU_StartNetGame();
+    gs.NetLevel = keep;
+}
+
+static void SW_CheckRound()
+{
+    auto const limits = nnbround::options.withDefaults(gNet.TimeLimit / 120, gNet.KillLimit);
+    if (!limits.enabled() || !CommEnabled || NetBroadcastMode || myconnectindex != connecthead ||
+        gNet.MultiGameType != MULTI_GAME_COMMBAT) return;
+
+    extern int SW_ScoreRows(int *rows, int *playing);
+    int rows[MAX_SW_PLAYERS_REG], playing;
+    SW_ScoreRows(rows, &playing);
+    nnbround::Standings board(gNet.TeamPlay);
+    for (int i = 0; i < playing; ++i)
+    {
+        auto const &p = Player[rows[i]];
+        // PlayerUpdateKills already credits every member with the team total.
+        if (board.teams) board.team(p.TeamColor, p.Kills, true);
+        else board.player(p.PlayerName, p.Kills);
+    }
+    if (!nnbround::update(timerGetTicks(), limits, board)) return;
+    auto const next = nnbround::nextMap(1, Level, UserMapName, [](nnbround::Map const &m) {
+        return m.episode == 1 && m.level <= SLDR_NETLEVELMAX;
+    });
+    SW_StartHostLevel(next.level ? next.level : (Level >= SLDR_NETLEVELMAX || Level < 1 ? 1 : Level+1));
+}
+
 void
 RunLevel(void)
 {
@@ -22755,6 +22798,7 @@ RunLevel(void)
         // (latejoin.cpp).
         if (!QuitFlag && !ExitLevel)
             SW_NetService();
+        if (!QuitFlag && !ExitLevel) SW_CheckRound();
 
         //MONO_PRINT("Before DrawScreen");
         if (g_forceHeadless)

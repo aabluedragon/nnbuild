@@ -65,6 +65,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbloadui.h"
 #include "network.h"
 #include "nnbbots.h"
+#include "nnbround.h"
 #include "netargs.h"   // NNBuild: unified multiplayer flag help text
 #include "osdcmds.h"
 #include "replace.h"
@@ -1029,6 +1030,7 @@ void StartLevel(GAMEOPTIONS *pOpt)
         playerStart(i, 1);
         gChokeCounter[i] = 0;
     }
+    nnbround::reset();
     playerInitRoundCheck();
     if (carryLoadout)
     {
@@ -3111,6 +3113,7 @@ RESTART:
             OSD_DispatchQueued();
             NNBJS_RunFrame(gGameStarted && !gPaused && gInputMode != INPUT_MODE_1); // NNBuild: scripts' timers, events, player commands
             NNBJS_DispatchCommands();
+            netCheckRound();
 
             if (!gGameStarted)
                 ctrlGetInput();

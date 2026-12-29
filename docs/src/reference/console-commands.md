@@ -220,10 +220,10 @@ map "maps/User Arena.map" "packs/arena.pk3"
 changemap E2L1 base
 ```
 
-When the level is a map file, the host sends it to the players who do not have
-it, and the match goes on without a restart. Files that belong to the map go
-with it: a map hack file (`.mhk`), music and map art with the same name as the
-map. Players keep them in their `netcache` folder.
+Players [download missing map files](../multiplayer/playing-online.md#automatic-downloads)
+without restarting the match. The map can include a map hack (`.mhk`),
+music and map art with the same name. NNBuild stores the downloaded files
+in `netcache`.
 
 These commands are not available with shareware data.
 

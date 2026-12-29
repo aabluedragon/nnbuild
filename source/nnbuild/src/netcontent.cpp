@@ -7,7 +7,7 @@
 #include "grpscan.h"
 #include "oldnet.h"
 #include "nnbloadui.h"
-#include "nnbxfer.h"   // the file-transfer protocol every game shares
+#include "nnbdownload.h"
 #ifdef __EMSCRIPTEN__
 # include <emscripten.h>
 # include "nnbwebwait.h"
@@ -26,7 +26,6 @@ constexpr int fileSendWindow = 128;
 constexpr int contentProtocol = 1;
 constexpr int fileHeaderSize = NNB_XFER_OFFER_HEAD;
 constexpr int idleTimeout = 20000;
-constexpr char cacheDir[] = "netcache";
 
 enum ContentKind { Pack, UserMap, LooseFile };
 enum FileReply { NeedFile = NNB_XFER_NEED, HaveFile = NNB_XFER_HAVE, FileSaved = NNB_XFER_SAVED, FileRejected = NNB_XFER_REJECTED };
@@ -49,7 +48,7 @@ struct MapAsset
 
 struct IncomingFile
 {
-    nnb_xferin_t in = {};   // the bytes on their way (nnbxfer.h)
+    nnb_download_t download;
     ContentFile file;
 };
 
@@ -88,13 +87,11 @@ bool identifyFile(buildvfs_kfd handle, ContentFile &file)
 
 bool matchesFile(std::string const &path, ContentFile const &file) { return NNB_XferMatches(path.c_str(), file.size, file.crc); }
 
-std::string cacheDirectory(ContentFile const &file)
+std::string cacheDirectory(ContentFile const &file, bool create = false)
 {
-    char directory[64];
     auto const crc = file.bundleSize ? file.bundleCrc : file.crc;
     auto const size = file.bundleSize ? file.bundleSize : file.size;
-    Bsnprintf(directory, sizeof(directory), "%s/%08x-%d", cacheDir, crc, size);
-    return directory;
+    return NNB_CacheDirectory(crc, size, create);
 }
 
 std::string cachePath(ContentFile const &file)
@@ -102,16 +99,9 @@ std::string cachePath(ContentFile const &file)
     return cacheDirectory(file) + "/" + file.name;
 }
 
-// The cache folder of <file>, made if need be.
-void makeCacheDirectory(ContentFile const &file)
-{
-    buildvfs_mkdir(cacheDir, S_IRWXU);
-    buildvfs_mkdir(cacheDirectory(file).c_str(), S_IRWXU);
-}
-
 buildvfs_FILE openCacheFile(ContentFile const &file, std::string &temp)
 {
-    makeCacheDirectory(file);
+    cacheDirectory(file, true);
     // The temporary file is next to the destination, so a finished write is
     // published with one rename, also across server restarts.
     char name[BMAX_PATH];
@@ -354,7 +344,7 @@ void sendReply(int slot, uint32_t id, FileReply reply)
 
 void clearIncoming(void)
 {
-    NNB_XferInClear(&incoming.in);
+    incoming.download.clear();
     incoming = {};
 }
 
@@ -376,7 +366,7 @@ void receiveOffer(int slot, const char *packet, int length)
         return;
     clearIncoming();
 
-    nnb_xferoffer_t offer;
+    nnb_xferoffer_t offer{};
     bool const parsed = NNB_XferParseOffer(reinterpret_cast<const uint8_t *>(packet), length, &offer);
     nnb_reader_t r = NNB_ReaderAt(packet, length, 1);
     uint32_t const id = NNB_Get32(&r);      // [type][id 4]... (glue/nnbxfer.h)
@@ -429,8 +419,11 @@ void receiveOffer(int slot, const char *packet, int length)
         return;
     }
 
-    makeCacheDirectory(file);
-    if (!NNB_XferInBegin(&incoming.in, &offer, path.c_str(), timerGetTicks(), NNB_DownloadMeter))
+    cacheDirectory(file, true);
+    char const *game = FURY ? (G_FuryWithoutAftershock() ? "ionfury" : "ionfury_aftershock") :
+                       WW2GI ? "wwiigi" : NAM ? "nam" : SHAREWARE ? "duke3d_shareware" :
+                       g_scriptVersion == 13 ? "duke3d_registered" : "duke3d";
+    if (!incoming.download.begin(offer, path.c_str(), game))
     {
         LOG_F(ERROR, "Could not open the download cache for %s", file.name.c_str());
         clearIncoming();
@@ -439,26 +432,22 @@ void receiveOffer(int slot, const char *packet, int length)
     }
 
     incoming.file = std::move(file);
-    LOG_F(INFO, "Downloading %s (%d bytes, file %u of %u)",
-          incoming.file.name.c_str(), incoming.file.size, index, total);
-    Bsnprintf(g_lateJoinStatus, sizeof(g_lateJoinStatus), "Downloading %.30s (%u of %u)",
-              incoming.file.name.c_str(), index, total);
+    NNB_XferProgress(&incoming.download.in, g_lateJoinStatus, sizeof(g_lateJoinStatus), timerGetTicks());
     startwin_settitle(g_lateJoinStatus);
     g_lateJoinPercent = 0;
-    sendReply(slot, id, NeedFile);
 }
 
 void receiveChunk(int slot, char const *packet, int length)
 {
     nnb_reader_t r = NNB_ReaderAt(packet, length, 1);
     uint32_t const id = NNB_Get32(&r);      // [type][id 4]... (0 when short)
-    int const result = NNB_XferInChunk(&incoming.in, reinterpret_cast<const uint8_t *>(packet), length);
+    int const result = NNB_XferInChunk(&incoming.download.in, reinterpret_cast<const uint8_t *>(packet), length);
     if (result == -2 || result == 0)
     {
         if (result == 0)
         {
-            NNB_XferProgress(&incoming.in, g_lateJoinStatus, sizeof(g_lateJoinStatus), timerGetTicks());
-            g_lateJoinPercent = static_cast<int>(100LL * incoming.in.offset / incoming.file.size);
+            NNB_XferProgress(&incoming.download.in, g_lateJoinStatus, sizeof(g_lateJoinStatus), timerGetTicks());
+            g_lateJoinPercent = static_cast<int>(100LL * incoming.download.in.offset / incoming.file.size);
         }
         return;
     }
@@ -466,8 +455,8 @@ void receiveChunk(int slot, char const *packet, int length)
     bool const saved = result == 1;
     if (saved)
     {
-        rememberPack(incoming.file, incoming.in.path);
-        LOG_F(INFO, "Received %s (%d bytes)", incoming.file.name.c_str(), incoming.file.size);
+        rememberPack(incoming.file, incoming.download.in.path);
+        LOG_F(INFO, "Received %s from game server (%d bytes)", incoming.file.name.c_str(), incoming.file.size);
     }
     else
         LOG_F(ERROR, "Could not verify and save %s", incoming.file.name.c_str());
@@ -651,17 +640,55 @@ bool Net_StageUserMap(const char *path, std::string &staged)
     return true;
 }
 
+void Net_PollContent()
+{
+    auto &in = incoming.download.in;
+    if (!in.stream)
+        return;
+    if (quitevent || !mmulti_slotconnected(connecthead))
+    {
+        clearIncoming();
+        return;
+    }
+
+    bool const checking = in.catalogue;
+    uint32_t const id = in.id;
+    int const answer = incoming.download.poll();
+    if (!checking)
+        return; // Server chunks, not the repaint timer, reset the idle deadline.
+    lastContentProgress = timerGetTicks();
+    if (answer < 0 || answer == NeedFile)
+    {
+        int const percent = NNB_XferPercent(&in);
+        char status[sizeof(g_lateJoinStatus)];
+        if (NNB_XferProgress(&in, status, sizeof(status), lastContentProgress) && Bstrcmp(g_lateJoinStatus, status))
+        {
+            Bstrncpyz(g_lateJoinStatus, status, sizeof(g_lateJoinStatus));
+            startwin_settitle(g_lateJoinStatus);
+        }
+        g_lateJoinPercent = percent;
+    }
+    else
+    {
+        if (answer == HaveFile)
+            rememberPack(incoming.file, in.path);
+        clearIncoming();
+    }
+    if (answer >= 0)
+        sendReply(connecthead, id, static_cast<FileReply>(answer));
+}
+
 bool Net_HandleContentPacket(int slot, const char *packet, int length)
 {
     bool const host = myconnectindex == connecthead;
     switch (packet[0])
     {
         case PACKET_TYPE_FILE_HEADER:
-            if (!host)
+            if (!host && slot == connecthead)
                 receiveOffer(slot, packet, length);
             break;
         case PACKET_TYPE_FILE_CHUNK:
-            if (!host)
+            if (!host && slot == connecthead)
                 receiveChunk(slot, packet, length);
             break;
         case PACKET_TYPE_FILE_REPLY:
@@ -780,6 +807,7 @@ bool Net_BootstrapContent(void)
         handleevents();
         if (quitevent)
             break;
+        Net_PollContent();
         if ((length = mmulti_getpacket_sized(&slot, reinterpret_cast<unsigned char *>(packet), sizeof(packet))) > 0 &&
             slot == connecthead)
             Net_HandleContentPacket(slot, packet, length);
@@ -897,5 +925,5 @@ bool Net_SendLooseFile(const char *path)
 
 bool Net_FileProgress(char *out, size_t capacity)
 {
-    return NNB_XferProgress(&incoming.in, out, capacity, timerGetTicks());
+    return NNB_XferProgress(&incoming.download.in, out, capacity, timerGetTicks());
 }

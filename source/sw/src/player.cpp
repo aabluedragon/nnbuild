@@ -8036,7 +8036,7 @@ void MultiPlayLimits(void)
         }
     }
 
-    if (gNet.TimeLimit)
+    if (gNet.TimeLimit && gNet.TimeLimitClock > 0)
     {
         gNet.TimeLimitClock -= synctics;
 
@@ -8049,7 +8049,9 @@ void MultiPlayLimits(void)
             Done = TRUE;
     }
 
-    if (Done)
+    // A master/slave match advances once, from the host's main loop.
+    extern SWBOOL NetBroadcastMode;
+    if (Done && (!CommEnabled || NetBroadcastMode))
     {
         gNet.TimeLimitClock = gNet.TimeLimit;
 
