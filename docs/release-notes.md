@@ -8,6 +8,35 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Return to a match after minimizing the game or switching browser tabs.
+  Updated clients and hosts can skip thousands of missed inputs in one
+  message. Longer recoveries show progress and an estimated time remaining.
+  If the browser freezes the tab and drops the connection, the game tries
+  to rejoin when you return.
+- The match clock shows players and spectators how much time remains.
+  `--timelimit 10` and `--timelimit 10m` both mean ten minutes.
+  Combine either with `--fraglimit 20` to finish at the first limit
+  reached. Duke matches can declare a winner while another player joins.
+- In chat and the in-game console, use Ctrl+Left or Ctrl+Right to move
+  by word, hold Shift to select text, and copy, cut and paste with the
+  system clipboard. Paste takes the first line. Press Enter to submit it.
+- Duke's automap keeps its zoom online. HoloDuke and steroid trails use
+  your chosen skin. Wounded players no longer sound dead, and the jetpack
+  loop stops when its wearer dies or turns it off.
+- StrikerDM's railgun trails and LameDuke cannon explosions retain their
+  intended size online. Picking up a weapon shows its name once.
+- With full prediction, lethal explosions show debris immediately. Blood
+  props such as fire extinguishers stay destroyed while the client waits
+  for confirmation.
+- JavaScript and TypeScript mods now run in separate sandboxes with
+  private storage. Server operators should move administration scripts
+  to `--server-js` and grant only the access they need. See
+  [script permissions](https://nnb.nukemnet.com/modding/permissions.html).
+- Multiplayer still uses protocol 23. Update both the host and the client
+  for fast recovery and the match clock.
+
+## Also in 1.0.100
+
 - The Duke64 HUD stays in place when you join an online game, including
   when the BEB Deathmatch episode is loaded. You can also join a server
   running the previous version.
