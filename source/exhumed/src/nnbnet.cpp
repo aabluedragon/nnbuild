@@ -3633,7 +3633,7 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
         {
             handleevents();
             if (g_forceHeadless && ExNet_IsServer())
-                OSD_PollStdin();
+                OSD_PollStdin(true);
             ExNet_HostAdvertise();
             ExNet_ClientPunchAttempt();
             ExNet_CheckConnectError();

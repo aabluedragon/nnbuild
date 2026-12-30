@@ -778,7 +778,7 @@ void sdlayer_sethints()
 
 // Decide before logging and before any SDL, GTK or setup window can
 // open. The game parses these switches later for its network and sound.
-static void sdlayer_detectHeadless(int argc, char const *const *argv)
+static bool sdlayer_detectHeadless(int argc, char const *const *argv)
 {
     bool server = false, tool = false, stdioOwned = false, resume = false;
     for (int i = 1; i < argc; ++i)
@@ -795,13 +795,14 @@ static void sdlayer_detectHeadless(int argc, char const *const *argv)
         resume |= !Bstrcasecmp(a, "server-resume");
     }
     g_forceHeadless = server || tool;
+    bool const serverConsole = server && !tool && !stdioOwned;
 #ifdef _WIN32
-    if (server && !tool && !stdioOwned)
+    if (serverConsole)
         windowsSetupServerConsole(resume);
 #else
-    UNREFERENCED_PARAMETER(stdioOwned);
     UNREFERENCED_PARAMETER(resume);
 #endif
+    return serverConsole;
 }
 
 #ifdef _WIN32
@@ -840,8 +841,8 @@ int main(int argc, char *argv[])
     signal(SIGFPE, sighandler);
 #endif
 
-    sdlayer_detectHeadless(argc, argv);
-    engineSetupLogging(argc, argv);
+    bool const serverConsole = sdlayer_detectHeadless(argc, argv);
+    engineSetupLogging(argc, argv, serverConsole);
 
 #if SDL_VERSION_ATLEAST(2, 0, 8)
     if (EDUKE32_SDL_LINKED_PREREQ(linked, 2, 0, 8))

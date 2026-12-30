@@ -1825,6 +1825,7 @@ SWITCH switches[] = {
     { "zp", 126, kOptOnOff },
     { "headless", 84, 0 },   // NNBuild: windowless server (engine sets g_forceHeadless)
     { "dedicated", 84, 0 },
+    { "dd", 84, 0 },
     { "console", 84, 0 },
     { "noinstancechecking", 84, 0 }, // handled by Blood_app_main before parsing
     { "l", 4, 2 },           // NNBuild: -l / --level <level> or <episode> <level>

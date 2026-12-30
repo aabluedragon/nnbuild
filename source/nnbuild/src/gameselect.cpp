@@ -2077,7 +2077,7 @@ static char const **gs_filterArgv(int argc, char const * const * argv, int *outA
     }
     if (g_activeGame == GS_GAME_WORLDTOUR && !haveCon)
         gs_emitOptionValue(out, &n, "-x", "GAME.CON");
-    if (skipMenu && !forceMenu) out[n++] = "-nosetup";
+    if (g_forceHeadless || (skipMenu && !forceMenu)) out[n++] = "-nosetup";
     if (netArgStart >= 0)
     {
         out[n++] = "-net";

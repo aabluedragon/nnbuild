@@ -103,3 +103,19 @@ went through, 0 timeouts, 0 lines of lost sync.
 and the host out of step: spawns due at the same tick fired in a different
 order on a peer. With the host event queue kept in order, `DUKE_FILL=3000`
 gave 0 lines of lost sync.
+
+## Client-local HUD state
+
+```sh
+NNB_DUKE=/path/to/shareware python3 tests/duke/local-hud.py
+NNB_DUKE_FULL=/path/to/atomic python3 tests/duke/local-hud.py --atomic
+```
+
+The client joins a running server. A small CON script counts HUD frames
+in global, player and actor variables. Variables marked `GAMEVAR_NOMULTI`
+must advance on every frame across incoming states. Ordinary variables
+must still be restored. A second event ends a branch with an operand whose
+bits look like an opening brace. The compiler must keep the branch and
+locate the following HUD event correctly. This reproduces both Duke64
+problems without requiring the mod. Use `NNB_BIN` to select the client and
+`--host /path/to/nnbuild` to check against a compatible older server.

@@ -301,7 +301,7 @@ void windowsSetupServerConsole(bool resume)
         return;
 
     // The CRT has already initialized its FILEs without a console. Bind
-    // both representations: the logger uses stderr, OSD uses Win32 stdin.
+    // both representations: the logger uses stdio, OSD uses Win32 stdin.
     auto bindStream = [](DWORD id, FILE *stream, const char *device, const char *mode) {
         if (freopen(device, mode, stream))
         {

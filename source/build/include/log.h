@@ -27,7 +27,7 @@ enum loguru_verbosities_engine
 #define CB_ENGINE "engine"
 
 extern bool g_useLogCallback;
-void engineSetupLogging(int &argc, char **argv);
+void engineSetupLogging(int &argc, char **argv, bool serverConsole);
 void engineSetLogFile(const char* fn, loguru::Verbosity verbosity = LOG_ENGINE_MAX, loguru::FileMode mode = loguru::Truncate);
 void engineSetLogVerbosityCallback(const char* (*cb)(loguru::Verbosity));
 

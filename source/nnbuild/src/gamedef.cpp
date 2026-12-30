@@ -1979,7 +1979,7 @@ static int C_GetStructureIndexes(bool const labelsonly, hashtable_t const* const
     return labelNum;
 }
 
-static bool C_ParseCommand(bool loop = false);
+static bool C_ParseCommand(bool loop = false, intptr_t blockStart = -1);
 
 static bool C_CheckMalformedBranch(intptr_t lastScriptPtr)
 {
@@ -2206,7 +2206,7 @@ static void C_DefineMusic(int volumeNum, int levelNum, const char* fileName)
     check_filename_case(pMapInfo->musicfn);
 }
 
-static bool C_ParseCommand(bool loop /*= false*/)
+static bool C_ParseCommand(bool loop, intptr_t blockStart)
 {
     int i, j = 0, k = 0, tw;
 
@@ -3212,7 +3212,7 @@ DO_DEFSTATE:
                         C_GetNextKeyword();
                         g_numBraces++;
 
-                        C_ParseCommand(true);
+                        C_ParseCommand(true, g_scriptPtr - apScript);
                     }
                     else C_ParseCommand();
 
@@ -5124,16 +5124,19 @@ repeatcase:
                 }
                 g_numBraces++;
 
-                C_ParseCommand(true);
+                C_ParseCommand(true, g_scriptPtr - apScript);
                 continue;
 
             case CON_RIGHTBRACE:
                 g_numBraces--;
 
-                if ((g_scriptPtr[-2] & VM_IFELSE_MAGIC_BIT) &&
-                    ((g_scriptPtr[-2] & VM_INSTMASK) == CON_LEFTBRACE)) // rewrite "{ }" into "nullop"
+                // Only fold { } if nothing was emitted between the braces.
+                // The preceding word can be an operand, even a state address
+                // whose low bits look like '{'. Treating it as an opcode made
+                // event offsets depend on where each peer allocated its script.
+                // Keep an index since the script may grow while parsing.
+                if (blockStart >= 0 && g_scriptPtr - apScript == blockStart + 1)
                 {
-                    //            initprintf("%s:%d: rewriting empty braces '{ }' as 'nullop' from right\n",g_szScriptFileName,g_lineNumber);
                     g_scriptPtr[-2] = CON_NULLOP | LINE_NUMBER | VM_IFELSE_MAGIC_BIT;
                     g_scriptPtr -= 2;
 

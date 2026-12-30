@@ -5248,6 +5248,11 @@ void netPlayerQuit(int nPlayer)
     if (BL_DemoWatching())      // (what else becomes of the match, the demo says)
         return;
     LOG_F(INFO, "Blood net: player %d (%s) left the game. Players now: %d", nPlayer, gProfile[nPlayer].name, netPlayingCount());
+    // A dedicated host that waited for all slots must not turn into a
+    // single-player game and stop polling stdin when the last player leaves.
+    if (g_forceHeadless && gNetMode == NETWORK_SERVER && nPlayer != myconnectindex &&
+        gNetPlayers <= 1 && gPacketMode == PACKETMODE_1)
+        gNetLateJoin = true;
     // NNBuild: a host that lets players into a running match stays a host when
     // it is alone, and goes on with the level until somebody comes.
     if (gNetPlayers <= 1 && !(gNetMode == NETWORK_SERVER && gNetLateJoin && nPlayer != myconnectindex))

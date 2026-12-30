@@ -19924,6 +19924,10 @@ InitGame(int32_t argc, char const * const * argv)
         OrigCommPlayers = numplayers;
         CommEnabled = TRUE;
         gNet.MultiGameType = MULTI_GAME_COMMBAT;
+        // After the configured lobby wait, a dedicated host has no menu
+        // operator. Start the level and exchange everyone's player options.
+        if (g_forceHeadless && myconnectindex == connecthead)
+            AutoNet = TRUE;
 
 #if 0 //def NET_MODE_MASTER_SLAVE
         if (!NetModeOverride)

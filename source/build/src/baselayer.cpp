@@ -209,9 +209,19 @@ const char *engineVerbosityCallback(loguru::Verbosity verbosity)
 }
 
 bool g_useLogCallback = true;
+static bool serverConsoleOutput;
 
 void engineLogCallback(void *user_data, const loguru::Message &message)
 {
+    // Dedicated hosts can be driven by a pair of pipes. Forward normal
+    // output even when OSD_Printf has already written to the in-game log.
+    // Keep diagnostics on stderr and leave tools' stdout protocols alone.
+    if (serverConsoleOutput && message.verbosity >= loguru::Verbosity_INFO)
+    {
+        fprintf(stdout, "%s%s%s%s\n", message.preamble, message.indentation, message.prefix, message.message);
+        fflush(stdout);
+    }
+
     if (!g_useLogCallback)
         return;
 
@@ -238,8 +248,11 @@ void engineLogCallback(void *user_data, const loguru::Message &message)
     OSD_Puts(buf);
 }
 
-void engineSetupLogging(int &argc, char **argv)
+void engineSetupLogging(int &argc, char **argv, bool serverConsole)
 {
+    serverConsoleOutput = serverConsole;
+    if (serverConsoleOutput)
+        loguru::g_stderr_verbosity = loguru::Verbosity_WARNING;
     loguru::g_internal_verbosity = LOG_DEBUG;
     loguru::g_preamble_file   = false;
     //loguru::g_preamble_header = false;
@@ -265,7 +278,7 @@ void engineSetupLogging(int &argc, char **argv)
 
 void engineSetLogFile(const char* fn, loguru::Verbosity verbosity /*= LOG_ENGINE_MAX*/, loguru::FileMode mode /*= loguru::Truncate*/)
 {
-    loguru::g_stderr_verbosity = verbosity;
+    loguru::g_stderr_verbosity = serverConsoleOutput ? loguru::Verbosity_WARNING : verbosity;
     loguru::remove_callback(CB_ENGINE);
     loguru::add_callback(CB_ENGINE, engineLogCallback, nullptr, verbosity);
     loguru::add_file(fn, mode, verbosity);

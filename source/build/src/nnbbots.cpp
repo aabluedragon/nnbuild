@@ -84,6 +84,7 @@ bool prepare(Game game, int &argc, char const *const *&argv)
     leave();
     nnbround::options = {};
     bool explicitMode = false, dedicated = false;
+    bool requestHost = false, otherAction = false, startPolicy = false;
     int net = -1;
     bool server = false, client = false, nativeMode = false, monsters = false, respawn = false;
     bool modified = false;
@@ -146,6 +147,13 @@ bool prepare(Game game, int &argc, char const *const *&argv)
         if (option(arg, "server")) server = true;
         if (option(arg, "headless") || option(arg, "hl") || option(arg, "dedicated") ||
             option(arg, "dd") || option(arg, "console")) dedicated = true;
+        if (option(arg, "dedicated") || option(arg, "dd")) requestHost = true;
+        if (option(arg, "lobbylist") || option(arg, "ll") || option(arg, "masterserver") ||
+            option(arg, "content-probe") || option(arg, "mcp-stdio") || option(arg, "editor") ||
+            option(arg, "editor-mcp") || option(arg, "host")) otherAction = true;
+        if (option(arg, "startnow") || option(arg, "sn") || option(arg, "nowait") ||
+            option(arg, "latejoin") || option(arg, "lj") || option(arg, "wait") || option(arg, "w"))
+            startPolicy = true;
         if (option(arg, "client") || option(arg, "connect") || option(arg, "joinlobby") ||
             option(arg, "jl") || option(arg, "spectator") || option(arg, "playback") || option(arg, "pb"))
             client = true;
@@ -173,7 +181,12 @@ bool prepare(Game game, int &argc, char const *const *&argv)
         args.push_back(arg);
     }
 
-    if (!modified) return true;
+    // Without a network spec most games otherwise reach the single-player
+    // title screen with no window and no stdin pump. Redneck already hosts
+    // on --dedicated. Keep --headless tools and offline bot matches offline.
+    bool const defaultHost = requestHost && !otherAction && !client && !server && net < 0 &&
+                             !count && game != Redneck;
+    if (!modified && !defaultHost) return true;
     if (count && client)
     {
         fprintf(stderr, "--bots belongs on the host or in a local match.\n");
@@ -192,6 +205,8 @@ bool prepare(Game game, int &argc, char const *const *&argv)
     // socket. Other hosts retain their normal lobby, wait and slot settings.
     std::vector<char const *> extra;
     if (local) extra = { "-nosetup", "-nologo", "--startnow" };
+    if (defaultHost && !startPolicy)
+        extra.push_back(game == Exhumed ? "--latejoin" : "--startnow");
     if (explicitMode || (count && !nativeMode))
     {
         if (duke)
@@ -232,21 +247,23 @@ bool prepare(Game game, int &argc, char const *const *&argv)
         extra.push_back("-mp_dudes");
         extra.push_back(mode == Cooperative ? "1" : "0");
     }
-    if (local)
+    if (local || defaultHost)
     {
+        // Four playable slots plus the coordinator fits even shareware SW.
+        int const places = defaultHost ? 5 : count+1;
         if (game == Caleb || game == Redneck)
         {
             extra.push_back("-server");
             if (game == Caleb)
             {
-                Bsnprintf(slots, sizeof(slots), "%d", count+1);
+                Bsnprintf(slots, sizeof(slots), "%d", places);
                 extra.push_back(slots);
-                extra.push_back("-quick");
+                if (local) extra.push_back("-quick");
             }
         }
         else
         {
-            Bsnprintf(slots, sizeof(slots), "/n0:%d", count+1);
+            Bsnprintf(slots, sizeof(slots), "/n0:%d", places);
             extra.push_back("-net");
             extra.push_back(slots);
         }

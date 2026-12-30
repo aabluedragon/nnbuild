@@ -119,8 +119,9 @@ static void sw_showServerMessage(const char *text)
 {
     char line[256];
     Bsnprintf(line, sizeof(line), "Server: %s", text);
-    adduserquote(line);
-    LOG_F(INFO, "%s", line);
+    adduserquote(line); // Also writes to the dedicated console.
+    if (!g_forceHeadless)
+        LOG_F(INFO, "%s", line);
 }
 
 static void sw_sendChat(const char *text)

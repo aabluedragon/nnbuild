@@ -770,7 +770,10 @@ bool Net_ApplyServerLaunchLevel(void)
         ud.m_level_number = ud.level_number = level;
         ud.warp_on = 1;
     }
-    if (g_netStartNow && myconnectindex == connecthead)
+    // A dedicated host can wait for its slots without --startnow. Once
+    // they're filled nobody can start the match from the title menu.
+    if ((g_netStartNow || (g_netServerConsole && networkmode >= 0 && !ud.warp_on)) &&
+        myconnectindex == connecthead)
         ud.warp_on = 1;
     return true;
 }

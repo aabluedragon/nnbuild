@@ -877,6 +877,7 @@ void OSD_Init(void)
     osd->text.maxlines = OSDDEFAULTMAXLINES;  // overwritten later
     osd->text.useclipboard = 1;
     osd->draw.cols     = OSDDEFAULTCOLS;
+    osd->draw.highlight = ""; // The dedicated console can run before OSD_SetParameters.
     osd->log.maxerrors = OSDMAXERRORS;
 
     osd->history.maxlines = OSDMINHISTORYDEPTH;
@@ -1836,10 +1837,10 @@ int OSD_Printf(const char *f, ...)
 
     OSD_Puts(buf);
 
-    if (buf[len-1] == '\n')
+    if (len && buf[len-1] == '\n')
         buf[len-1] = 0;
 
-    bool const isError = !Bstrncmp(buf, osd->draw.errorfmt, osd->draw.errfmtlen);
+    bool const isError = osd->draw.errfmtlen && !Bstrncmp(buf, osd->draw.errorfmt, osd->draw.errfmtlen);
 
     EDUKE32_STATIC_ASSERT(loguru::Verbosity_ERROR == -2);
 
@@ -2024,28 +2025,39 @@ void OSD_WritePendingLines(void)
 
 
 #ifdef _WIN32
-// Use the Windows line editor (history, arrows, backspace and paste). A
-// ReadConsole can block until Enter, so only a reader waits for it. The
-// simulation thread owns command dispatch and never waits on the reader.
+// Console input can block until Enter. A launcher's pipe can also block,
+// and some redirected handles support ReadFile but not PeekNamedPipe.
+// Only the reader waits. The simulation thread owns command dispatch.
 static struct
 {
     HANDLE reader;
     char bytes[4096 + 2];
     DWORD size, next;
+    bool eof;
 } serverInput;
 
-static DWORD WINAPI OSD_ReadConsoleLine(void *input)
+static DWORD WINAPI OSD_ReadServerInput(void *input)
 {
-    static char const prompt[] = "NNBuild> ";
-    DWORD written;
-    WriteConsoleA(GetStdHandle(STD_OUTPUT_HANDLE), prompt, sizeof(prompt) - 1, &written, nullptr);
-    if (!ReadConsoleA(input, serverInput.bytes, sizeof(serverInput.bytes), &serverInput.size, nullptr))
+    DWORD mode;
+    if (GetConsoleMode(input, &mode))
+    {
+        // Use the Windows line editor (history, arrows, backspace and paste).
+        static char const prompt[] = "NNBuild> ";
+        DWORD written;
+        WriteConsoleA(GetStdHandle(STD_OUTPUT_HANDLE), prompt, sizeof(prompt) - 1, &written, nullptr);
+        if (!ReadConsoleA(input, serverInput.bytes, sizeof(serverInput.bytes), &serverInput.size, nullptr))
+            serverInput.size = 0;
+    }
+    else if (!ReadFile(input, serverInput.bytes, sizeof(serverInput.bytes), &serverInput.size, nullptr)
+             && GetLastError() != ERROR_MORE_DATA)
         serverInput.size = 0;
     return 0;
 }
 
 static bool OSD_ReadTerminalChar(HANDLE input, char &ch)
 {
+    if (serverInput.eof)
+        return false;
     if (serverInput.reader)
     {
         if (WaitForSingleObject(serverInput.reader, 0) != WAIT_OBJECT_0)
@@ -2053,13 +2065,20 @@ static bool OSD_ReadTerminalChar(HANDLE input, char &ch)
         CloseHandle(serverInput.reader);
         serverInput.reader = nullptr;
         serverInput.next = 0;
+        if (!serverInput.size)
+        {
+            // End of input is normal for unattended servers. Do not start
+            // a new thread every tick after the launcher closes its pipe.
+            serverInput.eof = true;
+            return false;
+        }
     }
     if (serverInput.next < serverInput.size)
     {
         ch = serverInput.bytes[serverInput.next++];
         return true;
     }
-    serverInput.reader = CreateThread(nullptr, 0, OSD_ReadConsoleLine, input, 0, nullptr);
+    serverInput.reader = CreateThread(nullptr, 0, OSD_ReadServerInput, input, 0, nullptr);
     return false;
 }
 #endif
@@ -2076,13 +2095,7 @@ static bool OSD_ReadConsoleChar(char &ch)
     if (input == nullptr || input == INVALID_HANDLE_VALUE)
         return false;
 
-    DWORD mode, count;
-    if (GetConsoleMode(input, &mode))
-        return OSD_ReadTerminalChar(input, ch);
-    if (GetFileType(input) == FILE_TYPE_PIPE &&
-        (!PeekNamedPipe(input, nullptr, 0, nullptr, &count, nullptr) || !count))
-        return false;
-    return ReadFile(input, &ch, 1, &count, nullptr) && count == 1;
+    return OSD_ReadTerminalChar(input, ch);
 #else
     struct pollfd pfd = { 0 /*stdin*/, POLLIN, 0 };
     return poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN) && read(0, &ch, 1) == 1;
@@ -2101,6 +2114,12 @@ static void OSD_StopServer(int sig)
     alarm(10);
 #endif
 }
+
+static int OSD_WaitingForMatch(osdcmdptr_t cmd)
+{
+    OSD_Printf("Waiting for players. %s is available when the match starts.\n", cmd->name);
+    return OSDCMD_OK;
+}
 #endif
 
 void OSD_PollStdin(bool waitingForPlayers)
@@ -2108,13 +2127,29 @@ void OSD_PollStdin(bool waitingForPlayers)
     if (g_nnbPollViewer)
         g_nnbPollViewer();
 #if !defined __EMSCRIPTEN__ && !defined GEKKO
-    static bool listening;
+    static bool listening, waiting;
     if (!listening)
     {
         signal(SIGINT, OSD_StopServer);
         signal(SIGTERM, OSD_StopServer);
-        LOG_F(INFO, "Server console ready. Type a command and press Enter. Try listsymbols, spectate or quit.");
+        if (waitingForPlayers)
+        {
+            // Some games don't install their player commands until after
+            // the initial handshake. Registration then replaces these hints.
+            for (char const *name : { "listplayers", "say", "tell", "sayto", "spectate" })
+                if (!osd || !osd_findexactsymbol(name))
+                    OSD_RegisterFunction(name, "Available when the match starts.", OSD_WaitingForMatch);
+            LOG_F(INFO, "Server console ready. Waiting for players. Type quit to stop the server.");
+        }
+        else
+            LOG_F(INFO, "Server console ready. Try listplayers, say, tell, spectate or quit.");
+        waiting = waitingForPlayers;
         listening = true;
+    }
+    if (waiting && !waitingForPlayers)
+    {
+        LOG_F(INFO, "Match started. Try listplayers, say, tell, spectate or quit.");
+        waiting = false;
     }
     if (serverStop)
     {

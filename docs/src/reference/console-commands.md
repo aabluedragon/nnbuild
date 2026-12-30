@@ -41,6 +41,7 @@ Multiplayer menu uses.
 | Command or setting | Who may run it | Purpose |
 | --- | --- | --- |
 | [`listplayers`](#listplayers) | Anyone in a network game | List the players. |
+| [`say`, `tell`, `sayto`](#server-messages) | Dedicated hosts in every game | Message everyone or one player. |
 | [`kick`](#kick) | Host | Remove a player. |
 | [`ban`](#ban) | Host | Remove a player and block their address. |
 | [`unban`](#unban) | Whoever keeps the ban list | Remove a ban. |
@@ -117,6 +118,19 @@ Players:
   0: Server  (this machine)  [host]
   1: Maya  192.0.2.44:23530
 ```
+
+### Server messages
+
+```text
+say <message>
+tell <slot or name> <message>
+sayto <slot or name> <message>
+```
+
+On a dedicated server, `say` broadcasts a message. `tell` and `sayto`
+send it only to the specified player. Use a slot from `listplayers` or
+the exact name, ignoring case. Quote names containing spaces. For examples
+and limits see [Send a message](../multiplayer/dedicated-server.md#send-a-message).
 
 ### `kick`
 

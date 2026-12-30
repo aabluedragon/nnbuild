@@ -996,6 +996,7 @@ nnbuild_game_objs := \
     screens.cpp \
     sector.cpp \
     serverlevel.cpp \
+    serverconsole.cpp \
     sounds.cpp \
     sync.cpp \
     utils.cpp \

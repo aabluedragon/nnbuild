@@ -853,10 +853,16 @@ static int Gv_ReadLive(int fil)
         gv_rowsSet = true;
     }
 
+    // A mod's NOMULTI variables belong to this client. For example, Duke64
+    // starts sliding its HUD into view on the first frame. A dedicated host
+    // never draws it and would restart that clock with every state. Consume
+    // the same columns for wire compatibility, including with older hosts.
+    // Our own prediction checkpoint still has to undo speculative writes.
+    auto const localMask = g_localPredictionCheckpoint ? 0u : (unsigned)GAMEVAR_NOMULTI;
     int32_t *buf = Gv_LiveBuf(g_gameVarCount);
     if (kdfread(buf, sizeof(int32_t), g_gameVarCount, fil) != g_gameVarCount) return 1;
     for (int i = 0; i < g_gameVarCount; i++)
-        if (!(aGameVars[i].flags & (GAMEVAR_USER_MASK | GAMEVAR_PTR_MASK)))
+        if (!(aGameVars[i].flags & (GAMEVAR_USER_MASK | GAMEVAR_PTR_MASK | localMask)))
             aGameVars[i].lValue = (intptr_t)(int32_t)B_LITTLE32(buf[i]);
 
     buf = Gv_LiveBuf((size_t)perPlayer * MAXPLAYERS);
@@ -864,7 +870,7 @@ static int Gv_ReadLive(int fil)
     for (int i = 0, k = 0; i < g_gameVarCount; i++)
         if (aGameVars[i].flags & GAMEVAR_PERPLAYER)
         {
-            if (aGameVars[i].pValues)
+            if (aGameVars[i].pValues && !(aGameVars[i].flags & localMask))
                 for (int p = 0; p < MAXPLAYERS; p++)
                     aGameVars[i].pValues[p] = (intptr_t)(int32_t)B_LITTLE32(buf[k * MAXPLAYERS + p]);
             k++;
@@ -886,7 +892,7 @@ static int Gv_ReadLive(int fil)
         {
             uint8_t const *const col = actors + (size_t)k * rows * sizeof(int32_t);
             intptr_t *const values = aGameVars[i].pValues;
-            if (values)
+            if (values && !(aGameVars[i].flags & localMask))
             {
                 for (int n = 0; n < gv_runCount; ++n)
                 {

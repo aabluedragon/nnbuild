@@ -1198,7 +1198,11 @@ for a player **in** the match (`g_dfStore`: state sync and the stream)
 leaves the scripts out and writes the variables as values only
 (`Gv_WriteLive` / `Gv_ReadLive`, gamevars.cpp: per-actor variables by the
 rows of the sprites in use, as 32-bit numbers, so a 32-bit player and a
-64-bit host agree). The reader keeps its own tables and refuses a state
+64-bit host agree). The reader consumes the columns for `GAMEVAR_NOMULTI`
+without replacing the client's values. A dedicated host never draws the HUD
+and cannot set a client's animation clocks. A local prediction checkpoint
+still restores those variables when rolling back speculative work.
+The reader keeps its own tables and refuses a state
 whose counts do not fit ("the host's state does not fit this game's script
 variables"). 83 MB became 20. A newcomer still gets the full saved game: it
 has nothing to keep.

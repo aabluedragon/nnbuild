@@ -45,6 +45,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "network.h"
 #include "nnbjs.h"
 #include "nnbnet.h"    // NNBuild: Powerslave multiplayer
+#include "mmulti.h"
 #include "netargs.h"  // NNBuild: unified multiplayer command-line flags
 #include "nnbbots.h"
 #include "input.h"
@@ -2821,6 +2822,16 @@ int Exhumed_app_main(int argc, char const* const* argv)
     // before InstallEngine() reads the ART, and before the title sequence -- a
     // networked launch skips straight to the level.
     ExNet_Connect(argc, argv, firstnet);
+
+    if (quitevent)
+    {
+        // The connection wait can be cancelled before the match exists.
+        // Do not fall through to a headless single-player title sequence.
+        mmulti_endhost();
+        mmulti_uninitmultiplayers();
+        engineUnInit();
+        return 0;
+    }
 
     if (ExNet_Enabled())
     {

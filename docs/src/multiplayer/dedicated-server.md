@@ -13,8 +13,19 @@ World Tour, NAM, NAPALM, World War II GI and Ion Fury). See
 
 ## What a dedicated server is
 
-Start NNBuild with `--headless` (short `-hl`) or `--dedicated` (short `-dd`).
-In the Duke Nukem 3D family the two options do the same thing:
+To open a Duke server using the game data in the current folder, run
+
+```sh
+nnbuild --game duke --dedicated
+```
+
+With no network arguments, `--dedicated` (short `-dd`) hosts on the default
+UDP port 23513. Duke, Shadow Warrior, Blood and PowerSlave use four playable
+places. Redneck Rampage uses its normal lobby. A local bot match stays
+offline unless you provide network arguments.
+
+With an explicit network configuration, the Duke Nukem 3D family accepts
+both `--dedicated` and `--headless` (short `-hl`).
 
 - **The server is headless.** Headless means it has no game window, no graphics and
   no sound, and it does not look for game controllers. It skips the intro. It needs only a
@@ -28,7 +39,7 @@ In the Duke Nukem 3D family the two options do the same thing:
   accept eight players and eight [spectators](playing-online.md#watch-a-live-match).
   Spectators never hold up a level change or a ready check.
 
-A dedicated server has nobody at the keyboard, so always give it:
+To customize the server and start immediately, give it
 
 - `--startnow`, so that the match starts by itself and players can join at any
   time,
@@ -53,9 +64,16 @@ terminal and use that terminal. You do not need to press the in-game
 console key. Wait for `Server console ready`. Player chat, join and leave
 messages, and command results appear in the terminal.
 
-If a launcher supplies a pipe for standard input, send commands through
-that pipe. A Windows service runs outside the signed-in desktop. For
-unattended hosts, see [Control through MCP](#control-through-mcp).
+When the server is waiting for players you can already run `echo`, `help`
+or `quit`. The player list and messaging commands become available once
+the match starts. The server does not queue private messages for future
+players.
+
+If a launcher supplies a pipe for standard input, send one command per
+line through that pipe. Read standard output for live events and replies.
+Warnings and errors go to standard error. A Windows service runs outside
+the signed-in desktop. For unattended hosts, see
+[Control through MCP](#control-through-mcp).
 
 Type a command in the server's terminal and press Enter. The answer is printed
 in the same terminal and written to the log.
@@ -70,7 +88,27 @@ Players:
 In the terminal each line of the answer also carries the log's usual prefix,
 which is left out here.
 
-A line you type can be up to 4096 characters long. The commands are described
+### Send a message
+
+Every dedicated game accepts these commands without a server script.
+
+```text
+listplayers
+say Next map in one minute
+tell 1 Please check your microphone
+tell "Player Two" Welcome back
+```
+
+`say` sends the message to everyone. `tell` (also called `sayto`) sends it
+to one connected player. Use the slot from a fresh `listplayers` result or
+the full player name. Capitalization does not matter. Put quotes around
+names with spaces. Use the slot for a numeric name or if two names match.
+The host cannot be a recipient. An unknown or ambiguous name sends nothing.
+
+Messages can be up to 160 bytes. The server logs commands, including private
+messages, so keep secrets out of chat.
+
+A command line can be up to 4096 bytes long. The commands are described
 in [Administering a server](server-admin.md).
 
 ### Watch the match from the server

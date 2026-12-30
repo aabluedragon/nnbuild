@@ -73,6 +73,7 @@ extern "C" {
 #include "quickjs-debugger.h"
 }
 #include "nnbjs.h"
+#include "serverconsole.h"
 #include "nnbround.h"
 #include "editorproject.h"
 #include "sjson.h"
@@ -2468,6 +2469,7 @@ void NNBJS_Init(void)
 {
     if (s_ctx || s_initTried) return;
     s_initTried = 1;
+    NNB_RegisterServerConsole();
     nnbjs_scan_autojs();
     if (s_scriptCount == 0)
         return;

@@ -454,6 +454,50 @@ static int sv_readPortableScript(int fil)
     return ok ? 0 : 1;
 }
 
+// Older compilers could drop an entire else block when its last operand
+// looked like a brace (e.g. a Duke64 state address). A full join installs
+// the host's script, but the event entry points come from our compiler.
+// Recognize the missing block by its exact jump span and check every event
+// against the host's opcode and source line before moving any entry point.
+static void sv_fixLegacyEventOffsets(intptr_t const *local, int localSize)
+{
+    int const missing = localSize - g_scriptSize;
+    if (!local || missing < 4)
+        return;
+
+    int start = 0;
+    while (start < g_scriptSize && (bitmap_test(bitptr, start) || local[start] == apScript[start]))
+        ++start;
+    int const end = start + missing;
+    if (start == g_scriptSize || VM_DECODE_INST(local[start]) != CON_ELSE ||
+        local[start + 1] != (intptr_t)(local + end) || VM_DECODE_INST(local[start + 2]) != CON_LEFTBRACE ||
+        VM_DECODE_INST(local[end - 1]) != CON_RIGHTBRACE || local[end] != apScript[start])
+        return;
+
+    for (auto entry : apScriptEvents)
+    {
+        if (!entry)
+            continue;
+        if (entry < 0 || entry >= localSize || (entry >= start && entry < end))
+            return;
+        auto const index = entry < start ? entry : entry - missing;
+        if (bitmap_test(bitptr, index) || local[entry] != apScript[index])
+            return;
+    }
+
+    for (auto &entry : apScriptEvents)
+        if (entry >= end)
+            entry -= missing;
+    // Future portable saves also use compiler indices to find switch ends.
+    for (int i = 0; i < g_numScriptByteOffsetSlots; ++i)
+    {
+        int32_t &slot = g_scriptByteOffsetSlots[i];
+        if (slot >= start)
+            slot = slot < end ? -1 : slot - missing;
+    }
+    LOG_F(INFO, "Matched CON event offsets to the older host's script.");
+}
+
 void G_ResetWorldInterpolations(void)
 {
     g_interpolationCnt = 0;
@@ -767,18 +811,24 @@ int32_t G_LoadPlayer(int32_t spot, bool keepInterpolation)
     }
     else
     {
+    int const localSize = g_scriptSize;
     if (kdfread(&g_scriptSize,sizeof(g_scriptSize),1,fil) != 1) goto corrupt;
-    if (!g_scriptSize) goto corrupt;
+    if (g_scriptSize <= 0) goto corrupt;
     scriptptrs = (char*)Xcalloc(1,g_scriptSize * sizeof(scriptptrs));
     Xfree(bitptr);
     bitptr = (uint8_t*)Xcalloc(1,(((g_scriptSize+7)>>3)+1) * sizeof(uint8_t));
     if (kdfread(&bitptr[0],sizeof(uint8_t),(g_scriptSize+7)>>3,fil) != ((g_scriptSize+7)>>3)) goto corrupt;
-    if (apScript != NULL)
+    auto *const localScript = lateJoinSnapshot && localSize > g_scriptSize ? apScript : nullptr;
+    if (!localScript)
         Xfree(apScript);
     apScript = (intptr_t*)Xcalloc(1,g_scriptSize * sizeof(intptr_t));
     if (lateJoinSnapshot)
     {
-        if (sv_readPortableScript(fil) || sv_fixPortableTiles()) goto corrupt;
+        bool const badScript = sv_readPortableScript(fil) || sv_fixPortableTiles();
+        if (!badScript && localScript)
+            sv_fixLegacyEventOffsets(localScript, localSize);
+        Xfree(localScript);
+        if (badScript) goto corrupt;
     }
     else
     {

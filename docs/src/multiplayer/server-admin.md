@@ -41,6 +41,20 @@ Players:
   2: PIGCOP99  [2001:db8::77]:23530
 ```
 
+## Message players from a dedicated server
+
+Run `listplayers` first to check the current slot numbers. Use `say` for a
+server announcement. Use `tell` or `sayto` for a single recipient.
+
+```text
+say We are changing levels soon
+tell 2 Thanks for the report
+tell "Duke Fan" You can rejoin now
+```
+
+Give the full name or a slot number. If the name is missing or ambiguous,
+nobody receives the message. See [Send a message](dedicated-server.md#send-a-message).
+
 ## Remove a player
 
 ### kick
@@ -516,6 +530,8 @@ the server changes to, becomes a demo of its own. See
 | Command | Purpose |
 | --- | --- |
 | `listplayers` | Show slots, names and addresses |
+| `say <message>` | Send a server announcement to everyone |
+| `tell <slot or name> <message>`, `sayto` | Message one player from the dedicated console |
 | `kick <name or slot>` | Remove a player |
 | `ban <name, slot or IPv4 address>` | Remove a player and ban the address |
 | `unban <IPv4 address or name>` | Take entries off the ban list |
