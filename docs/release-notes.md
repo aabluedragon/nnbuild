@@ -8,6 +8,15 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Starting a local Duke match with bots no longer sends connection dots
+  across the screen. The FPS display shows the lag meter only when a
+  remote peer is connected, and limits its width during a stall.
+- Cosmic Duel in the Duke64 BEB Deathmatch episode plays its music again,
+  including when you switch back to it from another map. The MIDI player
+  now skips three legacy controller markers in the original file.
+
+## Also in 1.0.101
+
 - Return to a match after minimizing the game or switching browser tabs.
   Updated clients and hosts can skip thousands of missed inputs in one
   message. Longer recoveries show progress and an estimated time remaining.
