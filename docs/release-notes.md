@@ -8,6 +8,19 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- The Duke64 HUD stays in place when you join an online game, including
+  when the BEB Deathmatch episode is loaded. You can also join a server
+  running the previous version.
+- Dedicated servers show events and player chat in the terminal and accept
+  commands on standard input, including while waiting for players. Run
+  `nnbuild --game duke --dedicated` to host a four-player game on UDP port
+  23513. On Windows, launching a dedicated server opens a console if needed.
+- Use `listplayers` to see player slots, `say Hello everyone` to broadcast
+  or `tell 1 Welcome` to message just one player. You can also use a name
+  in quotes, as in `tell "Player Two" Welcome`. The alias `sayto` works too.
+
+## Also in 1.0.99
+
 - Respawn markers stay in place as the train moves and turns in Duke
   Nukem 3D's Rabid Transit. The client now accounts for the train's motion
   when it hands a predicted sprite back to the server.
