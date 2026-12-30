@@ -14,6 +14,7 @@
 # if SDL_VERSION_ATLEAST(2, 0, 18)
 #  define NNB_HELP_WINDOW
 #  include "imgui.h"
+#  include "imgui_internal.h"
 #  include "imgui_impl_sdl2.h"
 #  if defined EDUKE32_OSX
 #   include "osxbits.h"
@@ -241,12 +242,19 @@ int score(Option const &o, std::string const &query)
         }
         else
         {
-            bool const name = !pos || spellings[pos-1] == ' ';
-            char const after = spellings[pos + part.size()];
-            if (!name || (after && after != ' ' && after != ',' && after != '<' && after != '['))
-                rank += 2;
-            else if (pos)
-                rank += 1;
+            // The first occurrence of "-v" in "--volume <number> -v" is
+            // only a substring. Check each occurrence for a complete name
+            // so Enter opens the alias before partial matches like --version.
+            int best = 2;
+            for (auto p = pos; p != std::string::npos; p = spellings.find(part, p + 1))
+            {
+                if (p && spellings[p-1] != ' ') continue;
+                char const after = spellings[p + part.size()];
+                if (after && after != ' ' && after != ',' && after != '<' && after != '[') continue;
+                best = p ? 1 : 0;
+                break;
+            }
+            rank += best;
         }
         if (end == std::string::npos) break;
         at = end;
@@ -664,9 +672,17 @@ bool runGuide(SDL_Window *window, SDL_Renderer *renderer)
         }
         if (!running) break;
         if (redraw) --redraw;
-        ImGui_ImplSDL2_NewFrame();
-        ImGui::NewFrame();
-        running = guide.frame();
+        // ImGui spreads quick presses and releases over multiple frames.
+        // Process the entire input batch before presenting or going idle,
+        // including Enter immediately after typing a long option.
+        for (;;)
+        {
+            ImGui_ImplSDL2_NewFrame();
+            ImGui::NewFrame();
+            running = guide.frame();
+            if (!running || ImGui::GetCurrentContext()->InputEventsQueue.empty()) break;
+            ImGui::EndFrame();
+        }
         ImGui::Render();
         if (!(ok = render(renderer))) break;
     }
