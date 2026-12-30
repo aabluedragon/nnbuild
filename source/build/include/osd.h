@@ -10,6 +10,7 @@
 #include "collections.h"
 #include "mutex.h"
 #include "vfs.h"
+#include "nnblineedit.h"
 
 typedef struct
 {
@@ -120,14 +121,10 @@ typedef struct
 } osdstr_t;
 
 // command prompt editing
-typedef struct
+struct osdedit_t : nnb_line_t
 {
-    char *buf;  // [OSDEDITLENGTH+1]; // editing buffer
-    char *tmp;  // [OSDEDITLENGTH+1]; // editing buffer temporary workspace
-
-    int16_t len, pos;  // length of characters and position of cursor in buffer
-    int16_t start, end;
-} osdedit_t;
+    char *tmp;  // tab completion workspace
+};
 
 // main text buffer
 typedef struct
@@ -285,7 +282,14 @@ void OSD_CaptureKey(uint8_t scanCode);
 int OSD_HandleScanCode(uint8_t scanCode, int keyDown);
 int OSD_HandleChar(char ch);
 void OSD_HandleWheel(void);
-void OSD_HandleClipboard(char* const text);
+// The game owns the chat buffer and its send/cancel rules. The console
+// takes precedence when opened on top of a message in progress.
+void OSD_BeginChat(char *buffer, int capacity, bool (*active)());
+int OSD_ChatResult(); // -1 cancel, 0 editing, 1 submit
+void OSD_DrawChat(int y, bool team = false);
+nnb_line_t *OSD_ActiveLine();
+bool OSD_EditKey(uint8_t scanCode, bool ctrl, bool shift);
+void OSD_HandleClipboard(char const *text);
 
 // handles the readjustment when screen resolution changes
 void OSD_ResizeDisplay(int w,int h);

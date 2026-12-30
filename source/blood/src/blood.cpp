@@ -3087,6 +3087,14 @@ RESTART:
             if (gQuitRequest && !gQuitGame)
                 netBroadcastMyLogoff(gQuitRequest == 2);
         }
+#ifdef __EMSCRIPTEN__
+        // Chrome stops scheduling animation frames for a hidden tab.
+        // gameHandleEvents normally pumps ENet only on drawn frames.
+        // Drain the socket on background wakes too, before the state
+        // service below, without drawing or synthesizing player input.
+        if (!bDraw && gNetMode == NETWORK_CLIENT)
+            netGetPackets();
+#endif
         if (bDraw)
         {
             if (gameHandleEvents() && quitevent)

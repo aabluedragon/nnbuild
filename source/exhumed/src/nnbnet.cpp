@@ -61,6 +61,7 @@
 #include "nnbstate.h"     // NNBuild: the state of the match for a newcomer, one container for every game
 #include "nnbpacket.h"    // NNBuild: writing and reading the bytes of a message (every game)
 #include "nnbasync.h"     // NNBuild: async netplay, the host never waits (every game)
+#include "nnbresume.h"
 #include "nnbtickinput.h"
 #include "nnbpredict.h"   // NNBuild: easing a correction of the predicted view (every game)
 #include "nnbcontact.h"
@@ -118,6 +119,7 @@ enum
     EXNET_PT_RESYNC_ASK,    // state sync, player -> host: [why 1][tick 4][base tick 4] (glue/nnbresync.h)
     EXNET_PT_RESYNC_PIECE,  // state sync, host -> player: [id 1][piece 2][pieces 2][bytes 2][data], a piece of the state
     EXNET_PT_RESYNC_DONE,   // state sync, player -> host: [tick 4][at 4][ok 1]
+    EXNET_PT_INPUT_RESUME,  // player -> host: input gap after a suspension
 };
 
 // How far ahead of the simulated tick a machine publishes its own input.  This
@@ -402,7 +404,6 @@ static nnb_filerecv_t s_recv;
 // a single bit of determinism.
 static int  s_chatOpen;
 static char s_chatBuf[72];
-static int  s_chatLen;
 
 static int ExNet_OSDCmd_Say(osdcmdptr_t parm);   // defined with the rest of the chat code
 static int ExNet_OSDCmd_Name(osdcmdptr_t parm);  // (with it)
@@ -1937,6 +1938,12 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             break;
         }
 
+        case EXNET_PT_INPUT_RESUME:
+            if (s_async && ExNet_IsServer() && ExNet_SlotActive(from) && from != myconnectindex &&
+                (!s_gone[from] || from == ExNet_AdmitSlot()) &&
+                NNB_AsyncAcceptResume(s_asyncIn[from], s_asyncBase[from], (int32_t)s_tickEnd, s_streamHost.epoch, r))
+                NNB_SilenceHeard(&s_heard, from, timerGetTicks());
+            break;
         case EXNET_PT_INPUT:
         {
             uint32_t const tick = NNB_Get32(&r);
@@ -4608,7 +4615,7 @@ static void ExNet_ResyncService(void)
         ExResyncPlayer game;
         // (A key of the stream comes in the pieces of a state sync message:
         // it is taken out of them first.)
-        NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, now);
+        NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, now, NNB_CatchUpKey);
         NNB_ResyncPlayerRun(&s_resyncPlayer, game, now);
         NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now,
                              nnb_streampass_t::poll, &s_sync, &NNB_Zp().effects);
@@ -4832,21 +4839,23 @@ void ExNet_PublishAsyncInputs(void)
             uint32_t const end = s_freeze.on ? min(s_levelTick, (uint32_t)s_freeze.tick) : s_levelTick;
             uint32_t const received = min(s_tickEnd, end);
             int const lead = NNB_AsyncInitialLead(mmulti_slotjoinrtt(connecthead), EXNET_TICKS_A_SECOND);
-            NNB_AsyncCatchUp(&s_asyncOwed, EXNET_OWED_N, s_sendTick, (int32_t)s_netTick, (int32_t)received,
-                             EXNET_RINGMASK + 1,
-                             [](int32_t t) -> PlayerInput & {
-                                 // PowerSlave predicts from a separate local ring. As for a
-                                 // regular sample, copy a confirmed input if it arrived
-                                 // first, and put future neutral inputs in that same ring.
-                                 auto &mine = s_mine[t & EXNET_RINGMASK];
-                                 if ((uint32_t)t < s_tickEnd)
-                                     mine = s_ring[myconnectindex][t & EXNET_RINGMASK];
-                                 return mine;
-                             },
-                             [](int32_t tick, PlayerInput &in) {
-                                 in.nItem = -1;
-                                 ExNet_SendClientInput(tick, in);
-                             }, ExNet_Owed{}, (int)min((uint32_t)lead, end - received));
+            NNB_AsyncPlayerCatchUp(&s_asyncOwed, EXNET_OWED_N, s_sendTick, (int32_t)s_netTick, (int32_t)received,
+                                   EXNET_RINGMASK + 1,
+                                   [](int32_t t) -> PlayerInput & {
+                                       // PowerSlave predicts from a separate local ring. As for a
+                                       // regular sample, copy a confirmed input if it arrived
+                                       // first, and put future neutral inputs in that same ring.
+                                       auto &mine = s_mine[t & EXNET_RINGMASK];
+                                       if ((uint32_t)t < s_tickEnd)
+                                           mine = s_ring[myconnectindex][t & EXNET_RINGMASK];
+                                       return mine;
+                                   },
+                                   [](int32_t tick, PlayerInput &in) {
+                                       in.nItem = -1;
+                                       ExNet_SendClientInput(tick, in);
+                                   }, ExNet_Owed{}, (int)min((uint32_t)lead, end - received),
+                                   s_asyncClock, { NNB_StreamResumeEpoch(&s_streamPlayer), EXNET_PT_INPUT_RESUME,
+                                                   [](uint8_t *msg, int len) { ExNet_SendDirect(connecthead, msg, len); } });
             if (s_sendTick >= end)
                 return;
         }
@@ -5403,7 +5412,6 @@ int ExNet_ChatActive(void) { return s_chatOpen; }
 static void ExNet_ChatClose(void)
 {
     s_chatOpen = 0;
-    s_chatLen  = 0;
     s_chatBuf[0] = 0;
     KB_FlushKeyboardQueue();
     KB_ClearKeysDown();
@@ -5432,7 +5440,7 @@ void ExNet_ChatSendText(const char *text)
 
 static void ExNet_ChatSend(void)
 {
-    if (s_chatLen > 0 && !ExNet_ScriptChatCommand(s_chatBuf))
+    if (*s_chatBuf && !ExNet_ScriptChatCommand(s_chatBuf))
         ExNet_ChatSendText(s_chatBuf);
     ExNet_ChatClose();
 }
@@ -5528,8 +5536,8 @@ void ExNet_ChatUpdate(void)
             CONTROL_ClearButton(gamefunc_SendMessage);
             KB_FlushKeyboardQueue();
             s_chatOpen = 1;
-            s_chatLen  = 0;
             s_chatBuf[0] = 0;
+            OSD_BeginChat(s_chatBuf, sizeof(s_chatBuf), [] { return s_enabled && s_chatOpen; });
             // Suppress the gameplay binds while typing, so "walk forward" and
             // "open the menu" don't fire on the letters being entered.
             CONTROL_BindsEnabled = 0;
@@ -5537,28 +5545,9 @@ void ExNet_ChatUpdate(void)
         return;
     }
 
-    while (KB_KeyWaiting())
-    {
-        char const ch = KB_GetCh();
-
-        if (ch == 0)                    // extended key: swallow the scancode too
-        {
-            KB_GetCh();
-            continue;
-        }
-        if (ch == asc_Enter)     { ExNet_ChatSend();  return; }
-        if (ch == asc_Escape)    { ExNet_ChatClose(); return; }
-        if (ch == asc_BackSpace)
-        {
-            if (s_chatLen > 0) s_chatBuf[--s_chatLen] = 0;
-            continue;
-        }
-        if (ch >= 32 && ch < 127 && s_chatLen < (int)sizeof(s_chatBuf) - 1)
-        {
-            s_chatBuf[s_chatLen++] = ch;
-            s_chatBuf[s_chatLen] = 0;
-        }
-    }
+    int const result = OSD_ChatResult();
+    if (result > 0) ExNet_ChatSend();
+    if (result < 0) ExNet_ChatClose();
 }
 
 void ExNet_ChatDraw(void)
@@ -5569,9 +5558,8 @@ void ExNet_ChatDraw(void)
     int row = NetMessageFirstRow();
     if (s_chatOpen)
     {
-        char line[sizeof(s_chatBuf) + 8];
-        Bsnprintf(line, sizeof(line), "SAY: %s_", s_chatBuf);
-        row = PrintHudLines(row, line, 12);
+        OSD_DrawChat(2 + row * 9 * ydim / 200);
+        row += 2;
     }
     char progress[96];
     if (NNB_XferProgress(&s_recv.download.in, progress, sizeof(progress), timerGetTicks()))

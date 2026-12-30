@@ -46,7 +46,8 @@ typedef struct
     int16_t handle;
     uint16_t dist;
 
-    int16_t detached;
+    uint8_t detached;
+    int8_t jetpackPlayer; // -1 unless this is a player's start/idle sample
     int16_t last_sect;
     int16_t ambientTag;  // Loop emitter's lotag, -1 for random ambience.
     vec3_t last_pos;

@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbskin.h"
 #include "nnbspawn.h"
 #include "nnbtickinput.h"
+#include "nnbzeroping.h"
 #include "matchdemo.h"
 #include "runlist.h"
 #include "exhumed.h"
@@ -2527,9 +2528,12 @@ void FuncPlayer(int a, int nDamage, int nRun)
 
                 if (nMessage == 0xA0000)
                 {
+                    NNB_AheadDestroyed(nPlayerSprite, nSprite2);
                     for (int i = 122; i <= 131; i++)
                     {
-                        BuildCreatureChunk(nPlayerSprite, seq_GetSeqPicnum(kSeqJoe, i, 0));
+                        int const chunk = BuildCreatureChunk(nPlayerSprite, seq_GetSeqPicnum(kSeqJoe, i, 0));
+                        if (chunk >= 0)
+                            NNB_AheadCause(chunk & 0xffff, nPlayerSprite);
                     }
 
                     StartDeathSeq(nPlayer, 1);

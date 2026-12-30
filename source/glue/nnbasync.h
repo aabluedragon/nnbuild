@@ -33,6 +33,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <type_traits>
+#include "nnbpacket.h"
 #include "nnbstreamtiming.h"
 
 enum
@@ -43,6 +44,7 @@ enum
     NNB_ASYNC_NOREPORT = -128,   // the lead byte when no input came since the last report
     NNB_ASYNC_NOLEAD = 0x7fffffff,
     NNB_ASYNC_EARLY_REPORT = 8,  // an extra report this many ticks into a count
+    NNB_ASYNC_RESUME_TICKS = 32, // a long gap, beyond the host's held controls and a normal input batch
 };
 
 // Whether the host's tick <tick> (counted from the start of the count: a
@@ -295,6 +297,49 @@ static inline void NNB_AsyncBaseReset(nnb_asyncbase_t *b)
         value = 0;
 }
 
+// A suspended client may have thousands of unmade inputs, even after it
+// loaded the current world. Acknowledge [first,end) on the same ordered
+// channel as its real inputs. No world state, slot or future tick comes
+// from the client. Keep both ends' last real input for the delta codec.
+struct nnb_asyncresume_t
+{
+    int epoch = -1; // only enabled by a verified key from a supporting host
+    uint8_t type = 0;
+    void (*send)(uint8_t *, int) = nullptr;
+
+    void sendRange(int32_t first, int32_t end) const
+    {
+        uint8_t packet[10];
+        auto w = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&w, type);
+        NNB_Put8(&w, epoch);
+        NNB_Put32(&w, first);
+        NNB_Put32(&w, end);
+        send(packet, w.len);
+    }
+};
+
+// The host has already chosen the input of every tick in the range.
+// Only advance this sender's numbering. Never run ticks or modify a
+// confirmed row, even when the range is much larger than the input ring.
+static inline bool NNB_AsyncAcceptResume(nnb_asyncin_t &in, nnb_asyncbase_t &base, int32_t hostEnd,
+                                         int epoch, nnb_reader_t r)
+{
+    int const count = NNB_Get8(&r);
+    int32_t const first = (int32_t)NNB_Get32(&r), end = (int32_t)NNB_Get32(&r);
+    if (!r.ok || r.pos != r.len || count != epoch || first < 0 || first != in.next ||
+        (int64_t)end - first < NNB_ASYNC_RESUME_TICKS || end > hostEnd)
+        return false;
+    in.next = end;
+    in.minlead = NNB_ASYNC_NOLEAD;
+    in.lastlead = 0;
+    in.missing = NNB_ASYNC_HOLD_TICKS;
+    NNB_AsyncBaseReset(&base);
+    if (getenv("NNB_ASYNCLOG"))
+        fprintf(stderr, "Async input: accepted resume from %d to %d (host %d)\n", first, end, hostEnd);
+    return true;
+}
+
 // Only samples received from the player establish a steady turn. A repeated
 // stand-in never supplies evidence for the next one.
 template <typename Row, typename Acc>
@@ -472,6 +517,7 @@ typedef struct
     uint32_t sampled[2];            // running local turn, modulo 2^32
     uint32_t heldFire, newFire;     // trigger buttons of the actual local controls
     bool haveAim, starting;        // initial lead can span several bounded input batches
+    bool recovering;               // ignore lead reports about pre-suspension inputs
     nnb_movebudget_t walk;
 } nnb_asyncowed_t;
 
@@ -639,7 +685,7 @@ static inline void NNB_AsyncCaptureAim(nnb_poseaim_t &pose, nnb_asyncowed_t cons
 // receive that tick and another to return our first input can cost more
 // than a hundred stand-ins while the periodic clock reports settle. Fill
 // just the initial gap with neutral rows. Never synthesize a pressed key,
-// mouse delta or movement, or adjust an established input clock this way.
+// mouse delta or movement. Also used to restart a suspended input clock.
 static inline int NNB_AsyncInitialLead(int rttMs, int ticksPerSecond)
 {
     if (rttMs < 0 || ticksPerSecond <= 0 || rttMs >= 500)
@@ -651,27 +697,64 @@ static inline int NNB_AsyncInitialLead(int rttMs, int ticksPerSecond)
 }
 
 // A snapshot can pass ticks for which this client never sampled an input
-// (e.g. while rebuilding its renderer). The host counts one input per packet.
-// Account for those ticks in order, preserving the movement the host already
-// used and sending no buttons or turns. A stand-in's turn can itself be
-// paying off a real mouse delta, and echoing it pays that turn twice.
+// (e.g. while rebuilding its renderer). Hosts normally count one input
+// per packet. Account for confirmed ticks in order or, after suspension,
+// as a single range. A stand-in's turn can itself be paying off a real
+// mouse delta, and echoing it pays that turn twice.
 // The same can happen before the first snapshot arrives. In a long join
 // or after a suspension the host may already have sent a full catch-up
 // window. Waiting for simulation to advance first deadlocks the two
 // clocks at that distance, since the tick loop waits for local inputs.
 // Only use queued rows while they all fit in the ring. Leave ordinary
 // short bursts alone so the input sampler can still split a held turn.
+// Return true while re-establishing the input clock. Ignore stale lead
+// reports for that period, including the last batch sent to an older host.
 template <typename Counter, typename Read, typename Send, typename Acc>
-static inline void NNB_AsyncCatchUp(nnb_asyncowed_t *owed, int channels, Counter &next,
+static inline bool NNB_AsyncCatchUp(nnb_asyncowed_t *owed, int channels, Counter &next,
                                     int32_t simulated, int32_t received, int ringSize,
-                                    Read read, Send send, Acc acc, int initialLead = 0)
+                                    Read read, Send send, Acc acc, int initialLead = 0,
+                                    nnb_asyncresume_t link = {})
 {
-    int32_t const start = (int32_t)next;
+    int32_t start = (int32_t)next;
     int64_t const backlog = (int64_t)received - start;
+    bool const recovering = owed->recovering || (owed->haveAim && backlog >= NNB_ASYNC_RESUME_TICKS);
+    // Let the game take a verified state first. Advancing the local
+    // input counter through a wrapped ring would let it simulate stale
+    // rows. Never speculate a range from wall time or an unverified key.
+    bool const atLiveTick = (int64_t)received - simulated <= NNB_STREAM_JUMP_TICKS;
+    if (recovering && atLiveTick && backlog >= NNB_ASYNC_RESUME_TICKS && link.epoch >= 0 && link.send)
+    {
+        link.sendRange(start, received);
+        // PowerSlave keeps its confirmed and predicted rows separately.
+        // Copy just the unplayed tail, bounded by the snapshot distance.
+        for (int32_t t = simulated; t < received; ++t)
+            (void)read(t);
+        // Stand-ins are now final. Do not subtract their movement a
+        // second time on the first live input, even after ring wrap.
+        // The pose cache measures turns relative to this running total.
+        // Resetting it within one ring of an existing pose adds a turn
+        // in the opposite direction when that pose is extended.
+        auto const horizontal = owed->sampled[0], vertical = owed->sampled[1];
+        NNB_AsyncOwedReset(owed);
+        owed->sampled[0] = horizontal;
+        owed->sampled[1] = vertical;
+        owed->haveAim = true;
+        if (getenv("NNB_ASYNCLOG"))
+            fprintf(stderr, "Async input: resumed from %d to %d (simulated %d)\n", start, received, simulated);
+        next = start = received;
+    }
+    // Rebuild the measured lead even after a shorter snapshot jump.
+    // Otherwise an input made from the newest tick is already late by
+    // the time it reaches the host, until the next lead report arrives.
+    if (atLiveTick && (recovering || (owed->haveAim && backlog >= NNB_STREAM_JUMP_TICKS)))
+        owed->starting = true;
     bool const joining = (!owed->haveAim || owed->starting) && start > 0 && received > 0 && initialLead > 0;
     owed->starting = joining;
     int32_t const target = (joining || backlog >= NNB_STREAM_JUMP_TICKS) && backlog <= ringSize ? received : simulated;
-    for (int i = 0; i < 16 && (int32_t)next < target && (int32_t)next < received; ++i)
+    // Older hosts count one input per packet. Bound the work and the
+    // reliable queue, but drain more than 16 per tick after a long pause.
+    int const batch = recovering && atLiveTick && link.epoch < 0 ? 64 : 16;
+    for (int i = 0; i < batch && (int32_t)next < target && (int32_t)next < received; ++i)
     {
         auto &row = read((int32_t)next);
         using Row = typename std::remove_reference<decltype(row)>::type;
@@ -685,7 +768,7 @@ static inline void NNB_AsyncCatchUp(nnb_asyncowed_t *owed, int channels, Counter
     }
     if (joining && (int32_t)next >= received)
     {
-        while ((int64_t)next - start < 16 && (int64_t)next - received < initialLead &&
+        while ((int64_t)next - start < batch && (int64_t)next - received < initialLead &&
                (int64_t)next - simulated < ringSize / 2 && next < INT32_MAX)
         {
             auto &row = read((int32_t)next);
@@ -705,6 +788,8 @@ static inline void NNB_AsyncCatchUp(nnb_asyncowed_t *owed, int channels, Counter
     if ((int32_t)next != start && getenv("NNB_ASYNCLOG"))
         fprintf(stderr, "Async input: accounted for ticks %d through %d (simulated %d, received %d)\n",
                 (int)start, (int)next - 1, (int)simulated, (int)received);
+    owed->recovering = recovering && ((int32_t)next < received || owed->starting);
+    return recovering;
 }
 
 #endif

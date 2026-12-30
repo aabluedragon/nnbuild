@@ -821,6 +821,54 @@ static void Gv_WriteLive(FILE *fil)
     }
 }
 
+// StrikerDM creates these parameters in the actor's first tick. An actor
+// introduced by a snapshot skips that tick locally. Keep its authored scale
+// parameters, but never import the host's render clock (zero on dedicated
+// servers) or restart the player's other NOMULTI variables.
+static struct
+{
+    int clock, flags, start, lifetime, from, to;
+
+    void bind()
+    {
+        auto find = [](char const *name, unsigned flags) {
+            int const i = hash_find(&h_gamevars, name);
+            unsigned const mask = GAMEVAR_USER_MASK | GAMEVAR_PTR_MASK | GAMEVAR_NOMULTI;
+            if ((unsigned)i >= (unsigned)g_gameVarCount || (aGameVars[i].flags & mask) != flags)
+                return -1;
+            return (flags & GAMEVAR_PERACTOR) && !aGameVars[i].pValues ? -1 : i;
+        };
+        unsigned const local = GAMEVAR_PERACTOR | GAMEVAR_NOMULTI;
+        clock = find("ANIMATE_CLOCK", GAMEVAR_NOMULTI);
+        flags = find("ANIMATE_FLAGS", GAMEVAR_PERACTOR);
+        start = find("ANIMATE_STARTCLOCK", local);
+        lifetime = find("ANIMATE_LIFETIME", local);
+        from = find("ANIMATE_STARTSIZE", local);
+        to = find("ANIMATE_ENDSIZE", local);
+        if (flags < 0 || start < 0 || lifetime < 0 || from < 0 || to < 0)
+            clock = -1;
+    }
+
+    bool spawnParameter(int i) const { return clock >= 0 && (i == lifetime || i == from || i == to); }
+} gv_fx = { -1, -1, -1, -1, -1, -1 };
+
+Gv_EffectClock::Gv_EffectClock(int i, int ratio)
+{
+    // Scale-only effects (including the rail trail and plasma impact)
+    // start at actor count zero. Use the same tick and interpolation as
+    // the displayed sprite, even after a stall, replay or slot reuse.
+    constexpr int scaleOnly = 2;  // ANIMATE_FLAG_SCALE
+    if (gv_fx.clock < 0 || ud.multimode < 2 || (unsigned)i >= MAXSPRITES ||
+        aGameVars[gv_fx.flags].pValues[i] != scaleOnly || aGameVars[gv_fx.lifetime].pValues[i] <= 0)
+        return;
+    int const count = actor[i].t_data[0];
+    uint32_t const elapsed = count > 0
+        ? uint32_t(count - 1) * TICSPERFRAME + mulscale16(TICSPERFRAME, clamp(ratio, 0, 65536)) : 0;
+    start = &aGameVars[gv_fx.start].pValues[i];
+    saved = *start;
+    *start = (int32_t)(uint32_t(aGameVars[gv_fx.clock].lValue) - elapsed);
+}
+
 // 1: the state does not fit this program's variables (another script, or a
 // state that is damaged).
 static int Gv_ReadLive(int fil)
@@ -892,7 +940,7 @@ static int Gv_ReadLive(int fil)
         {
             uint8_t const *const col = actors + (size_t)k * rows * sizeof(int32_t);
             intptr_t *const values = aGameVars[i].pValues;
-            if (values && !(aGameVars[i].flags & localMask))
+            if (values && (!(aGameVars[i].flags & localMask) || gv_fx.spawnParameter(i)))
             {
                 for (int n = 0; n < gv_runCount; ++n)
                 {
@@ -2471,6 +2519,7 @@ void Gv_InitWeaponPointers(void)
 
 void Gv_RefreshPointers(void)
 {
+    gv_fx.bind();
     aGameVars[Gv_GetVarIndex("LEVEL")].lValue = (intptr_t)&ud.level_number;
     aGameVars[Gv_GetVarIndex("VOLUME")].lValue = (intptr_t)&ud.volume_number;
 

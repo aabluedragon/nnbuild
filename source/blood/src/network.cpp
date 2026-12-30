@@ -57,6 +57,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbstate.h"        // NNBuild: the state of the match for a newcomer, one container for every game
 #include "nnbresync.h"       // NNBuild: state sync, the host's state repairs a player's in place (every game)
 #include "nnbstream.h"       // NNBuild: the state stream, the host's state goes to every player all the time (every game)
+#include "nnbresume.h"
 #include "nnbrewindstate.h"
 #include "nnbsimloops.h"     // NNBuild: the loops the game logic has on, in the state
 extern int g_nnbStateRate;   // mmulti.cpp: --staterate (glue/netargs.h)
@@ -420,6 +421,7 @@ enum {
     kNetPktResyncAsk   = 236,   // player -> host: send me the state of the match. [why 1][tick 4][base tick 4]
     kNetPktResyncState = 237,   // host -> that player: a piece of it. [id 1][piece 2][pieces 2][bytes 2][data]
     kNetPktResyncDone  = 238,   // player -> host: what became of it. [tick 4][at 4][ok 1]
+    kNetPktInputResume = 235,   // player -> host: input gap after a suspension
 };
 
 // Why the host turned a connection away (the number that comes with the disconnect).
@@ -1295,6 +1297,10 @@ void netGetPackets(void)
             netGetChecksums(nPlayer, &r);
             break;
         }
+        case kNetPktInputResume:
+            if (netAsync() && myconnectindex == connecthead && nPlayer != myconnectindex)
+                NNB_AsyncAcceptResume(s_asyncIn[nPlayer], s_asyncBase[nPlayer], gNetFifoMasterTail, s_streamHost.epoch, r);
+            break;
         case 1: // From slave
         {
             if (netAsync() && myconnectindex == connecthead)
@@ -1571,7 +1577,9 @@ void netGetPackets(void)
             {
                 uint8_t reply[NNB_ECHO_ROOM];
                 int const n = NNB_PingSkinReply(&s_scorePing, (const uint8_t *)packet, nSize, nPlayer, myconnectindex, reply);
-                if (n > 6) // ENet already measures the round trip.
+                // Echo the probe even without a skin change. A hidden tab
+                // can poll ENet while there are no frames to sample input.
+                if (n > 0)
                     netSendPacket(connecthead, (char *)reply, n);
             }
             break;
@@ -2366,13 +2374,15 @@ void netGetInput(GINPUT const &sample, int rows)
     // this tick (our clock fell behind the host's), they stay.
     bool const asyncPlayer = netAsync() && myconnectindex != connecthead;
     if (asyncPlayer)
-        NNB_AsyncCatchUp(&s_asyncOwed, NNB_ASYNC_OWED_N, gNetFifoHead[myconnectindex], gNetFifoTail,
-                         gNetFifoHead[connecthead], 256,
-                         [](int32_t t) -> GINPUT & { return gFifoInput[t & 255][myconnectindex]; },
-                         [](int32_t tick, GINPUT const &in) {
-                             s_walkAim.record(tick, in.q16turn);
-                             netSendClientInput(in);
-                         }, netOwed{}, NNB_AsyncInitialLead(gNetENetPeer ? (int)gNetENetPeer->joinRoundTripTime : -1, kTicsPerSec));
+        NNB_AsyncPlayerCatchUp(&s_asyncOwed, NNB_ASYNC_OWED_N, gNetFifoHead[myconnectindex], gNetFifoTail,
+                               gNetFifoHead[connecthead], 256,
+                               [](int32_t t) -> GINPUT & { return gFifoInput[t & 255][myconnectindex]; },
+                               [](int32_t tick, GINPUT const &in) {
+                                   s_walkAim.record(tick, in.q16turn);
+                                   netSendClientInput(in);
+                               }, netOwed{}, NNB_AsyncInitialLead(gNetENetPeer ? (int)gNetENetPeer->joinRoundTripTime : -1, kTicsPerSec),
+                               s_asyncClock, { NNB_StreamResumeEpoch(&s_streamPlayer), kNetPktInputResume,
+                                               [](uint8_t *msg, int len) { netSendPacket(connecthead, (char *)msg, len); } });
     GINPUT made;
     GINPUT &input = asyncPlayer && gNetFifoHead[myconnectindex] < gNetFifoHead[connecthead] ? made
                     : gFifoInput[gNetFifoHead[myconnectindex]&255][myconnectindex];
@@ -3537,9 +3547,9 @@ bool netLateJoinClient(void)
 //
 // A player takes a state where it runs its ticks, right before the tick the
 // state is of (netStreamTick), or goes back to it and runs the ticks since
-// again, at once and silently. Never between two rounds of ticks: this game
-// runs its ticks only when it makes an input, and a state taken in between
-// would be drawn before the ticks that belong after it were run.
+// again, at once and silently. A rewind must wait for that loop so it
+// cannot be drawn before replay. A suspended renderer can still advance
+// to a newer confirmed tick in the poll pass (netResyncUpdate).
 //
 // The host sends a tick's inputs one round before it runs the tick (its
 // buffer, gNetLag), so its state of a tick leaves some milliseconds after
@@ -4195,10 +4205,15 @@ void netResyncUpdate(void)
             return;
         BlResyncPlayer game;
         // A key of the stream comes in the same pieces as a state: it is
-        // taken out first. (The stream's states are taken in the tick loop,
-        // netStreamTick, not here: see the notes above.)
-        NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, nNow);
+        // taken out first.
+        NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, nNow, NNB_CatchUpKey);
         NNB_ResyncPlayerRun(&s_resyncPlayer, game, nNow);
+        // A hidden window may not publish input for minutes. Keep up
+        // with confirmed states without asking for repeated repairs.
+        // The poll pass never rewinds. Leave normal play to netStreamTick.
+        if (game.hostEnd() - game.tick() >= NNB_STREAM_JUMP_TICKS)
+            NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, nNow,
+                                 nnb_streampass_t::poll, &gBloodSync, &NNB_Zp().effects);
         gBloodSync.streamMask = s_streamPlayer.key.have ? 1u << connecthead : 0;
         if (s_resyncStraySounds && !NNB_ResyncPlayerQuiet(&s_resyncPlayer))
         {

@@ -36,6 +36,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "nnbflight.h"
 #include "panel.h"
 #include "game.h"
+#include "osd.h"
 #include "nnboverhead.h"
 #include "latejoin.h"
 #include "demo.h"
@@ -1865,42 +1866,19 @@ void DrawCheckKeys(PLAYERp pp)
     ScreenCaptureKeys();
 }
 
-#if 0
 void DrawMessageInput(void)
 {
-    short w,h;
-    short c;
-
-    // Used to make cursor fade in and out
-    c = 4-(sintable[(totalclock<<4)&2047]>>11);
-
-    if (MessageInputMode)
+    if (!MessageInputMode) return;
+    if (OSD_ActiveLine())
+        OSD_DrawChat(ydim * 72 / 100);
+    else
     {
-        MNU_MeasureString(MessageInputString, &w, &h);
-
-        MNU_DrawString(TEXT_XCENTER(w), MESSAGE_LINE, MessageInputString,1,ROTATE_SPRITE_SCREEN_CLIP);
-        rotatesprite((TEXT_XCENTER(w)+w+7)<<16,(MESSAGE_LINE+3)<<16,64<<9,0,COINCURSOR+((totalclock>>3)%7),c,0,
-                     (ROTATE_SPRITE_SCREEN_CLIP),0,0,xdim-1,ydim-1);
-    }
-}
-#else
-void DrawMessageInput(void)
-{
-    short w,h;
-    short c;
-
-    // Used to make cursor fade in and out
-    c = 4-(sintable[((int32_t) totalclock<<4)&2047]>>11);
-
-    if (MessageInputMode)
-    {
+        // Team recipient prompt.
+        short w, h;
         MNU_MeasureSmallString(MessageInputString, &w, &h);
-
-        minigametext(TEXT_XCENTER(w), MESSAGE_LINE, MessageInputString,ROTATE_SPRITE_SCREEN_CLIP);
-        rotatesprite((TEXT_XCENTER(w)+w+2)<<16,(MESSAGE_LINE+1)<<16,20000,0,COINCURSOR+(((int32_t) totalclock>>3)%7),c,0,ROTATE_SPRITE_SCREEN_CLIP,0,0,xdim-1,ydim-1);
+        minigametext(TEXT_XCENTER(w), MESSAGE_LINE, MessageInputString, ROTATE_SPRITE_SCREEN_CLIP);
     }
 }
-#endif
 
 void DrawConInput(void)
 {

@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //-------------------------------------------------------------------------
 
 #include "duke3d.h"
+#include "osd.h"
 #include <vector>
 #include <deque>
 #include "game.h"
@@ -37,6 +38,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbpacket.h"       // NNBuild: writing and reading the bytes of a message (every game)
 #include "premap.h"
 #include "nnbloadui.h"
+#include "nnbresume.h"
 #include "savegame.h"
 #include "input.h"
 #include "renderlayer.h"  // idle()
@@ -1880,6 +1882,8 @@ static nnb_asyncbase_t s_asyncBase[NNB_MAX_SLOTS];   // what each tick's stand-i
 static nnb_asyncclock_t s_asyncClock;
 // Player: its turning and walking the match has yet to use (glue/nnbasync.h).
 static nnb_asyncowed_t s_asyncOwed;
+static nnb_streamhost_t s_streamHost;
+static nnb_streamplayer_t s_streamPlayer;
 // What a late input carries (glue/nnbasync.h): turning, looking, walking.
 struct Net_Owed
 {
@@ -2864,11 +2868,13 @@ void Net_GetInput(int rows)
     }
 
     if (Net_AsyncPlayer() && g_movesPerPacket == 1)
-        NNB_AsyncCatchUp(&s_asyncOwed, NNB_ASYNC_OWED_N, g_player[myconnectindex].movefifoend, movefifoplc,
-                         g_player[connecthead].movefifoend, MOVEFIFOSIZ,
-                         [](int32_t t) -> input_t & { return inputfifo[t & (MOVEFIFOSIZ - 1)][myconnectindex]; },
-                         [](int32_t, input_t const &in) { Net_SendClientInput(&in); }, Net_Owed{},
-                         NNB_AsyncInitialLead(g_netClientPeer ? (int)g_netClientPeer->joinRoundTripTime : -1, REALGAMETICSPERSEC));
+        NNB_AsyncPlayerCatchUp(&s_asyncOwed, NNB_ASYNC_OWED_N, g_player[myconnectindex].movefifoend, movefifoplc,
+                               g_player[connecthead].movefifoend, MOVEFIFOSIZ,
+                               [](int32_t t) -> input_t & { return inputfifo[t & (MOVEFIFOSIZ - 1)][myconnectindex]; },
+                               [](int32_t, input_t const &in) { Net_SendClientInput(&in); }, Net_Owed{},
+                               NNB_AsyncInitialLead(g_netClientPeer ? (int)g_netClientPeer->joinRoundTripTime : -1, REALGAMETICSPERSEC),
+                               s_asyncClock, { NNB_StreamResumeEpoch(&s_streamPlayer), PACKET_INPUT_RESUME,
+                                               [](uint8_t *msg, int len) { Net_SendPacket(connecthead, msg, len); } });
 
     if (RRRA && g_player[myconnectindex].ps->on_motorcycle)
         P_GetInputMotorcycle(myconnectindex);
@@ -3039,7 +3045,8 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
     // after this machine emptied its own. The sender's "ready" travels behind
     // it on the same ordered channel, so everything from a machine is dropped
     // from the moment this one is at a barrier until that "ready" is here.
-    if ((packbuf[0] == PACKET_TYPE_MASTER_TO_SLAVE || packbuf[0] == PACKET_TYPE_SLAVE_TO_MASTER)
+    if ((packbuf[0] == PACKET_TYPE_MASTER_TO_SLAVE || packbuf[0] == PACKET_TYPE_SLAVE_TO_MASTER ||
+         packbuf[0] == PACKET_INPUT_RESUME)
         && g_player[other].playerreadyflag < g_player[myconnectindex].playerreadyflag)
         return;
 
@@ -3150,6 +3157,12 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
 
         break;
     }
+    case PACKET_INPUT_RESUME:
+        if (g_netAsyncMode && g_movesPerPacket == 1 && myconnectindex == connecthead &&
+            other != myconnectindex && g_player[other].playerquitflag)
+            NNB_AsyncAcceptResume(s_asyncIn[other], s_asyncBase[other], movefifosendplc,
+                                  s_streamHost.epoch, NNB_ReaderAt(packbuf, packbufleng, 1));
+        break;
     case PACKET_TYPE_SLAVE_TO_MASTER:  //[1] (receive slave sync buffer)
     {
         // NNBuild: only the host takes these, and only from a player in the match.
@@ -4456,7 +4469,9 @@ void Net_ParseServerPacket(ENetEvent *event)
     {
         uint8_t reply[NNB_ECHO_ROOM + 1];
         int const n = NNB_PingSkinReply(&s_scorePing, pbuf, packbufleng, connecthead, myconnectindex, reply);
-        if (n > 6 && g_netClientPeer) // ENet already measures the round trip.
+        // A tab without animation frames still receives score probes.
+        // Echo them so the host can distinguish it from a lost player.
+        if (n > 0 && g_netClientPeer)
         {
             reply[n] = myconnectindex;
             enet_peer_send(g_netClientPeer, CHAN_GAMESTATE, enet_packet_create(reply, n + 1, ENET_PACKET_FLAG_RELIABLE));
@@ -4939,6 +4954,18 @@ void Net_ReceiveUserMapName(uint8_t *pbuf, int32_t packbufleng)
         ud.m_level_number = 0;
 }
 
+void Net_BeginMessage(void)
+{
+    KB_FlushKeyboardQueue();
+    CONTROL_ClearButton(gamefunc_SendMessage);
+    typebuf[0] = 0;
+    static_assert(TYPEBUFSIZE >= 121, "chat buffer");
+    OSD_BeginChat(typebuf, 121, [] {
+        return g_player[myconnectindex].ps &&
+            (g_player[myconnectindex].ps->gm & (MODE_TYPE|MODE_SENDTOWHOM)) == MODE_TYPE;
+    });
+}
+
 void Net_SendMessage(void)
 {
 
@@ -5060,18 +5087,8 @@ void Net_SendMessage(void)
     }
     else
     {
-#define MAXCHATLENGTH 120
-        EDUKE32_STATIC_ASSERT(MAXCHATLENGTH < TYPEBUFSIZE);
-        int32_t const hitstate = I_EnterText(typebuf, MAXCHATLENGTH, 0);
-
-        int32_t const y = ud.screen_size > 1 ? (200-58)<<16 : (200-35)<<16;
-
-        int32_t const width = mpgametextsize(typebuf, TEXT_LITERALESCAPE).x;
-        int32_t const fullwidth = width + mpgametextsize("_", 0).x + textsc(1<<16);
-        int32_t const text_x = fullwidth >= (320<<16) ? (320<<16) - fullwidth : mpgametext_x;
-        mpgametext(text_x, y, typebuf, 1, 2|8|16|ROTATESPRITE_FULL16, 0, TEXT_YCENTER|TEXT_LITERALESCAPE);
-        if ((timerGetTicks() / 400) % 2 == 0)
-            mpgametext(text_x + width + textsc(1<<16), y, "_", 1, 2|8|16|ROTATESPRITE_FULL16, 0, TEXT_YCENTER);
+        int const hitstate = OSD_ChatResult();
+        if (!hitstate) OSD_DrawChat(ydim * (ud.screen_size > 1 ? 72 : 87) / 100);
 
         if (hitstate == 1)
         {
@@ -6991,10 +7008,6 @@ static nnb_resynchost_t   s_resyncHost[NNB_MAX_SLOTS];
 static nnb_resyncplayer_t s_resyncPlayer;
 static bool               s_resyncSilenced;   // player: ticks are being run again, and nothing of them is heard or said
 static bool               s_resyncGaveUp;     // player: the host's state was of no use three times in a row
-// The state stream (glue/nnbstream.h; see "The state stream" further down):
-// the host's side and a player's.
-static nnb_streamhost_t   s_streamHost;
-static nnb_streamplayer_t s_streamPlayer;
 static void Net_StreamFloor(int32_t tick) { NNB_StreamPlayerFloor(&s_streamPlayer, tick); }
 // The state stream waits for a newcomer's own input (glue/nnbstream.h,
 // NNB_StreamHostNewcomer).
@@ -8031,7 +8044,7 @@ void Net_ResyncService(void)
         // sync's message comes in, and tells state sync whether the host's
         // states come by themselves (then it asks for nothing).
         RrResyncPlayer game;
-        NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, now);
+        NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, now, NNB_CatchUpKey);
         NNB_ResyncPlayerRun(&s_resyncPlayer, game, now);
         NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now,
                              nnb_streampass_t::poll, &g_rrSync, &NNB_Zp().effects);

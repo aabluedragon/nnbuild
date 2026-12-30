@@ -124,6 +124,16 @@ void Gv_DumpValues(void);
 void Gv_ResetSystemDefaults(void);
 void Gv_InitWeaponPointers(void);
 void Gv_RefreshPointers(void);
+
+// Give a script's display event the birth time of the effect being drawn.
+// Neither the simulation nor a second view inherits the temporary value.
+struct Gv_EffectClock
+{
+    Gv_EffectClock(int spriteNum, int smoothratio);
+    ~Gv_EffectClock() { if (start) *start = saved; }
+    intptr_t *start = nullptr;
+    intptr_t saved;
+};
 void Gv_Init(void);
 void Gv_WriteSave(FILE* fil, bool lateJoinSnapshot = false);
 int Gv_ReadSave(int fil, bool lateJoinSnapshot = false);

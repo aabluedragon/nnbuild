@@ -38,6 +38,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "loadsave.h"
 #include "menu.h"
 #include "messages.h"
+#include "osd.h"
 #include "nnbhudtext.h"
 #include "network.h"
 #include "player.h"
@@ -596,10 +597,17 @@ void CGameMessageMgr::SortMessagesByTime(messageStruct** messages, int count) {
     }
 }
 
+void CPlayerMsg::Begin(bool team)
+{
+    Clear();
+    gInputMode = INPUT_MODE_2;
+    bTeamMessage = team;
+    OSD_BeginChat(text, sizeof(text), [] { return gInputMode == INPUT_MODE_2; });
+}
+
 void CPlayerMsg::Clear(void)
 {
     text[0] = 0;
-    at0 = 0;
     bTeamMessage = 0;
 }
 
@@ -611,40 +619,12 @@ void CPlayerMsg::Term(void)
 
 void CPlayerMsg::Draw(void)
 {
-    char buffer[44];
-    strcpy(buffer, text);
-    if ((int)totalclock & 16)
-        strcat(buffer, "_");
-    int x = gViewX0S-xoffset;
-    int y = gViewY0S;
-    if (gGameOptions.nGameType == kGameTypeTeams && (VanillaMode() || !gTeamsScoreStyle))
-        y += 14;
-    const int nPal = bTeamMessage && gColorMsg && (gGameOptions.nGameType == kGameTypeTeams) ? playerColorPalMessage(gPlayer[myconnectindex].teamId) : 0;
-    DrawHudMessage(0, gFont[0].ySize, buffer, x+1, y+1, -128, nPal);
+    OSD_DrawChat(ydim * 72 / 100, bTeamMessage);
 }
 
-bool CPlayerMsg::AddChar(char ch)
+void CPlayerMsg::Set(const char *pzString)
 {
-    if (at0 < 40)
-    {
-        text[at0++] = ch;
-        text[at0] = 0;
-        return true;
-    }
-    return false;
-}
-
-void CPlayerMsg::DelChar(void)
-{
-    if (at0 > 0)
-        text[--at0] = 0;
-}
-
-void CPlayerMsg::Set(const char * pzString)
-{
-    strncpy(text, pzString, 40);
-    at0 = ClipHigh(strlen(pzString), 40);
-    text[at0] = 0;
+    Bstrncpyz(text, pzString, sizeof(text));
 }
 
 void CPlayerMsg::Send(void)
@@ -677,59 +657,27 @@ void CPlayerMsg::Send(void)
 
 void CPlayerMsg::ProcessKeys(void)
 {
-    int key = keyGetScan();
-    char ch;
-    if (key != 0)
+    int const result = OSD_ChatResult();
+    if (result)
     {
-        bool UNUSED(alt) = keystatus[sc_LeftAlt] || keystatus[sc_RightAlt];
-        bool ctrl = keystatus[sc_LeftControl] || keystatus[sc_RightControl];
-        bool shift = keystatus[sc_LeftShift] || keystatus[sc_RightShift];
-        switch (key)
-        {
-        case sc_Escape:
+        if (result < 0 || (gGameOptions.nGameType == kGameTypeSinglePlayer && gCheatMgr.Check(text)))
             Term();
-            break;
-        case sc_F1:
-        case sc_F2:
-        case sc_F3:
-        case sc_F4:
-        case sc_F5:
-        case sc_F6:
-        case sc_F7:
-        case sc_F8:
-        case sc_F9:
-        case sc_F10:
-            CONTROL_ClearButton(gamefunc_See_Chase_View);
-            Set(CommbatMacro[key-sc_F1]);
+        else
             Send();
-            keystatus[key] = 0;
-            break;
-        case sc_BackSpace:
-            if (ctrl)
-                Clear();
-            else
-                DelChar();
-            break;
-        case sc_Enter:
-        case sc_kpad_Enter:
-            if ((gGameOptions.nGameType == kGameTypeSinglePlayer) && gCheatMgr.Check(text))
-                Term();
-            else
-                Send();
-            keyFlushScans();
-            KB_ClearKeysDown();
-            break;
-        default:
-            if (key < 128)
-            {
-                ch =  shift ? g_keyAsciiTableShift[key] : g_keyAsciiTable[key];
-                if (ch)
-                    AddChar(ch);
-            }
-            break;
-        }
-        sub_5A944(key);
+        keyFlushScans();
+        KB_ClearKeysDown();
+        return;
     }
+
+    int const key = keyGetScan();
+    if (key >= sc_F1 && key <= sc_F10)
+    {
+        CONTROL_ClearButton(gamefunc_See_Chase_View);
+        Set(CommbatMacro[key-sc_F1]);
+        Send();
+        keystatus[key] = 0;
+    }
+    if (key) sub_5A944(key);
 }
 
 bool CPlayerMsg::IsWhitespaceOnly(const char * const pzString)

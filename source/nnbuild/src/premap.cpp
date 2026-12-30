@@ -1697,7 +1697,7 @@ void G_MakeNewGamePreparations(int vn, int ln, int sk)
     for (ALL_PLAYERS(j))
     {
         DukePlayer_t *p = g_player[j].ps;
-        p->zoom = 768;
+        p->zoom = PLAYER_MAP_ZOOM;
         if (!(Gametypes[ud.m_coop].flags & GAMETYPE_COOP)) // If gametype isn't coop
         {
             // [JM] Maybe do a P_ResetWeapons here instead?

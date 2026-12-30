@@ -28,6 +28,59 @@ static inline bool NNB_StreamCatchingUp(int32_t tick, int32_t hostEnd, int32_t l
     return NNB_StreamCatchingUp(tick, hostEnd) && (int64_t)localEnd - tick - jitter >= NNB_STREAM_JUMP_TICKS / 2;
 }
 
+// The server keeps playing during recovery. Measure how much distance
+// actually remains after both the simulation and local input have advanced.
+// A newer burst of confirmed ticks can reveal a larger initial gap.
+struct nnb_catchupprogress_t
+{
+    int32_t peak = 0, left = 0;
+    uint32_t started = 0, updated = 0;
+    struct
+    {
+        int id = -1, done = 0, total = 0;
+        uint32_t started = 0;
+    } key;
+
+    // Until the first full state arrives we cannot advance the tick
+    // counter. Show the real transfer in that interval, not a stuck 0%.
+    void transfer(int id, int done, int total, uint32_t now)
+    {
+        if (!peak || done <= 0 || done >= total)
+            key = {};
+        else
+        {
+            if (id != key.id || total != key.total || done < key.done)
+                key = { id, 0, total, now };
+            key.done = done;
+        }
+    }
+
+    void observe(int32_t simulated, int32_t made, int32_t received, uint32_t now)
+    {
+        int32_t const oldest = simulated < made ? simulated : made;
+        if (oldest < 0 || (int64_t)received - oldest < NNB_STREAM_JUMP_TICKS)
+        {
+            *this = {};
+            return;
+        }
+        left = received - oldest;
+        if (!peak || now - updated > 1000)
+        {
+            key = {};
+            started = now;
+            peak = left;
+        }
+        if (left > peak)
+            peak = left;
+        updated = now;
+    }
+
+    bool visible(uint32_t now) const
+    {
+        return left && now - started >= 300 && now - updated <= 1000;
+    }
+};
+
 // Check after at least one tick. Replay is rebuilding a previously shown
 // state. Drawing midway through it would show the world going backwards.
 static inline bool NNB_StreamFrameDue(double elapsedMs, bool replaying)

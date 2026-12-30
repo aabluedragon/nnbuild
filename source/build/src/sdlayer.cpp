@@ -10,6 +10,7 @@
 #include "build_cpuid.h"
 #include "engine_priv.h"
 #include "osd.h"
+#include "scancodes.h"
 #include "palette.h"
 #include "renderlayer.h"
 #include "sdl_inc.h"
@@ -110,6 +111,7 @@ EM_ASYNC_JS(int, sdlayer_webWait, (int ms), {
         const done = wait.done = () => {
             if (wait.done !== done) return;
             wait.done = null;
+            wait['pollNetwork'] = null;
             if (frame !== undefined) cancelAnimationFrame(frame);
             if (timer !== undefined) clearTimeout(timer);
             resolve(wait.leaving ? 1 : 0);
@@ -117,7 +119,10 @@ EM_ASYNC_JS(int, sdlayer_webWait, (int ms), {
         if (ms === 0) wait.channel.port2.postMessage(0);
         else if (ms > 0) timer = setTimeout(done, ms);
         else {
-            // Hidden tabs do not receive animation frames.
+            // A hidden tab may get neither animation frames nor timely
+            // timers. Let an incoming match packet wake this frame wait,
+            // but never interrupt an explicit sleep or a page transition.
+            wait['pollNetwork'] = done;
             frame = requestAnimationFrame(done);
             timer = setTimeout(done, 25);
         }
@@ -3107,6 +3112,56 @@ void handleevents_updatemousestate(uint8_t state)
     g_mouseClickState = state == SDL_RELEASED ? MOUSE_RELEASED : MOUSE_PRESSED;
 }
 
+#if SDL_MAJOR_VERSION >= 2
+# ifdef __EMSCRIPTEN__
+// Clipboard access belongs to the browser's trusted copy/cut/paste event.
+// No permission request, asynchronous read or synthetic Return key.
+extern "C" EMSCRIPTEN_KEEPALIVE int nnb_web_editing()
+{
+    return OSD_ActiveLine() != nullptr;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void nnb_web_clipboard(int key)
+{
+    auto *line = OSD_ActiveLine();
+    if (!line) return;
+    char text[OSDEDITLENGTH];
+    if (key == 'v')
+    {
+        // MEMORY64 passes size_t as a BigInt. The UTF-8 helpers index
+        // JavaScript typed arrays with numbers on both browser builds.
+        EM_ASM({ stringToUTF8(Module.nnbPaste, Number($0), Number($1)); }, text, sizeof(text));
+        OSD_HandleClipboard(text);
+    }
+    else if (line->selected() && (key == 'c' || key == 'x'))
+    {
+        line->copy(text);
+        EM_ASM({ Module.nnbClipboard.setData('text/plain', UTF8ToString(Number($0))); }, text);
+        if (key == 'x') OSD_EditKey(sc_Delete, false, false);
+    }
+}
+# else
+static void clipboardKey(int code)
+{
+    auto *line = OSD_ActiveLine();
+    if (!line) return;
+    if (code == sc_V)
+    {
+        char *text = SDL_GetClipboardText();
+        OSD_HandleClipboard(text);
+        SDL_free(text);
+    }
+    else if (line->selected())
+    {
+        char text[OSDEDITLENGTH];
+        line->copy(text);
+        if (SDL_SetClipboardText(text) == 0 && code == sc_X)
+            OSD_EditKey(sc_Delete, false, false);
+    }
+}
+# endif
+#endif
+
 
 //
 // handleevents() -- process the SDL message queue
@@ -3421,7 +3476,7 @@ int32_t handleevents_pollsdl(void)
                 {
                     code = ev.text.text[j];
 
-                    if (code != g_keyAsciiTable[OSD_OSDKey()] && !keyBufferFull())
+                    if ((OSD_OSDKey() >= 128 || code != g_keyAsciiTable[OSD_OSDKey()]) && !keyBufferFull())
                     {
                         if (OSD_HandleChar(code))
                             keyBufferInsert(code);
@@ -3455,6 +3510,21 @@ int32_t handleevents_pollsdl(void)
                 }
 
                 code = keytranslation[sc];
+
+                if (ev.key.type == SDL_KEYDOWN && OSD_ActiveLine())
+                {
+                    int const mods = ev.key.keysym.mod;
+                    bool const ctrl = (mods & (KMOD_CTRL | KMOD_GUI)) && !(mods & KMOD_ALT);
+                    if (ctrl && (code == sc_C || code == sc_X || code == sc_V))
+                    {
+#ifndef __EMSCRIPTEN__
+                        if (!ev.key.repeat) clipboardKey(code);
+#endif
+                        break;
+                    }
+                    if (OSD_EditKey(code, ctrl, mods & KMOD_SHIFT))
+                        break;
+                }
 
                 // Modifiers that have to be held down to be effective
                 // (excludes KMOD_NUM, for example).
@@ -3868,12 +3938,11 @@ int32_t handleevents(void)
     }
 #endif
 
-#if SDL_MAJOR_VERSION >= 2
-    if (g_mouseBits & 2 && osd->flags & OSD_CAPTURE && SDL_HasClipboardText())
+#if SDL_MAJOR_VERSION >= 2 && !defined(__EMSCRIPTEN__)
+    if ((g_mouseBits & 2) && osd && (osd->flags & OSD_CAPTURE) && osd->text.useclipboard)
     {
-        auto text = SDL_GetClipboardText();
-        OSD_HandleClipboard(text);
-        SDL_free(text);
+        g_mouseBits &= ~2;
+        clipboardKey(sc_V);
     }
 #endif
 

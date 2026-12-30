@@ -197,7 +197,7 @@
  "Choose deathmatch, team deathmatch or cooperative rules. Combine with --bots to practice offline.",
  "--game blood --bots 3 --match tdm\n--game duke --dedicated --match coop"},
 {Rules, All, "--timelimit <duration>", "--time-limit",
- "Set a round limit in whole minutes up to 1440, or append s for seconds up to 86400. Zero disables the limit. The winner is shown before the next map.",
+ "Set a deathmatch clock in minutes (10 or 10m, up to 1440) or seconds (90s, up to 86400). Zero disables it. The clock starts with the first player. The winner appears before the next map.",
  "--dedicated --timelimit 10\n--dedicated --timelimit 90s"},
 {Rules, All, "--fraglimit <frags>", "--frag-limit",
  "End the round when a player or team reaches this net frag count. Use 1 through 255, or 0 to turn the limit off.",

@@ -3266,7 +3266,7 @@ void viewUpdateHudRatio(void)
     if (gPowerupDuration > 1)
         xscalepowerups = viewCalculateOffetRatio(gPowerupDuration-2);
 
-    gPlayerMsg.xoffset = gGameMessageMgr.xoffset = gViewMap.xoffset = (gViewMode == 3 && gViewSize < 6) ? xscalehud : 0;
+    gGameMessageMgr.xoffset = gViewMap.xoffset = (gViewMode == 3 && gViewSize < 6) ? xscalehud : 0;
 
     if (gPowerupDuration)
         xscalectfhud = xscalepowerups;

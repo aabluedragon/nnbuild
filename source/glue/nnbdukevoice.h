@@ -3,6 +3,8 @@
 #include "nnbskin.h"
 #include "nnbskinvoice.h"
 
+constexpr int NNB_DUKE_DEAD = 41;
+
 // Both Duke-family sound engines pass the post-script sound here, before
 // any built-in monster voice remap. A talk flag alone isn't enough. Some
 // breathing and damage samples also have it and Shelly's lines often don't.
@@ -33,7 +35,7 @@ static inline NNB_SkinCue NNB_DukeVoiceCue(int num, int flags, char const *file,
     if (!(flags & SF_TALK)) return Cue::Other;
     // DUKE_DEAD, BREATHING, EXHALING and LONGTERM_PAIN2..8 are fixed
     // sound numbers in the original CONs. Leonard shares these slots.
-    if (num == 41) return Cue::Death;
+    if (num == NNB_DUKE_DEAD) return Cue::Death;
     if (num == DUKE_LONGTERM_PAIN || num == DUKE_LAND_HURT || (num >= 274 && num <= 276) ||
         (num >= 304 && num <= 307)) return Cue::Pain;
     if (num == DUKE_GRUNT || num == DUKE_SEARCH || (num == DUKE_SEARCH2 && file && !Bstrncasecmp(file, "ln_pain", 7)))

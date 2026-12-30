@@ -364,6 +364,15 @@ waits for a slow player, so the match does not stop. A lagging player's own
 moves still show at once on its own screen, but reach the others late. See
 [Async and lockstep](hosting.md#async-and-lockstep).
 
+If you return from a minimized window or a background tab, your game
+resumes at the latest available match state. On older servers, catching
+up can take longer. A progress bar shows how much remains and estimates
+the time once there is enough progress to measure it.
+
+Some browsers freeze a hidden tab and close its connection. When that
+happens during a match, NNBuild tries to rejoin the server when you return.
+The usual admission rules apply, including available slots.
+
 A host can run the match in **lockstep** instead (`--lockstep`): the game
 moves forward only when it has every player's input for the next moment. If
 one player's input stops arriving, everyone would wait. NNBuild limits that
@@ -736,6 +745,22 @@ The list only shows what your own game already knows. Looking at it changes
 nothing in the match.
 
 ## Chat commands
+
+You can edit messages before sending them. These keys also work in the
+[in-game console](../reference/console-commands.md#how-to-enter-commands).
+
+| Keys | Action |
+| --- | --- |
+| Left and Right | Move the cursor one character |
+| Ctrl+Left and Ctrl+Right | Move one word |
+| Home and End | Jump to the start or end of the line |
+| Shift with any of the moves above | Select or extend a selection |
+| Ctrl+A | Select the whole line |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut and paste using your clipboard |
+
+On macOS you can use Command for clipboard shortcuts. Pasting inserts
+printable ASCII text from the first line that fits the message or command
+buffer. Press Enter to send the message or run the command.
 
 Some servers run scripts that answer commands typed in the chat box. A message
 that starts with `!` is such a command, for example `!rules`. It goes to the

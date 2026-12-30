@@ -63,6 +63,8 @@ nnbuild --headless --startnow --name ARENA --coop 1 --volume 1 --level 1 --net /
 
 Add `--timelimit 10 --fraglimit 20` before `--net` to finish each
 deathmatch at ten minutes or twenty frags, whichever comes first.
+The host logs the start of the clock when the first competitor joins.
+Players and spectators see the time remaining at the top of the screen.
 The [round result](hosting.md#match-limits-and-results) appears on native
 and web clients before the next map loads.
 

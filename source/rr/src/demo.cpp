@@ -967,10 +967,8 @@ nextdemo_nomenu:
                     CONTROL_GetInput(&noshareinfo);
                     if (BUTTON(gamefunc_SendMessage))
                     {
-                        KB_FlushKeyboardQueue();
-                        CONTROL_ClearButton(gamefunc_SendMessage);
                         g_player[myconnectindex].ps->gm = MODE_TYPE;
-                        typebuf[0] = 0;
+                        Net_BeginMessage();
                     }
                 }
             }

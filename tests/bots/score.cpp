@@ -51,6 +51,34 @@ int main()
         assert(NNB_PingOf(&client, 1) == 0);
     }
 
+    // Timed matches alternate a clock and a legacy-compatible probe.
+    // A client should keep counting between probes with either roster.
+    for (bool skins : {false, true})
+    {
+        nnb_ping_t host{}, client{};
+        uint8_t timed[NNB_PROBE_ROOM], plain[NNB_PROBE_ROOM], reply[NNB_ECHO_ROOM];
+        nnbround::Standings board;
+        board.player("Playing", 3);
+        assert(!nnbround::update(timerGetTicks() - 1150, {600, 20}, board));
+        host.lastProbe = timerGetTicks(); // first clock goes out immediately
+        int const n = NNB_PingSkinProbe(&host, 5, NNB_SCORE_MAXSLOTS, true, 0, timed, skins);
+        host.lastProbe = 0;
+        int const m = NNB_PingSkinProbe(&host, 5, NNB_SCORE_MAXSLOTS, true, 0, plain, skins);
+        int const base = 8 + 2 * NNB_SCORE_MAXSLOTS;
+        assert(m >= base && n > m && n <= NNB_PROBE_ROOM);
+        assert(!memcmp(timed + base, "RT", 2));
+        if (skins) assert(!memcmp(plain + base, "SK", 2));
+        else assert(m == base);
+        nnbround::reset();
+        assert(NNB_PingSkinReply(&client, timed, n, 0, 1, reply) == (skins ? NNB_ECHO_ROOM : 6));
+        assert(nnbround::clockAt(timerGetTicks()).left == 598850);
+        assert(NNB_PingSkinReply(&client, plain, m, 0, 1, reply) == (skins ? NNB_ECHO_ROOM : 6));
+        assert(nnbround::clockAt(timerGetTicks() + 1000).left == 597850);
+        if (skins) assert(guestSkins.get(0, timerGetTicks()) == 9876);
+        nnbots::leave();
+        assert(!nnbround::clockAt(timerGetTicks()).total);
+    }
+
     // A round result must fit alongside the roster. Shadow Warrior uses
     // the same probe without a roster. Old clients read just the pings.
     for (bool skins : {false, true})

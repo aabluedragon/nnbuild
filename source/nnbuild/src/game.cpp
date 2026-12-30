@@ -134,7 +134,7 @@ bool g_cacheSizeFromCommandLine;   // NNBuild: -cachesize wins over a game's .de
 
 int tempwallptr;
 
-static int nonsharedtimer;
+static uint32_t mapZoomClock;
 
 static void G_DrawCameraText(short i);
 static int G_MoveLoop(void);
@@ -1013,6 +1013,9 @@ void G_AddCoordsFromRotation(vec2_t *coords, const vec2_t *unitDirection, const 
     coords->y += scale(magnitude, unitDirection->y, 16384);
 }
 
+// Only set for the frame where a multiplayer pickup was actually drawn.
+static char s_drawnQuote[MAXQUOTELEN];
+
 // screentext
 vec2_t G_ScreenText(const int32_t font,
     int32_t x, int32_t y, const int32_t z, const int32_t blockangle, const int32_t charangle,
@@ -1037,6 +1040,14 @@ vec2_t G_ScreenText(const int32_t font,
     const char *text;
 
     if (str == NULL)
+        return size;
+
+    // StrikerDM also draws the selected weapon's name as a separate CON
+    // label. Leave switches, chat and labels elsewhere on the HUD alone.
+    if (s_drawnQuote[0] && g_currentEvent == EVENT_DISPLAYREST && (f & TEXT_XCENTER)
+        && font == STARTALPHANUM && x == (o & ROTATESPRITE_FULL16 ? 160 << 16 : 160)
+        && (unsigned)y <= (o & ROTATESPRITE_FULL16 ? 40u << 16 : 40u)
+        && NNB_SameHudNotice(s_drawnQuote, str))
         return size;
 
     end = (f & TEXT_BACKWARDS) ? str - 1 : Bstrchr(str, '\0');
@@ -2227,6 +2238,7 @@ static int32_t G_FuryMessageListBottom(void)
 
 static void G_PrintGameQuotes(void)
 {
+    s_drawnQuote[0] = 0;
     int i, j, k;
     int32_t fta = g_player[screenpeek].ps->fta, ftq = g_player[screenpeek].ps->ftq;
     if (screenpeek == myconnectindex && !FURY)   // (Ion Fury's goes into its own list: Net_FuryQuoteForList)
@@ -2331,6 +2343,8 @@ static void G_PrintGameQuotes(void)
     {
         k = 140;//quotebot-8-4;
     }
+    else if (ud.multimode > 1 && !FURY)
+        Bstrncpyz(s_drawnQuote, apStrings[ftq], sizeof(s_drawnQuote));
 
     j = fta;
     if (!hud_glowingquotes)
@@ -3109,12 +3123,17 @@ void G_DisplayRest(int smoothratio)
                 cang = ud.fola;
             }
 
+            // The camera follows the predicted player. Zoom follows the
+            // local keys, even between ticks and when watching a teammate.
+            auto const local = g_player[myconnectindex].ps;
+            auto const view = local == &predictedPlayer && originalPlayer ? originalPlayer : local;
+            int const zoom = view && view->zoom > 0 ? view->zoom : PLAYER_MAP_ZOOM;
             if (ud.overhead_on == 2)
             {
                 videoClearViewableArea(0L);
-                renderDrawMapView(cposx,cposy,pp->zoom,cang);
+                renderDrawMapView(cposx,cposy,zoom,cang);
             }
-            G_DrawOverheadMap(cposx,cposy,pp->zoom,cang);
+            G_DrawOverheadMap(cposx,cposy,zoom,cang);
 
             G_RestoreInterpolations();
 
@@ -3197,6 +3216,7 @@ void G_DisplayRest(int smoothratio)
     G_DisplayPlayerId();
 
     X_OnEvent(EVENT_DISPLAYREST, g_player[screenpeek].ps->i, screenpeek, -1);
+    s_drawnQuote[0] = 0;
 
     G_DrawCrosshair();
 #if 0
@@ -6541,14 +6561,15 @@ static int32_t G_MaybeTakeOnFloorPal(tspriteptr_t datspr, int32_t sect)
     return 0;
 }
 
-static inline void G_DoEventAnimSprites(int tspriteNum)
+static inline void G_DoEventAnimSprites(int tspriteNum, int smoothratio)
 {
     int const tsprOwner = tsprite[tspriteNum].owner;
 
-    if ((((unsigned)tsprOwner >= MAXSPRITES || (spriteext[tsprOwner].flags & SPREXT_TSPRACCESS) != SPREXT_TSPRACCESS))
-        && tsprite[tspriteNum].statnum != TSPR_TEMP)
+    if ((unsigned)tsprOwner >= MAXSPRITES ||
+        (!(spriteext[tsprOwner].flags & SPREXT_TSPRACCESS) && tsprite[tspriteNum].statnum != TSPR_TEMP))
         return;
 
+    Gv_EffectClock const clock(tsprOwner, smoothratio);
     spriteext[tsprOwner].tspr = &tsprite[tspriteNum];
     X_OnEvent(EVENT_ANIMATESPRITES, tsprOwner, screenpeek, -1);
     spriteext[tsprOwner].tspr = NULL;
@@ -7622,14 +7643,14 @@ skip:
     if (VM_HaveEvent(EVENT_ANIMATESPRITES))
     {
         for (j = spritesortcnt - 1; j >= 0; j--)
-            G_DoEventAnimSprites(j);
+            G_DoEventAnimSprites(j, smoothratio);
     }
 
     // Scripts (notably Ion Fury's) set the player's final scale and
     // offsets in EVENT_ANIMATESPRITES. Apply appearances afterwards.
     P_DrawEnemySkins(bodies, x, y);
     NNB_DrawDukeSkins(g_player, MAXPLAYERS, myconnectindex, myconnectindex == connecthead,
-                      APLAYER, bodies, x, y, FURY ? 5 : 0);
+                      APLAYER, bodies, x, y, FURY ? 5 : 0, P_SkinSourceSprite);
     shadows.apply();
     G_FuryAddLockIcons();
     G_FuryDrawPickupRespawnMarkers();
@@ -8329,10 +8350,18 @@ static void G_HandleVoteKeys(void)
     }
 }
 
+static void G_BeginChat()
+{
+    KB_FlushKeyboardQueue();
+    CONTROL_ClearButton(gamefunc_SendMessage);
+    ud.gm |= MODE_TYPE;
+    typebuf[0] = 0;
+    OSD_BeginChat(typebuf, 121, [] { return (ud.gm & (MODE_TYPE|MODE_SENDTOWHOM)) == MODE_TYPE; });
+}
+
 static void G_HandleLocalKeys(void)
 {
     int i,ch;
-    int j;
 
     CONTROL_ProcessBinds();
 
@@ -8536,11 +8565,7 @@ static void G_HandleLocalKeys(void)
 
         if (ud.multimode > 1 && BUTTON(gamefunc_SendMessage))
         {
-            KB_FlushKeyboardQueue();
-            CONTROL_ClearButton(gamefunc_SendMessage);
-            ud.gm |= MODE_TYPE;
-            typebuf[0] = 0;
-            inputloc = 0;
+            G_BeginChat();
         }
 
         if (KB_UnBoundKeyPressed(sc_F1) || (ud.show_help && (KB_KeyPressed(sc_Space) || KB_KeyPressed(sc_Enter) || KB_KeyPressed(sc_kpad_Enter) || (MOUSE_GetButtons()&M_LEFTBUTTON))))
@@ -8755,19 +8780,13 @@ FAKE_F3:
 
         if (ud.overhead_on != 0)
         {
-
-            j = (int32_t)totalclock-nonsharedtimer;
-            nonsharedtimer += j;
-            if (BUTTON(gamefunc_Enlarge_Screen))
-                g_player[myconnectindex].ps->zoom += mulscale6(j,max(g_player[myconnectindex].ps->zoom,256));
-            if (BUTTON(gamefunc_Shrink_Screen))
-                g_player[myconnectindex].ps->zoom -= mulscale6(j,max(g_player[myconnectindex].ps->zoom,256));
-
-            if ((g_player[myconnectindex].ps->zoom > 2048))
-                g_player[myconnectindex].ps->zoom = 2048;
-            if ((g_player[myconnectindex].ps->zoom < 48))
-                g_player[myconnectindex].ps->zoom = 48;
-
+            uint32_t const now = (int32_t)totalclock;
+            int const ticks = min<uint32_t>(now - mapZoomClock, TICRATE / 8);
+            mapZoomClock = now;
+            int const direction = !!BUTTON(gamefunc_Enlarge_Screen) - !!BUTTON(gamefunc_Shrink_Screen);
+            auto &zoom = g_player[myconnectindex].ps->zoom;
+            if (zoom <= 0) zoom = PLAYER_MAP_ZOOM;
+            zoom = clamp(zoom + direction * mulscale6(ticks, max(zoom, 256)), 48, 2048);
         }
     }
 
@@ -8790,6 +8809,7 @@ FAKE_F3:
     if (BUTTON(gamefunc_Map))
     {
         CONTROL_ClearButton(gamefunc_Map);
+        mapZoomClock = (int32_t)totalclock;
         if (ud.last_overhead != ud.overhead_on && ud.last_overhead)
         {
             ud.overhead_on = ud.last_overhead;
@@ -11832,11 +11852,7 @@ RECHECK:
                     CONTROL_GetInput(&noshareinfo);
                     if (BUTTON(gamefunc_SendMessage))
                     {
-                        KB_FlushKeyboardQueue();
-                        CONTROL_ClearButton(gamefunc_SendMessage);
-                        ud.gm |= MODE_TYPE;
-                        typebuf[0] = 0;
-                        inputloc = 0;
+                        G_BeginChat();
                     }
                 }
             }

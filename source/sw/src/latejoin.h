@@ -60,6 +60,7 @@ int  SW_NetEnteredLate(void);       // nonzero once, right after entering that w
 int  SW_NetLateJoinPacket(int from, const uint8_t *pkt, int len);
 int  SW_NetSlotDead(int pnum);      // host: write a "quit" for this player
 void SW_StreamHeard(int slot, int newcomer);   // host: a newcomer named (1), or an input of <slot> came (0): glue/nnbstream.h
+int SW_StreamResumeEpoch(void);
 uint32_t SW_NetHostSilentMs(void);  // a player: how long the host's input has been missing, in ms (0 when not stalled)
 void SW_NetHeardInput(int pnum);    // host: input came from this player
 void SW_NetInputEpochStarted(void); // the count of ticks starts at 0 again

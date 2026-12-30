@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbround.h"
 #include "nnbrotation.h"
 #include "duke3d.h"
+#include "osd.h"
 #include "nnboverhead.h"
 #include "compat.h"
 #include "renderlayer.h"
@@ -6814,10 +6815,8 @@ void G_HandleLocalKeys(void)
     {
         if ((g_netServer || ud.multimode > 1) && BUTTON(gamefunc_SendMessage))
         {
-            KB_FlushKeyboardQueue();
-            CONTROL_ClearButton(gamefunc_SendMessage);
             g_player[myconnectindex].ps->gm |= MODE_TYPE;
-            typebuf[0] = 0;
+            Net_BeginMessage();
         }
 
         if (!REALITY && KB_UnBoundKeyPressed(sc_F1)/* || (ud.show_help && I_AdvanceTrigger())*/)

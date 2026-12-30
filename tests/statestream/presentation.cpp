@@ -1129,6 +1129,93 @@ struct Movement
     static void set(Input &row, int, int value) { row.movement = value; }
 };
 
+static void testResume()
+{
+    static uint8_t message[11];
+    static int ranges;
+    nnb_asyncresume_t link{ 7, 42, [](uint8_t *data, int size) {
+        assert(size == 10 && data[0] == 42);
+        memcpy(message, data, size);
+        ++ranges;
+    }};
+    Input ring[256]{};
+    int rows = 0, reads = 0;
+    int made = 248;
+    auto read = [&](int tick) -> Input & {
+        ++reads;
+        return ring[tick & 255];
+    };
+    auto send = [&](int tick, Input &input) {
+        assert(tick == 4430 + rows++ && !input.movement && !input.buttons);
+        input.buttons = -1;
+    };
+    nnb_asyncowed_t owed{};
+    owed.haveAim = true;
+    owed.v[0] = -500;
+    owed.sampled[0] = 9000;
+    owed.sampled[1] = UINT32_MAX-127;
+    owed.heldFire = owed.newFire = 1;
+    // The host has sent 140 seconds of ticks. Wait for the world to catch
+    // up before advancing the input counter through the wrapped ring.
+    assert(NNB_AsyncCatchUp(&owed, 1, made, 244, 4430, 256, read, send, Movement{}, 5, link));
+    assert(!ranges && !reads && !rows && made == 248);
+    assert(NNB_AsyncCatchUp(&owed, 1, made, 4428, 4430, 256, read, send, Movement{}, 5, link));
+    assert(ranges == 1 && reads == 7 && rows == 5 && made == 4435);
+    assert(!owed.v[0] && !owed.heldFire && !owed.newFire && !owed.recovering && !owed.starting);
+    assert(owed.sampled[0] == 9000 && owed.sampled[1] == UINT32_MAX-127);
+    assert(read(4434).buttons == -1);
+    assert(!NNB_AsyncCatchUp(&owed, 1, made, 4430, 4432, 256, read, send, Movement{}, 5, link));
+    assert(ranges == 1 && rows == 5 && made == 4435);
+
+    nnb_asyncin_t host{};
+    nnb_asyncbase_t base{};
+    NNB_AsyncInReset(&host);
+    NNB_AsyncBaseReset(&base);
+    host.next = 248;
+    base.lastFire = 1;
+    auto accept = [&](int end, int epoch, int n) {
+        return NNB_AsyncAcceptResume(host, base, end, epoch, NNB_ReaderAt(message, n, 1));
+    };
+    for (int n = 0; n < 10; ++n)
+        assert(!accept(4432, 7, n));
+    assert(!accept(4432, 7, 11) && !accept(4432, 6, 10) && !accept(4429, 7, 10));
+    assert(host.next == 248 && base.lastFire);
+    assert(accept(4432, 7, 10) && !accept(4432, 7, 10));
+    assert(host.next == 4430 && !base.lastFire && !NNB_AsyncStandInHolds(&host));
+    assert(NNB_AsyncArrived(&host, 4432) == 4430);
+
+    // Unmodified host. Every input still goes over the wire, in order.
+    made = 248;
+    int sent = made;
+    auto count = [&](int tick, Input &in) {
+        assert(tick == sent++ && !in.movement && !in.buttons);
+    };
+    for (int i = 0; i < 80 && made < 4435; ++i)
+        NNB_AsyncCatchUp(&owed, 1, made, 4428, 4430, 256, read, count, Movement{}, 5);
+    assert(made == 4435 && sent == made && ranges == 1);
+
+    // A follow-up update after a slow frame can skip a dozen ticks. Use
+    // normal input packets, but restore the lead now, without a clock slew.
+    NNB_AsyncCatchUp(&owed, 1, made, 4444, 4445, 256, read, count, Movement{}, 4, link);
+    assert(made == 4449 && sent == made && ranges == 1);
+
+    // No flash on normal updates, including across timer wrap. Estimate
+    // progress from the net reduction, since more ticks keep coming.
+    nnb_catchupprogress_t progress{};
+    progress.observe(4428, 248, 4430, UINT32_MAX-99);
+    assert(!progress.visible(199));
+    progress.observe(4445, 2260, 4451, 600);
+    assert(progress.visible(600) && progress.peak == 4182 && progress.left == 2191);
+    progress.transfer(42, 4, 20, 601);
+    progress.transfer(42, 12, 20, 720);
+    assert(progress.key.done == 12 && progress.key.total == 20 && progress.key.started == 601);
+    progress.transfer(43, 1, 20, 830);
+    assert(progress.key.started == 830 && progress.key.done == 1);
+    assert(!progress.visible(1601));
+    progress.observe(4460, 4461, 4462, 850);
+    assert(!progress.visible(850) && !progress.peak && !progress.key.total);
+}
+
 struct Aim
 {
     enum { aimAxes = 2 };
@@ -2475,6 +2562,7 @@ static void testAimBetweenFrames()
 
 int main()
 {
+    testResume();
     testMovementDuringLoss();
     testLateMovement();
     testAimDuringBurst();

@@ -625,6 +625,20 @@ input FIFO (Duke `oldnet.cpp`, RR `net.cpp`, SW `network.cpp`, Blood
   order, so the count is the number. The count restarts with the FIFO
   (`Net_ClearFIFO`, `InitNetVars`, `netResetState` and the state load in
   Blood's `loadsave.cpp`, `ExNet_AsyncReset`), on every machine.
+- **Resuming after a stall.** A state key advertises support for skipping
+  input numbers already covered by the host. Once a client is back on
+  the live state, `nnbresume.h` can replace at least 32 obsolete inputs
+  with one ten-byte message on the reliable input channel. It carries a
+  type, the stream epoch, and the first and end input numbers. The host
+  accepts only the current epoch, the sender's exact next number, and an
+  exclusive end no later than its own input clock. This advances one
+  player's counter without replaying actions or altering the delta codec.
+  The client restarts clock correction from a fresh latency sample.
+  Older servers still receive the individual inputs in bounded batches.
+  At a level change the host waits for each async player's first input
+  on the new level before streaming its first key to that player. A tab
+  can finish the level handshake while still clearing old packets.
+  Other players receive states independently.
 - **Host.** Ticks go at the pace of the host's own input. A player whose input
   for the tick is missing gets a **stand-in**: its newest input with the
   one-off presses and isolated mouse deltas removed. After three steady

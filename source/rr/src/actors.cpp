@@ -997,6 +997,7 @@ int A_IncurDamage(int const spriteNum)
             pSprite->extra        = 0;
 
             g_player[playerNum].ps->wackedbyactor = damageOwner;
+            NNB_AheadDestroyed(spriteNum, damageOwner);
 
             if (sprite[damageOwner].picnum == APLAYER && playerNum != P_Get(damageOwner))
                 g_player[playerNum].ps->frag_ps = P_Get(damageOwner);

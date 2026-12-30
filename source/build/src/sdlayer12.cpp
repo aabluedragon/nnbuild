@@ -393,6 +393,9 @@ int32_t handleevents_pollsdl(void)
             case SDL_KEYDOWN:
             case SDL_KEYUP:
                 code = keytranslation[ev.key.keysym.sym];
+                if (ev.key.type == SDL_KEYDOWN &&
+                    OSD_EditKey(code, ev.key.keysym.mod & (KMOD_CTRL | KMOD_META), ev.key.keysym.mod & KMOD_SHIFT))
+                    break;
 #ifdef KEY_PRINT_DEBUG
                 printf("keytranslation[%d] = %s (%d)  %s\n", ev.key.keysym.sym, g_keyNameTable[code], code,
                        ev.key.type == SDL_KEYDOWN ? "DOWN" : "UP");

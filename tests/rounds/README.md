@@ -29,6 +29,11 @@ python3 tests/rounds/live.py duke sw blood rr exhumed --listen
 python3 tests/rounds/live.py duke sw blood rr exhumed --countdown
 ```
 
+For a real ten-minute test run
+`python3 tests/rounds/live.py atomic --minutes 10`. This starts the host
+with `--timelimit 10 --fraglimit 20`, checks the time result on both
+processes and waits for the next round's clock to start.
+
 The first command also checks that the joining player gets one private
 welcome across both rounds. Use `--script /path/to/server.ts` to test a
 specific Vienna script. The second runs bots in small test rooms and
@@ -47,6 +52,7 @@ With the [web test tools](../webnet/README.md) set up, run
 ```sh
 python3 tests/rounds/live.py duke sw blood rr exhumed --web 32
 python3 tests/rounds/live.py duke --web 64
+python3 tests/rounds/live.py atomic --web 32 --away
 ```
 
 Use `--dist /path/to/dist` for builds outside this tree. These checks serve
@@ -54,3 +60,6 @@ local data on loopback, verify the loaded WebAssembly architecture, and wait
 for two matching results and one private greeting over WebTransport.
 Between results the browser must show a consistent destination and draw
 a loading bar that advances from 0% through an intermediate value to 100%.
+With `--away` Chrome opens another tab across the first result and map
+change. The returning player must take a current state within four seconds
+of switching back, without waiting for the host's eight-second retry.

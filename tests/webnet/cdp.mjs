@@ -29,10 +29,13 @@
 //
 // Steps:
 //   sN            wait N seconds (may be fractional)
+//   away:N        switch to a different tab for N seconds, then return
+//   freeze:N      suspend the hidden game tab too, as under memory pressure
 //   shot:name     save a screenshot as <outdir>/name.png
 //   key:Name      press and release a key (Enter, Escape, ArrowUp, Space, ControlLeft, a letter ...);
 //                 Mouse0 is the left mouse button on the game's picture (every game's Fire
 //                 since NNBuild 1.0.33, which leaves both Ctrl keys free)
+//   chord:ControlLeft+ShiftLeft+ArrowLeft  press a modified key, then release in reverse order
 //   type:text     type text, one key at a time
 //   down:Name / up:Name   hold / release a key
 //   hold:Name:N   press a key, hold it N seconds, release it (a press that must not be
@@ -97,13 +100,19 @@ async function target() {
 const keyInfo = name => {
     const table = {
         Enter: [13, 'Enter', '\r'], Escape: [27, 'Escape'], Space: [32, 'Space', ' '], Tab: [9, 'Tab'],
+        Backspace: [8, 'Backspace'], Delete: [46, 'Delete'],
         ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], ArrowLeft: [37, 'ArrowLeft'], ArrowRight: [39, 'ArrowRight'],
         ControlLeft: [17, 'ControlLeft'], ControlRight: [17, 'ControlRight'], ShiftLeft: [16, 'ShiftLeft'], AltLeft: [18, 'AltLeft'],
         Backquote: [192, 'Backquote', '`'], Minus: [189, 'Minus', '-'], Equal: [187, 'Equal', '='],
         PageUp: [33, 'PageUp'], PageDown: [34, 'PageDown'], Home: [36, 'Home'], End: [35, 'End'],
         F1: [112, 'F1'], F2: [113, 'F2'], F3: [114, 'F3'], F5: [116, 'F5'], F6: [117, 'F6'], F7: [118, 'F7'], F9: [120, 'F9'], F10: [121, 'F10'],
     };
-    if (table[name]) { const [vk, code, text] = table[name]; return { vk, code, key: text === undefined ? code.replace(/(Left|Right)$/, '') : (code === 'Enter' ? 'Enter' : text), text }; }
+    if (table[name]) {
+        const [vk, code, text] = table[name];
+        const key = text === undefined ? code.replace(/^(Control|Shift|Alt)(Left|Right)$/, '$1')
+                                       : code === 'Enter' ? 'Enter' : text;
+        return {vk, code, key, text};
+    }
     // A letter or a digit: w, or as a browser names its key, KeyW (Digit1: 1).
     const named = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(name);
     const ch = named ? (named[1] || named[2]).toLowerCase() : name.length === 1 ? name : '?';
@@ -177,6 +186,7 @@ try {
         if (step.startsWith('init:')) await send('Page.addScriptToEvaluateOnNewDocument', { source: step.slice(5) });
     await send('Page.navigate', { url });
 
+    let modifiers = 0;
     const press = async (type, name) => {
         if (name === 'Mouse0') {   // the left mouse button, in the middle of the canvas
             const r = await send('Runtime.evaluate', { returnByValue: true, expression:
@@ -186,10 +196,14 @@ try {
             return;
         }
         const k = keyInfo(name);
+        const bit = {ControlLeft: 2, ControlRight: 2, ShiftLeft: 8, AltLeft: 1}[name] || 0;
+        if (type === 'down') modifiers |= bit;
+        else modifiers &= ~bit;
+        const text = modifiers & 3 ? '' : k.text;
         await send('Input.dispatchKeyEvent', {
-            type: type === 'down' ? (k.text ? 'keyDown' : 'rawKeyDown') : 'keyUp',
+            type: type === 'down' ? (text ? 'keyDown' : 'rawKeyDown') : 'keyUp', modifiers,
             windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk, code: k.code, key: k.key,
-            ...(type === 'down' && k.text ? { text: k.text } : {}),
+            ...(type === 'down' && text ? { text } : {}),
         });
     };
     let fingerAt = [0, 0];
@@ -198,10 +212,32 @@ try {
         const cmd = colon < 0 ? step : step.slice(0, colon), arg = colon < 0 ? '' : step.slice(colon + 1);
         if (cmd === 'init') continue;
         if (/^s[0-9.]+$/.test(step)) await sleep(parseFloat(step.slice(1)) * 1000);
-        else if (cmd === 'shot') {
+        else if (cmd === 'away' || cmd === 'freeze') {
+            const hidden = async () => (await send('Runtime.evaluate', {expression:'document.hidden'})).result.value;
+            const {targetId} = await send('Target.createTarget', {url:'about:blank', background:false});
+            try {
+                for (let i = 0; i < 30 && !await hidden(); ++i) await sleep(50);
+                if (!await hidden()) throw Error('Game tab was not hidden');
+                log(`[away] ${cmd} ${arg} seconds`);
+                if (cmd === 'freeze') await send('Page.setWebLifecycleState', {state:'frozen'});
+                await sleep(Number(arg) * 1000);
+                if (cmd === 'freeze') await send('Page.setWebLifecycleState', {state:'active'});
+                await send('Page.bringToFront');
+                log('[away] back');
+            } finally {
+                await send('Target.closeTarget', {targetId});
+            }
+        } else if (cmd === 'shot') {
             const shot = await send('Page.captureScreenshot', { format: 'png' });
             writeFileSync(`${outdir}/${arg}.png`, Buffer.from(shot.data, 'base64'));
         } else if (cmd === 'key') { await press('down', arg); await sleep(120); await press('up', arg); await sleep(250); }
+        else if (cmd === 'chord') {
+            const keys = arg.split('+');
+            for (const key of keys) await press('down', key);
+            await sleep(100);
+            for (const key of keys.reverse()) await press('up', key);
+            await sleep(150);
+        }
         else if (cmd === 'type') {
             // type:<text>  typed one key at a time, as a player would (an address, a name)
             for (const ch of arg) {

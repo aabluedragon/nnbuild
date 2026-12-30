@@ -103,6 +103,7 @@ enum DukePacket_t
     PACKET_TYPE_RESYNC_ASK,        // Player -> master: send me the state of the match (state sync, glue/nnbresync.h).
     PACKET_TYPE_RESYNC_CHUNK,      // Master -> player: a piece of the state it takes in place.
     PACKET_TYPE_RESYNC_DONE,       // Player -> master: took it (or could not), and the tick it plays on from.
+    PACKET_TYPE_RESUME,            // Player -> master: acknowledge a gap in input after a suspension.
 
     PACKET_END, // Should remain last in list.
 };

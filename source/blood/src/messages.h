@@ -88,16 +88,13 @@ private:
 class CPlayerMsg
 {
 public:
-    int at0;
     char text[41];
     char bTeamMessage;
-    int xoffset;
-    CPlayerMsg() { at0 = 0; text[0] = 0; bTeamMessage = 0; }
+    CPlayerMsg() { Clear(); }
+    void Begin(bool team);
     void Clear(void);
     void Term(void);
     void Draw(void);
-    bool AddChar(char);
-    void DelChar(void);
     void Set(const char *pzString);
     void Send(void);
     void ProcessKeys(void);

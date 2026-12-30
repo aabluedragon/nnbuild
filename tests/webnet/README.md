@@ -122,6 +122,15 @@ Run `node tests/webnet/memory.mjs` to check the selector with simulated growth
 failures, stack switching support and the local runtime. Append `32` to
 assert the width of the automatic join.
 
+### Automap zoom during a match
+
+Run `NNB_GRP=/path/to/DUKE3D.GRP bash tests/webnet/game/web_map.sh`
+with Duke Atomic. The script starts a private host on a generated square
+map, zooms out on the overlay and then zooms in on the textured map.
+It measures the visible floor on consecutive frames at each scale to
+catch flicker as snapshots arrive. Use `MP_QUERY=bits=64` to exercise
+the 64-bit client.
+
 ### Aiming during a match
 
 Start a local host on a flat, unobstructed map. Point the browser test at it
@@ -209,6 +218,17 @@ and the random numbers). `rtc` with `MP_ADDR=<network address>` and
 `CDP_BROWSER=electron` joins over WebRTC; `MP_QUERY=bits=32` starts the page
 as the 32-bit build; `MP_QUERY=env=BLOOD_DESYNC_AT=<level time>` makes the
 page spoil its random numbers, which the host and the page must report.
+
+In Chrome, add `away:140 hold:w:1 shot:back` after the step that waits
+for a match. The driver opens another tab, verifies the game is hidden,
+and returns after 140 seconds. Give both processes enough time with
+`WEB_SECS=210 MP_HOST_SECS=230`. With `NNB_ASYNCLOG=1` on the server
+and `MP_QUERY=env=NNB_ASYNCLOG=1` on the client, look for a matching
+pair of `resumed from` and `accepted resume from` lines. Use `freeze:5`
+to also freeze the tab. When the browser closes the connection, the
+page should attempt to rejoin once. `chord:ControlLeft+ShiftLeft+ArrowLeft`
+selects a word while editing a message. Testing the browser clipboard
+requires actual desktop shortcuts in a focused browser window.
 
 ## What has been run
 

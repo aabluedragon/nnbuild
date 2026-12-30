@@ -33,6 +33,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "nnbround.h"
 #include "nnbfire.h"
 #include "nnbskin.h"
+#include "nnbdukeskin.h"
 #include "nnbtickinput.h"
 #include "nnbspawn_eduke.h"
 #include "nnbzeroping.h"
@@ -583,6 +584,22 @@ static bool P_DrawEnemySkin(tspriteptr_t t, int slot, int skin, int start, int c
     return true;
 }
 
+// FRAMEEFFECT1 copies dispicnum before skins are applied. Resolve its
+// wearer even if the body has already moved out of this view, keeping
+// the afterimage's own position, size, transparency and lifetime.
+int P_SkinSourceSprite(int owner)
+{
+    auto const &s = sprite[owner];
+    if (s.statnum == STAT_MISC && (unsigned)s.owner < MAXSPRITES && sprite[s.owner].picnum == APLAYER
+        && actor[owner].t_data[1] == APLAYER)
+    {
+        int const tile = tileGetMapping(s.picnum);
+        if (tile == FRAMEEFFECT1__ || (!PLUTOPAK && tile == FRAMEEFFECT1_13__))
+            return s.owner;
+    }
+    return owner;
+}
+
 void P_DrawEnemySkins(int bodies, int x, int y)
 {
     // Do not touch simulation sprites, action counters or dispicnum.
@@ -596,7 +613,8 @@ void P_DrawEnemySkins(int bodies, int x, int y)
         if ((unsigned)owner >= MAXSPRITES || !t->xrepeat || !t->yrepeat || t->pal == 1) continue;
         auto const &s = sprite[owner];
         bool const corpse = s.picnum == DUKELYINGDEAD;
-        int const player = corpse ? s.owner : owner;
+        bool holo = false;
+        int const player = corpse ? s.owner : P_SkinSourceSprite(owner);
         int slot, skin;
         auto const *body = corpse ? NNB_SkinBody(owner, player) : nullptr;
         if (body)
@@ -607,9 +625,11 @@ void P_DrawEnemySkins(int bodies, int x, int y)
         }
         else
         {
-            if ((unsigned)player >= MAXSPRITES || sprite[player].picnum != APLAYER || sprite[player].owner < 0) continue;
+            if ((unsigned)player >= MAXSPRITES || sprite[player].picnum != APLAYER) continue;
             slot = sprite[player].yvel;
-            if ((unsigned)slot >= MAXPLAYERS || !g_player[slot].ps || g_player[slot].ps->i != player) continue;
+            if ((unsigned)slot >= MAXPLAYERS || !g_player[slot].ps) continue;
+            holo = !corpse && NNB_DukeHologram(*g_player[slot].ps, player);
+            if (!holo && (sprite[player].owner < 0 || g_player[slot].ps->i != player)) continue;
             skin = NNB_PlayerSkin(slot, myconnectindex, myconnectindex == connecthead) ? 0
                  : P_ValidateSkin(g_player[slot].pskin);
             // A late join can first see a body in a snapshot.
@@ -620,15 +640,22 @@ void P_DrawEnemySkins(int bodies, int x, int y)
         int start = P_SkinDeadAction(), count = 1, frame = 0;
         bool grounded = true;
         int palette = t->pal;
-        if (!corpse)
+        if (holo)
+        {
+            // The decoy has no CON action. It grows in place and keeps
+            // standing even if the wearer ducks, shoots or moves away.
+            start = 0;
+            if (palette == g_player[slot].ps->palookup) palette = P_SkinPalette(skin, palette);
+        }
+        else if (!corpse)
         {
             auto const *ps = g_player[slot].ps;
-            int const action = ps->newowner > -1 ? g_tile[APLAYER].execPtr[1] : AC_ACTION_ID(actor[owner].t_data);
+            int const action = ps->newowner > -1 ? g_tile[APLAYER].execPtr[1] : AC_ACTION_ID(actor[player].t_data);
             if ((unsigned)action >= (unsigned)g_scriptSize || action + ACTION_PARAM_COUNT >= g_scriptSize ||
                 apScript[action + ACTION_PARAM_COUNT] != CON_END) continue;
             start = apScript[action + ACTION_STARTFRAME];
             count = apScript[action + ACTION_NUMFRAMES];
-            frame = ps->newowner > -1 ? 0 : AC_CURFRAME(actor[owner].t_data);
+            frame = ps->newowner > -1 ? 0 : AC_CURFRAME(actor[player].t_data);
             P_SkinFiringAction(ps, &start, &count, &frame);
             grounded = ps->on_ground;
             if (palette == ps->palookup) palette = P_SkinPalette(skin, palette);

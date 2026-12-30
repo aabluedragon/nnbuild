@@ -714,7 +714,7 @@ static void checkTrainHandover()
         a.runFrom = 100;
         a.touchedSprite[marker] = 100;
         a.numTouched = 1;
-        a.endSprite[marker] = { pos, car, 1, 3190, 0 };
+        a.endSprite[marker] = { pos, car, 1, 3190, 0, 0 };
         NNB_AheadLetGo(a, 100 + NNB_AHEAD_KEEP_TICKS + 1);
         assert(!a.numTouched);
     };
@@ -999,6 +999,65 @@ static void checkComparisonBudget()
     a.avgMs = 0;
 }
 
+static void checkPredictedDestruction()
+{
+    g_nnbAhead = 0;
+    NNB_AheadReset();
+    auto &a = NNB_Ahead();
+    nnb_aheadgame_t g = {};
+    g.me = [] { return 0; };
+    g.analyze = [](int) {};
+    a.game = &g;
+    tspritetype pictures[4] = {};
+    tsprite = pictures;
+    constexpr int victim = 186, piece = 187;
+    sprite[victim].picnum = 907;
+    sprite[victim].statnum = 4;
+    sprite[victim].owner = sprite[piece].owner = -1;
+    a.runFrom = 122;
+    a.runTick = 132;
+    a.haveWithout = false;
+    ++a.runId;
+    g_nnbAhead = 2;
+    NNB_AheadDestroyed(victim, 0);
+    g_nnbAhead = 1;
+    NNB_AheadDestroyed(victim, 1);
+    NNB_AheadDestroyed(0, 0);
+    assert(!a.numTouched);
+
+    // Both runs contain the rocket. Its local impact should still draw
+    // pieces immediately, without a difference in the two input streams.
+    NNB_AheadDestroyed(victim, 0);
+    assert(a.numTouched == 1);
+    NNB_ZpSpawn(piece);
+    sprite[piece].statnum = 5;
+    NNB_AheadCause(piece, victim);
+    sprite[victim].statnum = MAXSTATUS;
+    NNB_AheadRecord(a, 1, NNB_ZPF_ENVIRONMENT);
+    assert(NNB_AheadBit(a.hide, victim));
+    assert(a.numTs[1] == 1 && a.ts[1][0].t.owner == piece);
+
+    // A replay from a delayed snapshot misses the rocket. Don't flash
+    // the intact prop back in the gap before the match reaches the hit.
+    ++a.runId;
+    sprite[victim].statnum = 4;
+    sprite[piece].statnum = MAXSTATUS;
+    a.runFrom = 125;
+    a.runTick = 135;
+    NNB_AheadRecord(a, 1, NNB_ZPF_ENVIRONMENT);
+    assert(NNB_AheadBit(a.hide, victim) && !a.numTs[1]);
+    // An authoritative rejection must still be able to restore the prop.
+    a.runFrom = 133;
+    NNB_AheadRecord(a, 1, NNB_ZPF_ENVIRONMENT);
+    assert(a.numTs[1] == 1 && a.ts[1][0].t.owner == victim);
+    sprite[victim] = sprite[piece] = {};
+    tsprite = nullptr;
+    a.game = nullptr;
+    g_nnbAhead = 0;
+    NNB_AheadReset();
+    g_nnbAhead = 1;
+}
+
 static void checkRecycledBreakable()
 {
     g_nnbAhead = 0;
@@ -1090,6 +1149,7 @@ int main()
 
     checkComparisonBudget();
     checkDelayedAttack();
+    checkPredictedDestruction();
     checkRecycledBreakable();
     checkLaunch();
     checkSkippedMovement();

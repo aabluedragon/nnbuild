@@ -115,4 +115,37 @@ int main()
     assert(!update(6000, {6, 2}, behind) && intermission());
     assert(result.tied == 1 && !result.byFrags && result.rows[0].score == -1);
     assert(!strcmp(result.rows[0].name, "Solo"));
+
+    // A real ten-minute round, even across timer wrap. Admission of a
+    // late joiner may defer a map switch but cannot extend the match.
+    reset();
+    assert(setLimit(true, "10"));
+    assert(!update(start, options, behind));
+    assert(clockAt(start).left == 600000);
+    assert(probeDue(start, start));
+    int const first = write(bytes, maxWire, start);
+    assert(first > 0);
+    assert(probeDue(start+1000, start));
+    assert(!write(bytes, maxWire, start+1000)); // roster for older peers
+    assert(probeDue(start+2000, start+1000));
+    assert(write(faster, maxWire, start+2000) == first);
+    assert(!update(start+599999, options, behind, false) && !intermission());
+    assert(clockAt(start+599999).left == 1);
+    assert(!update(start+600000, options, behind, false) && intermission());
+    assert(!clockAt(start+600000).total);
+    assert(!update(start+620000, options, behind, false));
+    assert(update(start+620000, options, behind));
+    assert(!update(start+620001, options, behind));
+
+    reset();
+    for (int i = 0; i < first; ++i)
+        assert(!read(bytes, i, 123) && !clockAt(123).left);
+    assert(read(faster, first, 123) == first && clockAt(123).left == 598000);
+    assert(read(bytes, first, 500) == first && clockAt(500).left == 598000-377);
+    assert(clockAt(598123).left == 0);
+    assert(read(bytes, first, 598124) == first && !clockAt(598124).left);
+    reset();
+    bytes[first-1] = 255;
+    assert(!read(bytes, first, 1) && !clockAt(1).total);
+    assert(!update(0, {0, 20}, behind) && !clockAt(1).total);
 }

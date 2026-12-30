@@ -21,6 +21,7 @@
 #   MP_ADDR     the host's address as the page is given it (default 127.0.0.1)
 #   MP_PORT     the host's UDP port (default: a random one; the bridge listens on the next)
 #   MP_QUERY    more query for the page, for example bits=32
+#   MP_MAP      custom map to play and send to the page
 #   MP_AFTER    keep the host running this many seconds after the browser is gone
 #   MP_WAIT     start the page only once the host's output has this text (a slow host, such as one under Wine)
 # The folder of the run is written to $WORK/mp-last.txt; its result.txt is the
@@ -43,6 +44,10 @@ shift
 T="$WORK/mp-$tag-$(date +%H%M%S)"
 mkdir -p "$T/host" "$T/home"
 ln -sf "$GRP" "$T/host/$HDATA"
+if [ -n "$MP_MAP" ]; then
+    cp "$MP_MAP" "$T/host/test.map" || exit 1
+    hostopts+=(-map test.map)
+fi
 HP=${MP_PORT:-$((25000 + RANDOM % 2000))}; WP=$((HP + 1))
 pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; }

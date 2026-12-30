@@ -52,7 +52,6 @@ const char *osdlogfn;
 static uint32_t osdkeytime = 0;
 static uint32_t osdscrtime = 0;
 
-#define OSD_EDIT_LINE_WIDTH (osd->draw.cols - 1 - 3)
 #define OSDMAXERRORS 4096
 
 static hashtable_t h_osd = { OSDMAXSYMBOLS >> 1, NULL };
@@ -163,26 +162,71 @@ const char * OSD_StripColors(char *outBuf, const char *inBuf)
     return ptr;
 }
 
-void OSD_HandleClipboard(char* const text)
+static nnb_line_t chatLine;
+static bool (*chatActive)();
+static int chatResult;
+static osdsymbol_t *lastmatch;
+
+void OSD_BeginChat(char *buffer, int capacity, bool (*active)())
 {
-    char *remainingText = NULL;
-    if (!osd->text.useclipboard) return;
-    auto buf = (char*) Xcalloc(1, Bstrlen(text));
-    char const* cp = Bstrtoken(text, "\r\n", &remainingText, 1);
-    int cnt = 0;
+    chatLine.bind(buffer, min(capacity, OSDEDITLENGTH));
+    chatActive = active;
+    chatResult = 0;
+}
 
-    while (cp != NULL)
+int OSD_ChatResult()
+{
+    int const result = chatResult;
+    if (result) chatActive = nullptr;
+    chatResult = 0;
+    return result;
+}
+
+nnb_line_t *OSD_ActiveLine()
+{
+    if (!osd) return nullptr;
+    if (osd->flags & OSD_CAPTURE) return &osd->editor;
+    if (chatActive && chatActive()) return &chatLine;
+    chatActive = nullptr;
+    return nullptr;
+}
+
+void OSD_HandleClipboard(char const *text)
+{
+    auto *line = OSD_ActiveLine();
+    if (!line || (line == &osd->editor && !osd->text.useclipboard)) return;
+    lastmatch = nullptr;
+    line->paste(text);
+}
+
+// Use the modifiers of the event, even if the whole chord was pressed
+// and released between two frames. Leave scrollback and history alone.
+bool OSD_EditKey(uint8_t key, bool ctrl, bool shift)
+{
+    auto *line = OSD_ActiveLine();
+    if (!line) return false;
+    switch (key)
     {
-        ++osd->execdepth;
-        OSD_Dispatch(cp);
-        --osd->execdepth;
-        cp = Bstrtoken(NULL, "\r\n", &remainingText, 1);
-        cnt++;
+        case sc_LeftArrow:  line->move(-1, ctrl, shift); break;
+        case sc_RightArrow: line->move(1, ctrl, shift); break;
+        case sc_BackSpace:  line->erase(-1, ctrl); break;
+        case sc_Delete:     line->erase(1, ctrl); break;
+        case sc_Home:
+        case sc_End:
+            if (ctrl && !shift && line == &osd->editor)
+                osd->draw.head = key == sc_Home ? osd->text.lines-1 : 0;
+            else
+                line->seek(key == sc_Home ? 0 : line->len, shift);
+            break;
+        case sc_A:
+            if (!ctrl) return false;
+            line->selectAll();
+            break;
+        default: return false;
     }
-
-    LOG_F(INFO, "Pasted %d lines.", cnt);
-    Xfree(buf);
-    g_mouseBits &= ~2;
+    lastmatch = nullptr;
+    if (line == &osd->editor) osdkeytime = osd->cb->gettime();
+    return true;
 }
 
 int OSD_Exec(const char *szScript)
@@ -705,6 +749,8 @@ void OSD_Cleanup(void)
 
     auto osdptr = osd;
     osd = nullptr;
+    chatActive = nullptr;
+    lastmatch = nullptr;
 
     hash_free(&h_osd);
     hash_free(&h_cvars);
@@ -864,7 +910,7 @@ void OSD_Init(void)
 
     osd->text.buf   = (char *)Xmalloc(OSDBUFFERSIZE);
     osd->text.fmt   = (char *)Xmalloc(OSDBUFFERSIZE);
-    osd->editor.buf = (char *)Xmalloc(OSDEDITLENGTH);
+    osd->editor.bind((char *)Xcalloc(1, OSDEDITLENGTH), OSDEDITLENGTH);
     osd->editor.tmp = (char *)Xmalloc(OSDEDITLENGTH);
 
     Bmemset(osd->text.buf, asc_Space, OSDBUFFERSIZE);
@@ -891,7 +937,7 @@ void OSD_Init(void)
 
     static osdcvardata_t cvars_osd [] =
     {
-        { "osdclipboard", "paste text into console from system clipboard with RMB", (void *) &osd->text.useclipboard, CVAR_BOOL, 0, 1 },
+        { "osdclipboard", "paste into console from the system clipboard with Ctrl+V or RMB", (void *) &osd->text.useclipboard, CVAR_BOOL, 0, 1 },
 
         { "osdeditpal", "console input text palette", (void *) &osd->draw.editpal, CVAR_INT, 0, MAXPALOOKUPS-1 },
         { "osdeditshade", "console input text shade", (void *) &osd->draw.editshade, CVAR_INT, 0, 7 },
@@ -1030,33 +1076,9 @@ static int OSD_FindDiffPoint(const char *str1, const char *str2)
     return i;
 }
 
-static void OSD_AdjustEditorPosition(osdedit_t &e)
-{
-    e.pos = 0;
-    while (e.buf[e.pos])
-        e.pos++;
-    e.len = e.pos;
-
-    if (e.pos < e.start)
-    {
-        e.end   = e.pos;
-        e.start = e.end - OSD_EDIT_LINE_WIDTH;
-
-        if (e.start < 0)
-        {
-            e.end -= e.start;
-            e.start = 0;
-        }
-    }
-    else if (e.pos >= e.end)
-    {
-        e.start += (e.pos - e.end);
-        e.end += (e.pos - e.end);
-    }
-}
-
 static void OSD_HistoryPrev(void)
 {
+    lastmatch = nullptr;
     osdhist_t &h = osd->history;
 
     if (h.pos >= h.lines - 1)
@@ -1066,11 +1088,12 @@ static void OSD_HistoryPrev(void)
 
     Bmemcpy(e.buf, h.buf[++h.pos], OSDEDITLENGTH);
 
-    OSD_AdjustEditorPosition(e);
+    e.bind(e.buf, OSDEDITLENGTH);
 }
 
 static void OSD_HistoryNext(void)
 {
+    lastmatch = nullptr;
     osdhist_t &h = osd->history;
 
     if (h.pos < 0)
@@ -1080,10 +1103,8 @@ static void OSD_HistoryNext(void)
 
     if (h.pos == 0)
     {
-        e.len   = 0;
-        e.pos   = 0;
-        e.start = 0;
-        e.end   = OSD_EDIT_LINE_WIDTH;
+        e.buf[0] = 0;
+        e.bind(e.buf, OSDEDITLENGTH);
         h.pos  = -1;
 
         return;
@@ -1091,7 +1112,7 @@ static void OSD_HistoryNext(void)
 
     Bmemcpy(e.buf, h.buf[--h.pos], OSDEDITLENGTH);
 
-    OSD_AdjustEditorPosition(e);
+    e.bind(e.buf, OSDEDITLENGTH);
 }
 
 void OSD_HandleWheel()
@@ -1116,79 +1137,35 @@ void OSD_HandleWheel()
 
 int OSD_HandleChar(char ch)
 {
-    if (!osd || (osd->flags & OSD_CAPTURE) != OSD_CAPTURE)
-        return ch;
+    auto *line = OSD_ActiveLine();
+    if (!line) return ch;
+    if (line == &chatLine)
+    {
+        if (chatResult) return 0;
+        if (ch == asc_Enter || ch == asc_Escape) chatResult = ch == asc_Enter ? 1 : -1;
+        else if (ch == asc_BackSpace) line->erase(-1);
+        else line->insert(ch);
+        return 0;
+    }
 
     osdhist_t &h  = osd->history;
     osdedit_t &ed = osd->editor;
-
-    osdsymbol_t *       tabc      = NULL;
-    static osdsymbol_t *lastmatch = NULL;
+    osdsymbol_t *tabc = nullptr;
 
     if (ch != asc_Tab)
         lastmatch = NULL;
 
     switch (ch)
     {
-        case asc_Ctrl_A:  // jump to beginning of line
-            ed.pos   = 0;
-            ed.start = 0;
-            ed.end   = OSD_EDIT_LINE_WIDTH;
-            return 0;
-
-        case asc_Ctrl_B:  // move one character left
-            if (ed.pos > 0)
-                --ed.pos;
-            return 0;
-
-        case asc_Ctrl_C:  // discard line
-            ed.buf[ed.len] = 0;
-            OSD_Printf("%s\n", ed.buf);
-
-            ed.len    = 0;
-            ed.pos    = 0;
-            ed.start  = 0;
-            ed.end    = OSD_EDIT_LINE_WIDTH;
-            ed.buf[0] = 0;
-            return 0;
-
-        case asc_Ctrl_E:  // jump to end of line
-            ed.pos   = ed.len;
-            ed.end   = ed.pos;
-            ed.start = ed.end - OSD_EDIT_LINE_WIDTH;
-
-            if (ed.start < 0)
-            {
-                ed.start = 0;
-                ed.end   = OSD_EDIT_LINE_WIDTH;
-            }
-            return 0;
-
-        case asc_Ctrl_F:  // move one character right
-            if (ed.pos < ed.len)
-                ed.pos++;
-            return 0;
-
+        case asc_Ctrl_A: ed.selectAll(); return 0;
+        case asc_Ctrl_B: ed.move(-1, false, false); return 0;
+        case asc_Ctrl_E: ed.seek(ed.len); return 0;
+        case asc_Ctrl_F: ed.move(1, false, false); return 0;
         case asc_BackSpace:
 #ifdef __APPLE__
-        case 127:  // control h, backspace
+        case 127:
 #endif
-            if (!ed.pos || !ed.len)
-                return 0;
-
-            if ((osd->flags & OSD_OVERTYPE) == 0)
-            {
-                if (ed.pos < ed.len)
-                    Bmemmove(ed.buf + ed.pos - 1, ed.buf + ed.pos, ed.len - ed.pos);
-                ed.len--;
-            }
-
-            if (--ed.pos < ed.start)
-                ed.start--, ed.end--;
-#ifndef __APPLE__
-        fallthrough__;
-        case 127:  // handled in OSD_HandleScanCode (delete)
-#endif
+            ed.erase(-1);
             return 0;
 
         case asc_Tab:  // tab
@@ -1281,35 +1258,26 @@ int OSD_HandleChar(char ch)
 
             if (tabc)
             {
-                int editPos;
-
-                for (editPos = ed.pos; editPos > 0; editPos--)
-                    if (ed.buf[editPos - 1] == ' ')
-                        break;
-
-                ed.len = editPos;
-
-                for (int iter = 0; tabc->name[iter] && ed.len <= OSDEDITLENGTH - 1 && (ed.len < commonsize); editPos++, iter++, ed.len++)
-                    ed.buf[editPos] = tabc->name[iter];
-
-                ed.pos   = ed.len;
-                ed.end   = ed.pos;
-                ed.start = ed.end - OSD_EDIT_LINE_WIDTH;
-
-                if (ed.start < 0)
-                {
-                    ed.start = 0;
-                    ed.end   = OSD_EDIT_LINE_WIDTH;
-                }
-
+                // Tab completes only the word under the cursor. Keep
+                // arguments already typed to its right.
+                int begin = ed.pos, end = ed.pos;
+                while (begin > 0 && ed.buf[begin-1] != ' ') --begin;
+                while (end < ed.len && ed.buf[end] != ' ') ++end;
+                int const size = min<int>(commonsize, Bstrlen(tabc->name));
+                if (size > ed.limit - ed.len + end - begin) return 0;
+                ed.seek(begin);
+                ed.seek(end, true);
+                ed.removeSelection();
+                for (int i = 0; i < size; ++i)
+                    ed.insert(tabc->name[i]);
                 lastmatch = tabc;
             }
             return 0;
         }
 
         case asc_Ctrl_K:  // delete all to end of line
-            Bmemset(ed.buf + ed.pos, 0, OSDEDITLENGTH - ed.pos);
-            ed.len = ed.pos;
+            ed.anchor = ed.len;
+            ed.removeSelection();
             return 0;
 
         case asc_Ctrl_L:  // clear screen
@@ -1323,7 +1291,7 @@ int OSD_HandleChar(char ch)
                 if (!h.buf[0] || Bstrcmp(h.buf[0], ed.buf))
                 {
                     DO_FREE_AND_NULL(h.buf[h.maxlines - 1]);
-                    Bmemmove(&h.buf[1], &h.buf[0], sizeof(intptr_t) * h.maxlines - 1);
+                    Bmemmove(&h.buf[1], &h.buf[0], sizeof(h.buf[0]) * (h.maxlines - 1));
                     OSD_SetHistory(0, ed.buf);
 
                     if (h.lines < h.maxlines)
@@ -1338,10 +1306,8 @@ int OSD_HandleChar(char ch)
                 h.pos = -1;
             }
 
-            ed.len   = 0;
-            ed.pos   = 0;
-            ed.start = 0;
-            ed.end   = OSD_EDIT_LINE_WIDTH;
+            ed.buf[0] = 0;
+            ed.bind(ed.buf, OSDEDITLENGTH);
             return 0;
 
         case asc_Ctrl_N:  // next (ie. down arrow)
@@ -1353,64 +1319,18 @@ int OSD_HandleChar(char ch)
             return 0;
 
         case asc_Ctrl_U:  // delete all to beginning
-            if (ed.pos > 0 && ed.len)
-            {
-                if (ed.pos < ed.len)
-                    Bmemmove(ed.buf, ed.buf + ed.pos, ed.len - ed.pos);
-
-                ed.len -= ed.pos;
-                ed.pos   = 0;
-                ed.start = 0;
-                ed.end   = OSD_EDIT_LINE_WIDTH;
-            }
+            ed.anchor = 0;
+            ed.removeSelection();
             return 0;
 
-        case asc_Ctrl_W:  // delete one word back
-            if (ed.pos > 0 && ed.len > 0)
-            {
-                int editPos = ed.pos;
-
-                while (editPos > 0 && ed.buf[editPos - 1] == asc_Space) editPos--;
-                while (editPos > 0 && ed.buf[editPos - 1] != asc_Space) editPos--;
-
-                if (ed.pos < ed.len)
-                    Bmemmove(ed.buf + editPos, ed.buf + ed.pos, ed.len - ed.pos);
-
-                ed.len -= (ed.pos - editPos);
-                ed.pos = editPos;
-
-                if (ed.pos < ed.start)
-                {
-                    ed.start = ed.pos;
-                    ed.end   = ed.start + OSD_EDIT_LINE_WIDTH;
-                }
-            }
+        case asc_Ctrl_W:
+            ed.erase(-1, true);
             return 0;
 
         default:
-            if (ch >= asc_Space)  // text char
-            {
-                if ((osd->flags & OSD_OVERTYPE) == 0)
-                {
-                    if (ed.len == OSDEDITLENGTH)  // buffer full, can't insert another char
-                        return 0;
-
-                    if (ed.pos < ed.len)
-                        Bmemmove(ed.buf + ed.pos + 1, ed.buf + ed.pos, ed.len - ed.pos);
-
-                    ed.len++;
-                }
-                else if (ed.pos == ed.len)
-                    ed.len++;
-
-                ed.buf[ed.pos++] = ch;
-
-                if (ed.pos > ed.end)
-                    ed.start++, ed.end++;
-            }
+            ed.insert(ch, (osd->flags & OSD_OVERTYPE) != 0);
             return 0;
     }
-    return 0;
 }
 
 int OSD_HandleScanCode(uint8_t scanCode, int keyDown)
@@ -1432,7 +1352,15 @@ int OSD_HandleScanCode(uint8_t scanCode, int keyDown)
         return -1;
     }
     else if ((osd->flags & OSD_CAPTURE) == 0)
+    {
+        // The text event has already edited the message. Do not feed the
+        // same printable key to gameplay binds or Blood's scan queue.
+        if (keyDown && OSD_ActiveLine() &&
+            (scanCode == sc_Enter || scanCode == sc_kpad_Enter || scanCode == sc_Escape ||
+             scanCode == sc_BackSpace || (scanCode < 128 && g_keyAsciiTable[scanCode] >= 32)))
+            return 0;
         return 2;
+    }
 
     if (!keyDown)
     {
@@ -1445,7 +1373,6 @@ int OSD_HandleScanCode(uint8_t scanCode, int keyDown)
         return 0;
     }
 
-    osdedit_t &ed = osd->editor;
     osdkeytime    = osd->cb->gettime();
 
     switch (scanCode)
@@ -1469,97 +1396,15 @@ int OSD_HandleScanCode(uint8_t scanCode, int keyDown)
         break;
 
     case sc_Home:
-        if (osd->flags & OSD_CTRL)
-            draw.head = osd->text.lines-1;
-        else
-        {
-            ed.pos   = 0;
-            ed.start = ed.pos;
-            ed.end   = ed.start + OSD_EDIT_LINE_WIDTH;
-        }
-        break;
-
     case sc_End:
-        if (osd->flags & OSD_CTRL)
-            draw.head = 0;
-        else
-        {
-            ed.pos   = ed.len;
-            ed.end   = ed.pos;
-            ed.start = ed.end - OSD_EDIT_LINE_WIDTH;
-
-            if (ed.start < 0)
-            {
-                ed.start = 0;
-                ed.end   = OSD_EDIT_LINE_WIDTH;
-            }
-        }
+    case sc_LeftArrow:
+    case sc_RightArrow:
+    case sc_Delete:
+        OSD_EditKey(scanCode, osd->flags & OSD_CTRL, osd->flags & OSD_SHIFT);
         break;
 
     case sc_Insert:
         osd->flags = (osd->flags & ~OSD_OVERTYPE) | (-((osd->flags & OSD_OVERTYPE) == 0) & OSD_OVERTYPE);
-        break;
-
-    case sc_LeftArrow:
-        if (ed.pos > 0)
-        {
-            if (osd->flags & OSD_CTRL)
-            {
-                while (ed.pos > 0)
-                {
-                    if (ed.buf[ed.pos-1] != asc_Space)
-                        break;
-
-                    --ed.pos;
-                }
-
-                while (ed.pos > 0)
-                {
-                    if (ed.buf[ed.pos-1] == asc_Space)
-                        break;
-
-                    --ed.pos;
-                }
-            }
-            else --ed.pos;
-        }
-
-        if (ed.pos < ed.start)
-        {
-            ed.end -= (ed.start - ed.pos);
-            ed.start -= (ed.start - ed.pos);
-        }
-        break;
-
-    case sc_RightArrow:
-        if (ed.pos < ed.len)
-        {
-            if (osd->flags & OSD_CTRL)
-            {
-                while (ed.pos < ed.len)
-                {
-                    if (ed.buf[ed.pos] == asc_Space)
-                        break;
-
-                    ed.pos++;
-                }
-
-                while (ed.pos < ed.len)
-                {
-                    if (ed.buf[ed.pos] != asc_Space)
-                        break;
-
-                    ed.pos++;
-                }
-            }
-            else ed.pos++;
-        }
-
-        if (ed.pos >= ed.end)
-        {
-            ed.start += (ed.pos - ed.end);
-            ed.end += (ed.pos - ed.end);
-        }
         break;
 
     case sc_UpArrow:
@@ -1584,15 +1429,6 @@ int OSD_HandleScanCode(uint8_t scanCode, int keyDown)
         osd->flags = (osd->flags & ~OSD_CAPS) | (-((osd->flags & OSD_CAPS) == 0) & OSD_CAPS);
         break;
 
-    case sc_Delete:
-        if (ed.pos == ed.len || !ed.len)
-            return 0;
-
-        if (ed.pos <= ed.len-1)
-            Bmemmove(ed.buf+ed.pos, ed.buf+ed.pos+1, ed.len-ed.pos-1);
-
-        ed.len--;
-        break;
     }
 
     return 0;
@@ -1621,7 +1457,6 @@ void OSD_ResizeDisplay(int w, int h)
         osdrowscur = d.rows;
 
     osd->editor.start = d.head = t.pos = 0;
-    osd->editor.end = OSD_EDIT_LINE_WIDTH;
 
     whiteColorIdx = -1;
 
@@ -1798,10 +1633,19 @@ void OSD_Draw(void)
 
     osd->cb->drawchar(2 + offset, osdrowscur, '>', shade, osd->draw.promptpal);
 
-    int const len = min(osd->draw.cols-1-3 - offset, osd->editor.len - osd->editor.start);
-
-    for (int x=len-1; x>=0; x--)
-        osd->cb->drawchar(3 + x + offset, osdrowscur, osd->editor.buf[osd->editor.start+x], osd->draw.editshade<<1, osd->draw.editpal);
+    auto &line = osd->editor;
+    int const width = osd->draw.cols - 4 - offset;
+    line.scroll(width);
+    int const len = min(width, line.len - line.start);
+    for (int x = len - 1; x >= 0; --x)
+    {
+        int const i = line.start + x;
+        bool const marked = i >= line.first() && i < line.last();
+        if (marked)
+            osd->cb->drawchar(3 + x + offset, osdrowscur, '_', -32, osd->draw.promptpal);
+        osd->cb->drawchar(3 + x + offset, osdrowscur, line.buf[i],
+                          marked ? -32 : osd->draw.editshade<<1, marked ? osd->draw.promptpal : osd->draw.editpal);
+    }
 
     offset += 3 + osd->editor.pos - osd->editor.start;
 

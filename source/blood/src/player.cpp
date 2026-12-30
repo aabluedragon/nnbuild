@@ -3212,6 +3212,7 @@ int playerDamageSprite(int nSource, PLAYER *pPlayer, DAMAGE_TYPE nDamageType, in
                 sfxPlay3DSound(pSprite, 716, 0, 0);
                 break;
             case kDamageExplode:
+                NNB_AheadDestroyed(nSprite, nSource);
                 GibSprite(pSprite, GIBTYPE_7, NULL, NULL);
                 GibSprite(pSprite, GIBTYPE_15, NULL, NULL);
                 pPlayer->pSprite->cstat |= 32768;
@@ -3279,6 +3280,7 @@ int playerDamageSprite(int nSource, PLAYER *pPlayer, DAMAGE_TYPE nDamageType, in
         {
         case kDamageExplode:
             sfxPlay3DSound(pSprite, 717, 0, 0);
+            NNB_AheadDestroyed(nSprite, nSource);
             GibSprite(pSprite, GIBTYPE_7, NULL, NULL);
             GibSprite(pSprite, GIBTYPE_15, NULL, NULL);
             pPlayer->pSprite->cstat |= 32768;

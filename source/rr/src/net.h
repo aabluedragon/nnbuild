@@ -190,6 +190,7 @@ enum DukePacket_t
     PACKET_RESYNC_ASK,      // player -> host: send me the state of the match
     PACKET_RESYNC_STATE,    // host -> player: a piece of the state it takes in place
     PACKET_RESYNC_DONE,     // player -> host: took it (or could not), and the tick it plays on from
+    PACKET_INPUT_RESUME,    // player -> host: input gap after a suspension
 };
 
 enum netdisconnect_t
@@ -403,6 +404,7 @@ void    Net_ReceiveServerUpdate(ENetEvent *event);
 void    Net_SendClientUpdate(void);
 void    Net_ReceiveClientUpdate(ENetEvent *event);
 
+void    Net_BeginMessage(void);
 void    Net_SendMessage(void);
 void    Net_ReceiveMessage(uint8_t *pbuf, int32_t packbufleng);
 
@@ -497,6 +499,7 @@ void    faketimerhandler(void);
 #define Net_SendClientUpdate(...) ((void)0)
 #define Net_ReceiveClientUpdate(...) ((void)0)
 
+#define Net_BeginMessage(...) ((void)0)
 #define Net_SendMessage(...) ((void)0)
 #define Net_ReceiveMessage(...) ((void)0)
 

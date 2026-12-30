@@ -293,6 +293,7 @@ typedef struct nnb_ahead_t
         nnb_carframe_t car;
         int16_t statnum, picnum;
         uint16_t cstat;
+        int32_t hiddenUntil;   // tick after a predicted removal, zero otherwise
     } endSprite[MAXSPRITES];
     uint64_t hashWithout[2][MAXSPRITES];
     uint64_t sectWithout[2][MAXSECTORS];
@@ -912,8 +913,27 @@ static inline void NNB_AheadTouchSprite(nnb_ahead_t &a, int i)
     if (a.touchedSprite[i] < 0 && a.log >= 2)
         fprintf(stderr, "ahead: sprite %d (tile %d) touched in tick %d at %u ms\n", i, (int)sprite[i].picnum, (int)a.runTick, (unsigned)timerGetTicks());
     if (a.touchedSprite[i] < 0)
+    {
+        a.endSprite[i].hiddenUntil = 0;
         a.numTouched++;
+    }
     a.touchedSprite[i] = a.runTick;
+}
+
+// A rocket that is already in the starting snapshot hits in *both* runs.
+// The comparison alone then misses the victim and all its pieces. The
+// game knows who actually dealt lethal damage. Connect just that victim
+// to this player's impact, following normal sprite ownership for the
+// pieces. The match still owns damage, frags, messages and death sounds.
+static inline void NNB_AheadDestroyed(int victim, int source)
+{
+    if (g_nnbAhead != 1 || (unsigned)victim >= MAXSPRITES || source < 0 ||
+        !(NNB_ZpShown() & NNB_ZPF_ENVIRONMENT) || !g_nnbAheadState)
+        return;
+    auto &a = *g_nnbAheadState;
+    if (!a.game || source != a.game->me() || victim == source || NNB_AheadMade(a, victim))
+        return;
+    NNB_AheadTouchSprite(a, victim);
 }
 
 static inline void NNB_AheadTouchSect(nnb_ahead_t &a, int i)
@@ -1078,8 +1098,18 @@ static inline void NNB_AheadRecord(nnb_ahead_t &a, int s, int fields)
         {
             NNB_AheadSetBit(a.hide, i);   // the match's own is drawn as the run has it, or is gone
             auto const &obj = sprite[i];
-            a.endSprite[i] = { obj.xyz, alive ? a.train(obj.sectnum) : nnb_carframe_t{},
-                               (int16_t)obj.statnum, (int16_t)obj.picnum, (uint16_t)obj.cstat };
+            auto &end = a.endSprite[i];
+            // A replay can temporarily miss the impact, e.g. a napalm
+            // shot already in flight but not yet seen in a snapshot.
+            // Don't redraw the intact prop between the explosion and
+            // its tick in the match. A real allocation releases the slot
+            // in AheadSpawned, and a rejected hit can then show normally.
+            if (alive && !(obj.cstat & 32768) && a.touchedSprite[i] >= 0 &&
+                a.runFrom < end.hiddenUntil && obj.picnum == end.picnum)
+                continue;
+            end = { obj.xyz, alive ? a.train(obj.sectnum) : nnb_carframe_t{},
+                    (int16_t)obj.statnum, (int16_t)obj.picnum, (uint16_t)obj.cstat,
+                    !alive || (obj.cstat & 32768) ? a.runTick + 1 : 0 };
         }
         if (!alive || (unsigned)sprite[i].sectnum >= (unsigned)numsectors || (sprite[i].cstat & 32768))
             continue;

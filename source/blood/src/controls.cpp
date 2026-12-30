@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "function.h"
 #include "common_game.h"
 #include "blood.h"
+#include "osd.h"
 #include "config.h"
 #include "controls.h"
 #include "nnbtickinput.h"
@@ -416,8 +417,7 @@ void ctrlGetInput(void)
     {
         CONTROL_ClearButton(gamefunc_Send_Message);
         keyFlushScans();
-        gInputMode = INPUT_MODE_2;
-        gPlayerMsg.bTeamMessage = 0;
+        gPlayerMsg.Begin(false);
     }
 
     if (gGameStarted && gInputMode != INPUT_MODE_2 && gInputMode != INPUT_MODE_1
@@ -425,8 +425,7 @@ void ctrlGetInput(void)
     {
         CONTROL_ClearButton(gamefunc_Send_Message_Team);
         keyFlushScans();
-        gInputMode = INPUT_MODE_2;
-        gPlayerMsg.bTeamMessage = gGameOptions.nGameType == kGameTypeTeams;
+        gPlayerMsg.Begin(gGameOptions.nGameType == kGameTypeTeams);
     }
 
     if (BUTTON(gamefunc_AutoRun))

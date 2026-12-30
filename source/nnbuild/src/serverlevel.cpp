@@ -482,7 +482,9 @@ static void checkRoundLimits()
             board.team(player.ps->team, team.frags - team.suicides, true, team.name);
         }
     }
-    if (!nnbround::update(timerGetTicks(), limits, board)) return;
+    // A joining player can spend minutes downloading a pack. Finish the
+    // round on time and defer only the map switch until admission completes.
+    if (!nnbround::update(timerGetTicks(), limits, board, !Net_MapChangeWaitingForJoin())) return;
 
     // Use the normal host change, including custom content staging and the
     // NEW_GAME broadcast. Without a cycle, advance within the current episode.
@@ -516,11 +518,9 @@ static void checkRoundLimits()
 
 void Net_CheckMapRotation(void)
 {
-    if (Net_MapChangeWaitingForJoin())
-        return;
     if (!rotateRequested && !Net_ServerLevelChangePending())
         checkRoundLimits();
-    if (!rotateRequested || Net_ServerLevelChangePending())
+    if (!rotateRequested || Net_ServerLevelChangePending() || Net_MapChangeWaitingForJoin())
         return;
 
     rotateRequested = false;

@@ -83,6 +83,10 @@ static bool Ahead_IsProjectile(int i) { return sprite[i].statnum >= 200 && sprit
 static int Ahead_OwnerOf(int i)
 {
     int const o = sprite[i].owner;
+    // Chunks belong to a run record. Their source sprite is recorded
+    // explicitly by the death sequence.
+    if ((unsigned)o < kMaxRuns && RunData[o].nRef == kRunCreatureChunk && RunData[o].nVal == i)
+        return -1;
     if (sprite[i].statnum == 202 && (unsigned)o < kMaxRuns && RunData[o].nRef == kRunSnake)
     {
         int const nSnake = RunData[o].nVal >> 8;

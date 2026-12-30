@@ -7,8 +7,8 @@ namespace nnbround
 {
 Limits options;
 Result result;
-static uint32_t start;
-static bool running, advancing, firstProbe;
+static uint32_t start, duration;
+static bool running, advancing, firstProbe, clockProbe;
 
 bool setLimit(bool time, char const *value)
 {
@@ -21,8 +21,13 @@ bool setLimit(bool time, char const *value)
     }
     if (time)
     {
-        if (!*value && amount <= 1440) amount *= 60;
-        else if ((*value != 's' && *value != 'S') || value[1]) return false;
+        if (*value && value[1]) return false;
+        if (!*value || *value == 'm' || *value == 'M')
+        {
+            if (amount > 1440) return false;
+            amount *= 60;
+        }
+        else if (*value != 's' && *value != 'S') return false;
         options.seconds = amount;
     }
     else
@@ -78,7 +83,15 @@ void Standings::team(int id, int score, bool total, char const *name)
 void reset()
 {
     result = {};
-    running = advancing = firstProbe = false;
+    duration = 0;
+    running = advancing = firstProbe = clockProbe = false;
+}
+
+Clock clockAt(uint32_t now)
+{
+    if (!duration || intermission()) return {};
+    uint32_t const elapsed = now - start;
+    return {elapsed >= duration ? 0u : duration - elapsed, duration};
 }
 
 static void report(char const *source)
@@ -90,29 +103,39 @@ static void report(char const *source)
     std::fflush(stdout);
 }
 
-bool update(uint32_t now, Limits limits, Standings &board)
+bool update(uint32_t now, Limits limits, Standings &board, bool canAdvance)
 {
     if (result.count)
     {
-        if (advancing || result.left(now)) return false;
+        if (advancing || !canAdvance || result.left(now)) return false;
         advancing = true;
         return true;
     }
     if (!limits.enabled() || !board.count)
     {
         running = false;  // Empty dedicated servers wait for the first player.
+        duration = 0;
+        clockProbe = false;
         return false;
     }
     if (!running)
     {
         start = now;
         running = true;
+        firstProbe = limits.seconds > 0;
+        if (limits.seconds > 0)
+        {
+            std::printf("Match clock started at %02d:%02d (%d seconds).\n",
+                        limits.seconds / 60, limits.seconds % 60, limits.seconds);
+            std::fflush(stdout);
+        }
     }
+    duration = limits.seconds > 0 ? 1000u * limits.seconds : 0;
     bool byFrags = false;
     if (limits.frags > 0)
         for (int i = 0; i < board.count; ++i)
             byFrags |= board.rows[i].score >= limits.frags;
-    if (!byFrags && (limits.seconds <= 0 || now - start < 1000u * limits.seconds)) return false;
+    if (!byFrags && (!duration || clockAt(now).left)) return false;
 
     // Stable ordering for presentation only. Equal scores share first place.
     for (int i = 1; i < board.count; ++i)
@@ -135,11 +158,28 @@ bool probeDue(uint32_t now, uint32_t last)
     // Do not wait for the next one-second ping to show a winner.
     bool const send = firstProbe || !last || now - last >= 1000;
     firstProbe = false;
+    // Older clients expect an exact-length skin roster after the pings.
+    // Keep every other roster in that format on timed servers.
+    if (send) clockProbe = duration && !clockProbe;
     return send;
 }
 
-int write(uint8_t *data, int room, uint32_t now)
+static constexpr int clockSize = 11;
+
+int write(uint8_t *data, int room, uint32_t now, bool spectator)
 {
+    if (!intermission() && (clockProbe || spectator) && room >= clockSize)
+    {
+        auto const clock = clockAt(now);
+        if (!clock.left) return 0;
+        data[0] = 'R'; data[1] = 'T'; data[2] = 1;
+        for (int b = 0; b < 4; ++b)
+        {
+            data[3+b] = uint8_t(clock.total >> (8*b));
+            data[7+b] = uint8_t(clock.left >> (8*b));
+        }
+        return clockSize;
+    }
     int const left = result.left(now);
     if (!left || room < maxWire) return 0;
     data[0] = 'R'; data[1] = 'D'; data[2] = 1;
@@ -160,6 +200,24 @@ int write(uint8_t *data, int room, uint32_t now)
 
 int read(uint8_t const *data, int size, uint32_t now)
 {
+    if (size >= clockSize && data[0] == 'R' && data[1] == 'T' && data[2] == 1)
+    {
+        uint32_t total = 0, left = 0;
+        for (int b = 0; b < 4; ++b)
+        {
+            total |= uint32_t(data[3+b]) << (8*b);
+            left |= uint32_t(data[7+b]) << (8*b);
+        }
+        if (!left || left > total || total > 86400000 || total % 1000) return 0;
+        // The two machines' clocks have different origins. Anchor to the
+        // host's elapsed time and never rewind for a late or repeated probe.
+        if (!intermission() && (!duration || left < clockAt(now).left))
+        {
+            start = now - (total - left);
+            duration = total;
+        }
+        return clockSize;
+    }
     if (size < 8 || data[0] != 'R' || data[1] != 'D' || data[2] != 1 || data[3] > 3) return 0;
     Result next;
     next.teams = data[3] & 1;

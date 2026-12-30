@@ -43,6 +43,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "nnbscore.h"    // NNBuild: scoreboard ping
 #include "nnblatejoin.h" // NNBuild: taking players into a running match, the waits (every game)
 #include "nnbpacket.h"   // NNBuild: the bytes of a message, one writer and reader for every game
+#include "nnbresume.h"
 #include "nnbrewind.h"   // NNBuild: lag compensation, a shot hits what the shooter saw (every game)
 #include "nnbzeroping.h"  // NNBuild: the match's --zeroping fields, the match run ahead
 extern int g_nnbNoLagComp;  // mmulti.cpp: --nolagcomp
@@ -1599,14 +1600,16 @@ UpdateInputs(int rows)
         return;
 
     if (Net_Async() && myconnectindex != connecthead && MovesPerPacket == 1)
-        NNB_AsyncCatchUp(&s_asyncOwed, NNB_ASYNC_OWED_N, Player[myconnectindex].movefifoend, (int32_t)movefifoplc,
-                         (int32_t)Player[connecthead].movefifoend, MOVEFIFOSIZ,
-                         [](int32_t t) -> SW_PACKET & { return Player[myconnectindex].inputfifo[t & (MOVEFIFOSIZ - 1)]; },
-                         [](int32_t, SW_PACKET &in) {
-                             in.q16ang = Player[myconnectindex].camq16ang;
-                             in.q16horiz = Player[myconnectindex].camq16horiz;
-                             Net_SendClientInput(&in);
-                         }, Net_Owed{}, NNB_AsyncInitialLead(mmulti_slotjoinrtt(connecthead), 120 / synctics));
+        NNB_AsyncPlayerCatchUp(&s_asyncOwed, NNB_ASYNC_OWED_N, Player[myconnectindex].movefifoend, (int32_t)movefifoplc,
+                               (int32_t)Player[connecthead].movefifoend, MOVEFIFOSIZ,
+                               [](int32_t t) -> SW_PACKET & { return Player[myconnectindex].inputfifo[t & (MOVEFIFOSIZ - 1)]; },
+                               [](int32_t, SW_PACKET &in) {
+                                   in.q16ang = Player[myconnectindex].camq16ang;
+                                   in.q16horiz = Player[myconnectindex].camq16horiz;
+                                   Net_SendClientInput(&in);
+                               }, Net_Owed{}, NNB_AsyncInitialLead(mmulti_slotjoinrtt(connecthead), 120 / synctics),
+                               s_asyncClock, { SW_StreamResumeEpoch(), PACKET_TYPE_RESUME,
+                                               [](uint8_t *msg, int len) { netsendpacket(connecthead, msg, len); } });
 
     bool const packetHeading = getinput(&loc, FALSE, rows);
 
@@ -2644,6 +2647,13 @@ getpackets(void)
             break;
         }
 
+        case PACKET_TYPE_RESUME:
+            if (Net_Async() && MovesPerPacket == 1 && myconnectindex == connecthead &&
+                (unsigned)otherconnectindex < MAX_SW_PLAYERS_REG && otherconnectindex != myconnectindex &&
+                NNB_AsyncAcceptResume(s_asyncIn[otherconnectindex], s_asyncBase[otherconnectindex],
+                                      (int32_t)movefifosendplc, SW_StreamResumeEpoch(), NNB_ReaderAt(packbuf, packbufleng, 1)))
+                SW_NetHeardInput(otherconnectindex);
+            break;
         case PACKET_TYPE_SLAVE_TO_MASTER:
         {
             // Here master is receiving

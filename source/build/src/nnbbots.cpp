@@ -103,7 +103,7 @@ bool prepare(Game game, int &argc, char const *const *&argv)
             bool const time = *key == 't';
             if (!nnbround::setLimit(time, value))
             {
-                if (time) fprintf(stderr, "Expected --timelimit 0..1440 minutes or 0s..86400s.\n");
+                if (time) fprintf(stderr, "Expected --timelimit 0..1440 minutes (10 or 10m) or 0s..86400s.\n");
                 else fprintf(stderr, "Expected --fraglimit 0..%d.\n", nnbround::maxFrags);
                 return false;
             }

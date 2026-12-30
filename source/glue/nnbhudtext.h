@@ -5,6 +5,32 @@
 // The compact frag list uses the rightmost 61 of 320 virtual units.
 constexpr int NNB_FRAG_MARGIN = 64;
 
+// A pickup and the weapon it selects can have different quote numbers,
+// colours and punctuation. Keep word boundaries and any ammo counts.
+static inline bool NNB_SameHudNotice(char const *a, char const *b)
+{
+    auto next = [](char const *&p) {
+        while (*p == '^' && p[1] >= '0' && p[1] <= '9')
+        {
+            p += 2;
+            if (*p >= '0' && *p <= '9')
+                ++p;
+        }
+        if (*p == '!' && !p[1])
+            ++p;
+        unsigned char const c = *p++;
+        return c >= 'a' && c <= 'z' ? c - 'a' + 'A' : int(c);
+    };
+    for (int n = 0;; ++n)
+    {
+        int const c = next(a);
+        if (c != next(b))
+            return false;
+        if (!c)
+            return n > 0;
+    }
+}
+
 // Return one line and advance the source. Measure with the game's own font,
 // prefer whole words, and always consume a character for unbroken names.
 // Only the drawing copy is split. Console history retains the original.

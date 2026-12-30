@@ -72,6 +72,9 @@ enum
 {
     NNB_STREAM_VERSION = 1,
     NNB_STREAM_KEY_HEAD = 48,
+    // Key flags (offset 6). Older readers test only the low delta bit.
+    NNB_STREAM_KEY_DELTA = 1,
+    NNB_STREAM_KEY_RESUME = 2,        // host accepts a range of already confirmed idle ticks
     NNB_STREAM_SNAP_HEAD = 32,
     NNB_STREAM_FRAG = 1000,            // bytes of a snapshot in one datagram
     NNB_STREAM_FRAG_HEAD = 4,          // [number 2][piece 1][pieces 1]
@@ -394,7 +397,8 @@ typedef struct
     nnb_streamwrite_t updates;         // this player's bandwidth clock
     uint32_t chargedBytes;            // snapshots and incremental key traffic on this connection
     bool     said;                    // the log has said that this player is fed
-    bool     unheard;                 // a newcomer whose own input has not come yet (NNB_StreamHostNewcomer)
+    bool     unheard;                 // waiting for an async player's first input after loading
+    bool     hadInput;                // this peer sends async input, unlike lockstep or a spectator
 } nnb_streampeer_t;
 
 typedef struct
@@ -503,7 +507,10 @@ static inline void NNB_StreamHostNewcomer(nnb_streamhost_t *h, int p)
 static inline void NNB_StreamHostHeard(nnb_streamhost_t *h, int p)
 {
     if (p >= 0 && p < NNB_RESYNC_MAXPLAYERS)
+    {
         h->peer[p].unheard = false;
+        h->peer[p].hadInput = true;
+    }
 }
 
 // Whether the host streams to player <p> now.
@@ -538,6 +545,13 @@ static inline void NNB_StreamHostNewCount(nnb_streamhost_t *h)
     for (auto &pe : h->peer)
     {
         NNB_StreamPeerDrop(&pe);
+        // A background tab can finish the level handshake while still
+        // clearing packets from the old level. Sending its first key
+        // then can lose that whole transfer and cost an eight-second
+        // ACK timeout. As for a new arrival, wait for the first input
+        // of this count. Other players continue receiving states.
+        pe.unheard |= pe.hadInput;
+        pe.hadInput = false;
         pe.holds = false;
         pe.updates = {};
         pe.chargedBytes = 0;
@@ -661,7 +675,7 @@ static inline uint8_t *NNB_StreamKeyMessage(nnb_streamhost_t *h, const nnb_strea
         return nullptr;
     memcpy(msg, "NNBK", 4);
     NNB_StatePut16(msg + 4, NNB_STREAM_VERSION);
-    NNB_StatePut16(msg + 6, from ? 1 : 0);
+    NNB_StatePut16(msg + 6, NNB_STREAM_KEY_RESUME | (from ? NNB_STREAM_KEY_DELTA : 0));
     NNB_StatePut16(msg + 8, game);
     NNB_StatePut16(msg + 10, sections);
     NNB_StatePut32(msg + 12, format);
@@ -700,7 +714,7 @@ static inline bool NNB_StreamHostPump(nnb_streamhost_t *h, int count, Game &g, u
     if (count > NNB_RESYNC_MAXPLAYERS)
         count = NNB_RESYNC_MAXPLAYERS;
 
-    bool anyone = false;
+    bool anyone = false, waiting = false;
     for (int p = 0; p < NNB_RESYNC_MAXPLAYERS; p++)
     {
         nnb_streampeer_t *const pe = &h->peer[p];
@@ -711,7 +725,10 @@ static inline bool NNB_StreamHostPump(nnb_streamhost_t *h, int count, Game &g, u
             continue;
         }
         if (pe->unheard)
+        {
+            waiting = true;
             continue;
+        }
         anyone = true;
         if (pe->sent && now - pe->since > NNB_STREAM_KEY_ANSWER_MS)
         {
@@ -766,7 +783,9 @@ static inline bool NNB_StreamHostPump(nnb_streamhost_t *h, int count, Game &g, u
             }
         }
     }
-    if (!anyone && h->key[0].have)
+    // A connected player awaiting its first input still owns a slot.
+    // Clearing the host here would also clear the epoch and the wait.
+    if (!anyone && !waiting && h->key[0].have)
         NNB_StreamHostReset(h);
     return anyone;
 }
@@ -1239,6 +1258,7 @@ typedef struct
         bool on;
     } previous;
     bool     waitKey;                 // a new count of ticks: no snapshot until a key of it is here
+    bool     canResume;               // advertised by a verified key from this host
     bool     oldHave;                 // (whether a key was held when that count began,
     uint8_t  oldEpoch;                //  and its epoch)
     uint32_t game, format, sections;
@@ -1278,6 +1298,11 @@ static inline void NNB_StreamPlayerDropQueue(nnb_streamplayer_t *pl)
         q.len = 0;
     }
     pl->collecting = false;
+}
+
+static inline int NNB_StreamResumeEpoch(nnb_streamplayer_t const *pl)
+{
+    return pl->key.have && !pl->waitKey && pl->canResume ? (int)pl->key.epoch : -1;
 }
 
 static inline void NNB_StreamPlayerReset(nnb_streamplayer_t *pl)
@@ -1515,7 +1540,8 @@ static inline bool NNB_StreamPlayerKey(nnb_streamplayer_t *pl, const uint8_t *ms
         *why = "it is not a key";
         return false;
     }
-    bool const delta = (NNB_StateGet16(msg + 6) & 1) != 0;
+    uint16_t const flags = NNB_StateGet16(msg + 6);
+    bool const delta = (flags & NNB_STREAM_KEY_DELTA) != 0;
     int32_t const raw = (int32_t)NNB_StateGet32(msg + 20), n = (int32_t)NNB_StateGet32(msg + 24);
     int32_t const zsize = (int32_t)NNB_StateGet32(msg + 28);
     uint8_t const id = msg[32], baseId = msg[33], epoch = msg[34];
@@ -1585,6 +1611,7 @@ static inline bool NNB_StreamPlayerKey(nnb_streamplayer_t *pl, const uint8_t *ms
     pl->key.epoch = epoch;
     pl->key.madeMs = now;
     pl->key.have = true;
+    pl->canResume = (flags & NNB_STREAM_KEY_RESUME) != 0;
     pl->game = NNB_StateGet16(msg + 8);
     pl->sections = NNB_StateGet16(msg + 10);
     pl->format = NNB_StateGet32(msg + 12);
@@ -1755,9 +1782,12 @@ static inline void NNB_StreamQueueKey(nnb_streamplayer_t *pl)
 //   void done(int32_t tick, int32_t at, bool ok)
 //   void say(int level, const char *text)
 template <typename Game>
-static inline void NNB_StreamPlayerRun(nnb_streamplayer_t *pl, nnb_resyncplayer_t *rp, Game &g, uint32_t now)
+static inline void NNB_StreamPlayerRun(nnb_streamplayer_t *pl, nnb_resyncplayer_t *rp, Game &g, uint32_t now,
+                                       void (*progress)(int, int, int, uint32_t) = nullptr)
 {
     NNB_ResyncPlayerSetup(rp);
+    if (progress && (pl->waitKey || !pl->key.have))
+        progress(rp->id, rp->got, rp->total, now);
     // While the host's states come, this player asks for nothing.
     rp->streamed = NNB_StreamPlayerFed(pl, now);
     if (!rp->data || rp->got != rp->total || !rp->seen || !rp->seen[0] || memcmp(rp->data, "NNBK", 4))

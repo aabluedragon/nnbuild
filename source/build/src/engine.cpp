@@ -13,6 +13,7 @@
 #include "build.h"
 #include "nnbwebjoin.h"
 #include "nnbloadui.h"
+#include "../../glue/nnbstreamtiming.h"
 #include "../../glue/nnbround.h"
 #ifdef __EMSCRIPTEN__
 # include <emscripten.h>
@@ -12543,6 +12544,17 @@ struct LevelProgress
     uint32_t started, updated;
 };
 static LevelProgress fileProgress, levelProgress;
+static nnb_catchupprogress_t catchUp;
+
+void NNB_CatchUpProgress(int32_t simulated, int32_t made, int32_t received)
+{
+    catchUp.observe(simulated, made, received, timerGetTicks());
+}
+
+void NNB_CatchUpKey(int id, int received, int total, uint32_t now)
+{
+    catchUp.transfer(id, received, total, now);
+}
 
 void NNB_LevelProgress(char const *name, int32_t done, int32_t total, uint32_t started, bool bytes, char const *map)
 {
@@ -12560,6 +12572,7 @@ void NNB_LevelProgress(char const *name, int32_t done, int32_t total, uint32_t s
     }
 #endif
     auto &p = bytes ? fileProgress : levelProgress;
+    catchUp = {};
     if (total <= 0 || done < 0)
     {
         p = {};
@@ -12668,6 +12681,69 @@ public:
 };
 }
 
+// The games place their prompts beside their own HUDs. A fixed-width
+// font keeps the caret and highlight aligned even inside colour codes.
+void OSD_DrawChat(int y, bool team)
+{
+    auto *line = OSD_ActiveLine();
+    if (!line || line == &osd->editor || g_forceHeadless || xdim < 160 || ydim < 100) return;
+    int const s = max(1, min(xdim / 360, (ydim + 85) / 300));
+    int const cell = 8*s, left = 4*s, x = left + 6*cell;
+    int const columns = min(72, (xdim*4/5 - x) / cell - 1);
+    y = clamp(y, 0, ydim-14*s);
+    line->scroll(columns);
+    int const lo = max(line->first() - line->start, 0);
+    int const hi = min(line->last() - line->start, columns);
+    int const panel = paletteGetClosestColorUpToIndex(12, 19, 30, 254);
+    int const accent = paletteGetClosestColorUpToIndex(88, 211, 255, 254);
+    int const highlight = paletteGetClosestColorUpToIndex(36, 90, 158, 254);
+    ScreenOverlay screen;
+    screen.rect(left, y, (7+columns)*cell, 14*s, panel);
+    screen.text(left+3*s, y+3*s, team ? "TEAM:" : "SAY:", s, accent);
+    if (hi > lo)
+        screen.rect(x+lo*cell, y+s, (hi-lo)*cell, 12*s, highlight);
+    screen.text(x, y+3*s, line->buf+line->start, s, whitecol, columns);
+    screen.rect(x+(line->pos-line->start)*cell-s, y+2*s, s, 10*s, accent);
+}
+
+// Shared by the games and spectators. Stay below the pickup line and
+// between the chat area and the compact player list.
+static void drawMatchClock()
+{
+    if (g_forceHeadless || xdim < 200 || ydim < 120 || levelProgress.total || fileProgress.total) return;
+    auto const clock = nnbround::clockAt(timerGetTicks());
+    if (!clock.left) return;
+    int const seconds = (clock.left + 999) / 1000;
+    char text[16];
+    if (seconds >= 3600)
+        Bsnprintf(text, sizeof(text), "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    else
+        Bsnprintf(text, sizeof(text), "%02d:%02d", seconds / 60, seconds % 60);
+
+    int const s = max(1, min(xdim / 300, (ydim + 100) / 290));
+    int const width = (19 + 8 * (int)Bstrlen(text)) * s;
+    int const x = (xdim - width) / 2, y = ydim / 20;
+    int const panel = paletteGetClosestColorUpToIndex(12, 19, 30, 254);
+    int const track = paletteGetClosestColorUpToIndex(52, 70, 88, 254);
+    int const accent = seconds <= 10 ? paletteGetClosestColorUpToIndex(255, 85, 68, 254)
+                     : seconds <= 60 ? paletteGetClosestColorUpToIndex(255, 193, 55, 254)
+                                     : paletteGetClosestColorUpToIndex(88, 211, 255, 254);
+    ScreenOverlay screen;
+    screen.rect(x-s, y-s, width+2*s, 16*s, blackcol);
+    screen.rect(x, y, width, 13*s, panel);
+    screen.rect(x, y+13*s, width, s, track);
+    screen.rect(x, y+13*s, max(1, (int)(int64_t(width)*clock.left / clock.total)), s, accent);
+    // Clock face in the same pixel grid as the digits.
+    screen.rect(x+5*s, y+2*s, 5*s, 9*s, accent);
+    screen.rect(x+4*s, y+3*s, 7*s, 7*s, accent);
+    screen.rect(x+3*s, y+4*s, 9*s, 5*s, accent);
+    screen.rect(x+5*s, y+3*s, 5*s, 7*s, panel);
+    screen.rect(x+4*s, y+4*s, 7*s, 5*s, panel);
+    screen.rect(x+7*s, y+4*s, s, 3*s, accent);
+    screen.rect(x+8*s, y+6*s, 2*s, s, accent);
+    screen.text(x+16*s, y+3*s, text, s, seconds <= 10 ? accent : whitecol);
+}
+
 static void drawRoundResult()
 {
     auto const &r = nnbround::result;
@@ -12748,14 +12824,22 @@ static void drawRoundResult()
 // game font or art. Scale the Build text font at high resolutions.
 static void drawLevelProgress()
 {
-    if (!levelProgress.total && !fileProgress.total)
+    if (!levelProgress.total && !fileProgress.total && !catchUp.left)
         return;
 
     uint32_t const now = timerGetTicks();
     if (fileProgress.total && now - fileProgress.updated > 5000)
         fileProgress = {};
     bool const download = fileProgress.total > 0 && (fileProgress.done < fileProgress.total || !levelProgress.total);
-    LevelProgress const p = download ? fileProgress : levelProgress;
+    LevelProgress p = download ? fileProgress : levelProgress;
+    if (!p.total && catchUp.visible(now))
+    {
+        auto const &key = catchUp.key;
+        if (key.total)
+            p = { "Receiving match state", "", key.done, key.total, key.started, catchUp.updated };
+        else
+            p = { "Catching up to match", "", catchUp.peak - catchUp.left, catchUp.peak, catchUp.started, catchUp.updated };
+    }
     if (fileProgress.total && fileProgress.done == fileProgress.total)
         fileProgress = {};
     levelProgress = {}; // Cache progress belongs only to the frame that requested it.
@@ -12853,6 +12937,7 @@ void videoNextPage(void)
             benchmarkScreenshot = 0;
         }
 
+        drawMatchClock();
         drawRoundResult();
         drawLevelProgress();
         OSD_Draw();

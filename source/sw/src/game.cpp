@@ -24347,6 +24347,7 @@ void GetMessageInput(PLAYERp pp)
     int pnum = myconnectindex;
     signed char MNU_InputSmallString(char *, short);
     static SWBOOL TeamSendAll;
+    static bool choosingRecipient;
 #define TEAM_MENU "A - Send to ALL,  T - Send to TEAM"
     static char HoldMessageInputString[256];
     int i;
@@ -24362,10 +24363,9 @@ void GetMessageInput(PLAYERp pp)
             InputMode = TRUE;
             TeamSendAll = FALSE;
 
-            if (MessageInputMode)
-            {
-                memset(MessageInputString, '\0', sizeof(MessageInputString));
-            }
+            choosingRecipient = false;
+            memset(MessageInputString, 0, sizeof(MessageInputString));
+            OSD_BeginChat(MessageInputString, 121, [] { return MessageInputMode && !choosingRecipient; });
         }
     }
     else if (MessageInputMode && !ConInputMode)
@@ -24374,7 +24374,10 @@ void GetMessageInput(PLAYERp pp)
             SetRedrawScreen(pp);
 
         // get input
-        switch (MNU_InputSmallString(MessageInputString, 320-20))
+        // The team recipient prompt is a single-key choice, not part of the text.
+        int const result = OSD_ChatResult();
+        switch (choosingRecipient ? MNU_InputSmallString(MessageInputString, 320-20)
+                                  : result < 0 ? -1 : result ? FALSE : TRUE)
         {
         case -1: // Cancel Input (pressed ESC) or Err
             MessageInputMode = FALSE;
@@ -24396,7 +24399,7 @@ void GetMessageInput(PLAYERp pp)
             {
                 if (gNet.TeamPlay)
                 {
-                    if (memcmp(MessageInputString, TEAM_MENU, sizeof(TEAM_MENU)) != 0)
+                    if (!choosingRecipient)
                     {
                         // see if its a command
                         if (IsCommand(MessageInputString))
@@ -24406,11 +24409,12 @@ void GetMessageInput(PLAYERp pp)
                         else
                         {
                             strcpy(HoldMessageInputString, MessageInputString);
+                            choosingRecipient = true;
                             strcpy(MessageInputString, TEAM_MENU);
                             break;
                         }
                     }
-                    else if (memcmp(MessageInputString, TEAM_MENU, sizeof(TEAM_MENU)) == 0)
+                    else
                     {
                         strcpy(MessageInputString, HoldMessageInputString);
                         TeamSendAll = TRUE;
@@ -24475,7 +24479,7 @@ SEND_MESSAGE:
 
         case TRUE: // Got input
 
-            if (gNet.TeamPlay)
+            if (choosingRecipient && gNet.TeamPlay)
             {
                 if (memcmp(MessageInputString, TEAM_MENU "a", sizeof(TEAM_MENU)+1) == 0)
                 {

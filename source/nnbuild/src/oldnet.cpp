@@ -1,6 +1,7 @@
 #define OLDNET_CPP_
 
 #include "duke3d.h"
+#include "osd.h"
 #include "nnbbots.h"
 #include "conlabels.h"
 #include "crc32.h"
@@ -13,6 +14,7 @@
 #include "viewtrace.h"
 #include "nnblatejoin.h"   // NNBuild: taking players into a running match, the waits (every game)
 #include "nnbasync.h"      // NNBuild: async netplay, the host never waits (every game)
+#include "nnbresume.h"
 #include "nnbstate.h"      // NNBuild: the state a joiner receives, one container for every game
 #include "nnbresync.h"     // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbstream.h"     // NNBuild: the state stream, the host's state goes to every player all the time (every game)
@@ -219,6 +221,8 @@ static nnb_asyncbase_t g_asyncBase[MAXPLAYERS];   // what each tick's stand-in h
 static nnb_asyncclock_t g_asyncClock;
 // Player: its turning and walking the match has yet to use (glue/nnbasync.h).
 static nnb_asyncowed_t g_asyncOwed;
+static nnb_streamhost_t streamHost;
+static nnb_streamplayer_t streamPlayer;
 // What a late input carries (glue/nnbasync.h): turning, looking, walking.
 struct Net_Owed
 {
@@ -1826,11 +1830,13 @@ void Net_HandleInput(int rows)
     bool const asyncPlayer = g_netAsyncMode && numplayers >= 2 && myconnectindex != connecthead;
 
     if (asyncPlayer)
-        NNB_AsyncCatchUp(&g_asyncOwed, NNB_ASYNC_OWED_N, g_player[myconnectindex].movefifoend, movefifoplc,
-                         g_player[connecthead].movefifoend, MOVEFIFOSIZ,
-                         [](int32_t t) -> input_t & { return inputfifo[t & (MOVEFIFOSIZ - 1)][myconnectindex]; },
-                         [](int32_t, input_t const &in) { Net_SendClientInput(&in); }, Net_Owed{},
-                         NNB_AsyncInitialLead(mmulti_slotjoinrtt(connecthead), REALGAMETICSPERSEC));
+        NNB_AsyncPlayerCatchUp(&g_asyncOwed, NNB_ASYNC_OWED_N, g_player[myconnectindex].movefifoend, movefifoplc,
+                               g_player[connecthead].movefifoend, MOVEFIFOSIZ,
+                               [](int32_t t) -> input_t & { return inputfifo[t & (MOVEFIFOSIZ - 1)][myconnectindex]; },
+                               [](int32_t, input_t const &in) { Net_SendClientInput(&in); }, Net_Owed{},
+                               NNB_AsyncInitialLead(mmulti_slotjoinrtt(connecthead), REALGAMETICSPERSEC), g_asyncClock,
+                               { NNB_StreamResumeEpoch(&streamPlayer), PACKET_TYPE_RESUME,
+                                 [](uint8_t *msg, int len) { mmulti_sendpacket(connecthead, msg, len); } });
 
     // How far this machine's input may run ahead of the game. One second is
     // more than any playable ping needs; while the match waits for a player
@@ -2381,6 +2387,12 @@ static void Net_ParsePackets_(void)
                 Net_ReadHostTick(other, packbufleng);
                 break;
             }
+            case PACKET_TYPE_RESUME:
+                if (g_netAsyncMode && myconnectindex == connecthead && (unsigned)other < MAXPLAYERS &&
+                    other != myconnectindex && g_player[other].connected)
+                    NNB_AsyncAcceptResume(g_asyncIn[other], g_asyncBase[other], movefifosendplc,
+                                          streamHost.epoch, NNB_ReaderAt(packbuf, packbufleng, 1));
+                break;
             case PACKET_TYPE_SLAVE_TO_MASTER:  //[1] (receive slave sync buffer)
             {
                 nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
@@ -4290,8 +4302,6 @@ static int Net_LateJoinStreamStep(int32_t slot)
 // ---------------------------------------------------------------------------
 static nnb_resynchost_t   resyncHost[MAXPLAYERS];
 static nnb_resyncplayer_t resyncPlayer;
-// The state stream (glue/nnbstream.h): the host's side and a player's.
-static nnb_streamhost_t   streamHost;
 // The state stream waits for a newcomer's own input (glue/nnbstream.h,
 // NNB_StreamHostNewcomer).
 static void Net_StreamHeard(int slot, bool newcomer)
@@ -4319,7 +4329,6 @@ static void Net_StartSlotInputs(int32_t slot, int32_t tick)
     NNB_AsyncBaseReset(&g_asyncBase[slot]);
     NNB_StreamPeerReset(&streamHost.peer[slot]);
 }
-static nnb_streamplayer_t streamPlayer;
 static void Net_StreamFloor(int32_t tick) { NNB_StreamPlayerFloor(&streamPlayer, tick); }
 static int32_t            resyncSavedSound;
 static hostevent_t        resyncFired[64];      // player: world changes of the last ticks (run again after a state)
@@ -4450,7 +4459,11 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     // The view from behind (F7): a key of this computer's, set in its own
     // copy of its player alone. (Taken from the host's state, ten times a
     // second, it went back to the view from the eyes at once.)
-    int16_t const myOverShoulder = g_player[myconnectindex].ps ? g_player[myconnectindex].ps->over_shoulder_on : 0;
+    auto const local = g_player[myconnectindex].ps;
+    int16_t const myOverShoulder = local ? local->over_shoulder_on : 0;
+    // A joining slot can have zero zoom until its first new game. Neither
+    // the server's view nor a rollback should change the local map scale.
+    int const myZoom = local && local->zoom > 0 ? local->zoom : PLAYER_MAP_ZOOM;
     static decltype(show2dsector) myMap;
     Bmemcpy(myMap, show2dsector, sizeof(myMap));
     if (!ahead)
@@ -4501,7 +4514,10 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     ud.gm = myGm;
     screenpeek = myScreenpeek;
     if (g_player[myconnectindex].ps)
+    {
         g_player[myconnectindex].ps->over_shoulder_on = myOverShoulder;
+        g_player[myconnectindex].ps->zoom = myZoom;
+    }
     ud.auto_run = myAutoRun;
     ud.crosshair = myCrosshair;
     if (keepHudSize)
@@ -4948,7 +4964,7 @@ void Net_ResyncService(void)
     else
     {
         DukeResyncPlayer game;
-        NNB_StreamPlayerRun(&streamPlayer, &resyncPlayer, game, now);
+        NNB_StreamPlayerRun(&streamPlayer, &resyncPlayer, game, now, NNB_CatchUpKey);
         NNB_ResyncPlayerRun(&resyncPlayer, game, now);
         NNB_StreamPlayerTick(&streamPlayer, &resyncPlayer, game, now,
                              nnb_streampass_t::poll, &g_syncCheck, &NNB_Zp().effects);
@@ -5483,11 +5499,8 @@ void Net_EnterMessage(void)
     }
     else
     {
-        if (ud.screen_size > 1) j = 200-45;
-        else j = 200-8;
-        if (xdim >= 640 && ydim >= 480)
-            j = scale(j,ydim,200);
-        hitstate = Net_EnterText(320>>1,j,typebuf,120,1);
+        hitstate = OSD_ChatResult();
+        if (!hitstate) OSD_DrawChat(ydim * (ud.screen_size > 1 ? 72 : 87) / 100);
 
         if (hitstate == 1)
         {

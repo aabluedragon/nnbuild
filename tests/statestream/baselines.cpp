@@ -70,7 +70,7 @@ struct Match
             NNB_StreamHostPump(&host, 2, *this, now + i * 32);
         ready[p] = false;
         assert(peer.sent && peer.msgLen == (int)data.size());
-        assert(!!NNB_StateGet16(data.data() + 6) == delta);
+        assert(!!(NNB_StateGet16(data.data() + 6) & NNB_STREAM_KEY_DELTA) == delta);
         assert(delta && !large ? data.size() < 500 : data.size() > 20000);
         char const *why = nullptr;
         int32_t answer, at;
@@ -254,6 +254,15 @@ static void install(Body const &body, uint8_t id, uint8_t epoch, bool delta)
     auto msg = NNB_StreamKeyMessage(&host, delta ? &host.key[1] : nullptr, 1, 23, 3, &size);
     assert(msg && NNB_StreamPlayerKey(&client, msg, size, 1, &tick, &answer, &why));
     assert(tick == id && !why);
+    assert(NNB_StreamResumeEpoch(&client) == epoch);
+    if (!delta)
+    {
+        nnb_streamplayer_t legacy{};
+        NNB_StatePut16(msg + 6, 0);
+        assert(NNB_StreamPlayerKey(&legacy, msg, size, 1, &tick, &answer, &why));
+        assert(NNB_StreamResumeEpoch(&legacy) == -1);
+        NNB_StreamPlayerReset(&legacy);
+    }
     free(msg);
 }
 
@@ -416,8 +425,22 @@ static void checkMixedRates()
     game.deliver(0, client, 2120, false);
     assert(!first.updates.started && !first.chargedBytes);
     assert(NNB_StreamHostState(&host, 2, game, 2220));
+    NNB_StreamHostHeard(&host, 1);
+    assert(NNB_StreamHostFeeds(&host, game, 1));
     NNB_StreamHostNewCount(&host);
     assert(!first.updates.started && !first.chargedBytes);
+    // The async player has not resumed. A player that never used
+    // async inputs still receives the level's first key as usual.
+    assert(NNB_StreamHostFeeds(&host, game, 0));
+    assert(!NNB_StreamHostFeeds(&host, game, 1));
+    NNB_StreamHostHeard(&host, 0);
+    NNB_StreamHostNewCount(&host);
+    auto const epoch = host.epoch;
+    assert(!NNB_StreamHostPump(&host, 2, game, 2250));
+    assert(host.key[0].have && epoch == host.epoch);
+    assert(!NNB_StreamHostFeeds(&host, game, 1));
+    NNB_StreamHostHeard(&host, 1);
+    assert(NNB_StreamHostFeeds(&host, game, 1));
 }
 
 // A legacy packet exceeds the fragment limit while a compressed one
@@ -736,6 +759,7 @@ int main()
     check(4, second);
     check(3, first);
     NNB_StreamPlayerNewCount(&client);
+    assert(NNB_StreamResumeEpoch(&client) == -1);
     sendSnapshot(5, 0, first);
     assert(!findSnapshot(5));
     install(a, 1, 2, false);

@@ -10,7 +10,9 @@ GI.
 
 ## How to enter commands
 
-- **In the game:** open the console and type the command.
+- **In the game:** open the console and type the command. Use the same
+  [editing shortcuts as chat](../multiplayer/playing-online.md#chat-commands)
+  to select, copy, cut and paste. Check the line and press Enter to run it.
 - **On a dedicated server:** type the command in the terminal the server runs
   in, and press Enter.
 - **At startup:** give the command with `--cmd`, or put commands in a text file

@@ -16,6 +16,7 @@
 #define PLAYER_MINWATERZDIST (16 << 8)
 #define PLAYER_STEP_HEIGHT (20 << 8)
 #define PLAYER_WALLDIST 164L
+#define PLAYER_MAP_ZOOM 768
 
 #define PLAYER_SPRITE_XREPEAT 42
 #define PLAYER_SPRITE_YREPEAT 36
@@ -245,6 +246,7 @@ void P_ProcessInput(int snum, int *touchedSprite = nullptr);
 // Game-local stock profiles. Zero is the game's normal player.
 void P_InitEnemySkins();
 bool P_SkinArtAvailable(int skin, bool foreign);
+int P_SkinSourceSprite(int owner);
 void P_DrawEnemySkins(int bodies, int x, int y);
 #define MAXPLAYERSKINS 10
 extern const char *g_playerSkinNames[MAXPLAYERSKINS];

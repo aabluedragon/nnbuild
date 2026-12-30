@@ -8,6 +8,8 @@
 // that title separately to identify the destination above the same meter.
 void NNB_LevelProgress(char const *name, int32_t done, int32_t total, uint32_t started, bool bytes,
                        char const *map = nullptr);
+void NNB_CatchUpProgress(int32_t simulated, int32_t made, int32_t received);
+void NNB_CatchUpKey(int id, int received, int total, uint32_t now);
 
 // Keep the meter on the waiting screen too. A peer can take longer than
 // the local cache pass. Never make a finished local load go back to zero.

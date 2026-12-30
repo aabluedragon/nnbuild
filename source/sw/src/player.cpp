@@ -6748,6 +6748,7 @@ DoPlayerBeginDie(PLAYERp pp)
     // given early from the match run ahead, for a death the match may not
     // have (glue/nnbahead.h).
     NNB_AheadKillTold const told;
+    NNB_AheadDestroyed(pp->PlayerSprite, pp->Killer);
 
     // Ensure these are initially locked
     pp->camq16ang = pp->q16ang;

@@ -157,12 +157,16 @@ nnbuild --startnow --match dm --timelimit 10 --fraglimit 20 --volume 1 --level 1
 
 Use `--match tdm` to score by team. All games accept the same
 [limit options](../reference/command-line.md#match-limits) on a dedicated
-server or a host who plays. For a short test, try `--timelimit 30s`.
+server or a host who plays. `--timelimit 10` and `--timelimit 10m` both
+mean ten minutes. For a short test, try `--timelimit 30s`.
 Use zero to disable either limit. Co-op keeps its usual level objectives.
 
 The clock starts with the first competitor and resets when the server
 empties. Bots count as competitors. Spectators and the dedicated server
 stay out of the standings. The first limit reached ends the round.
+Players and spectators can see the clock at the top of the screen. It
+turns amber for the last minute and red for the last ten seconds.
+
 The host records the final standings when the round ends. Players and
 spectators see the winner or draw, the top scores and an eight-second
 countdown. Tied leaders share first place, including when everyone has zero

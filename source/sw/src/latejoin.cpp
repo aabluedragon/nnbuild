@@ -90,6 +90,7 @@ See the GNU General Public License for more details.
 #include "nnbstate.h"      // the state a joiner receives, one container for every game
 #include "nnbresync.h"     // state sync: the host's state repairs a player's, in place (every game)
 #include "nnbstream.h"     // the state stream: the host's state goes to every player all the time (every game)
+#include "nnbloadui.h"
 #include "nnbrewindstate.h"
 #include "nnbsynccheck.h"  // the check of every tick, which finds a player whose state differs
 #include "nnbpacket.h"     // the bytes of a message, one writer and reader for every game
@@ -1753,6 +1754,10 @@ extern int g_nnbStateRate;      // mmulti.cpp: --staterate (glue/netargs.h)
 extern int g_nnbStateKb;        // mmulti.cpp: --statekb
 static nnb_streamhost_t   s_streamHost;
 static nnb_streamplayer_t s_streamPlayer;
+int SW_StreamResumeEpoch(void)
+{
+    return myconnectindex == connecthead ? (int)s_streamHost.epoch : NNB_StreamResumeEpoch(&s_streamPlayer);
+}
 static void StreamFloor(int32_t tick) { NNB_StreamPlayerFloor(&s_streamPlayer, tick); }
 // The state stream waits for a newcomer's own input (glue/nnbstream.h,
 // NNB_StreamHostNewcomer).
@@ -2485,7 +2490,7 @@ void SW_NetResyncService(void)
     {
         SwResyncPlayer game;
         // (First the stream's: it takes a key out of the same pieces.)
-        NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, now);
+        NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, now, NNB_CatchUpKey);
         NNB_ResyncPlayerRun(&s_resyncPlayer, game, now);
         NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now,
                              nnb_streampass_t::poll, &g_swSync, &NNB_Zp().effects);

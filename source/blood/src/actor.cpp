@@ -3652,6 +3652,7 @@ int actDamageSprite(int nSource, spritetype *pSprite, DAMAGE_TYPE damageType, in
                     break;
             }
 
+            NNB_AheadDestroyed(pSprite->index, nSource);
             trTriggerSprite(pSprite->index, pXSprite, kCmdOff, nSource);
             
             switch (pSprite->type) {
@@ -6049,6 +6050,7 @@ void actExplodeSprite(spritetype *pSprite)
     case kThingTNTBarrel:
     {
         spritetype *pSprite2 = actSpawnSprite(pSprite->sectnum, pSprite->x, pSprite->y, pSprite->z, 0, 1);
+        NNB_AheadCause(pSprite2->index, pSprite->index);
         pSprite2->owner = pSprite->owner;
         if (actCheckRespawn(pSprite))
         {

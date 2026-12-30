@@ -10,6 +10,26 @@ computer with no display.
 NNB_DATA=/folder/with/the/games tests/statestream/run.sh [game...] [mode...]
 ```
 
+For a real window and clipboard test on Linux, install Xvfb, xauth,
+Openbox, xdotool, xprop and Python Tk. Run the following from the repository root.
+
+```sh
+NNB_DATA=/folder/with/the/games python3 tests/statestream/client.py duke sw blood rr exhumed
+```
+
+The test starts its own X display, minimizes each window for seven seconds,
+then suspends the client process for three seconds as a separate test.
+After recovery it edits a chat message and a console command. It checks
+the selection on that display's clipboard, delivery to the server
+and recall from command history. `--port` changes the starting UDP port.
+The [bot tests](../bots/README.md) list the other games and data variables.
+For a quick check without game files, use
+
+```sh
+c++ -std=c++14 -Isource/build/include tests/statestream/lineedit.cpp -o /tmp/nnb-edit
+/tmp/nnb-edit
+```
+
 For a version compatibility check set `NNB_BIN` to an absolute path to the
 client executable and `NNB_HOST_BIN` to the other executable. Repeat with
 the paths exchanged. Without `NNB_HOST_BIN` both use the same build.

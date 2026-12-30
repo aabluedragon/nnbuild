@@ -240,7 +240,7 @@ Put them before the `--net` block when the game uses one.
 
 | Option | Alias | Meaning |
 | --- | --- | --- |
-| `--timelimit 10` | `--time-limit` | End after 10 minutes. Accepts 0 to 1440 whole minutes, or seconds such as `90s` up to `86400s`. |
+| `--timelimit 10` | `--time-limit` | Start a visible countdown when the first competitor joins. `10` and `10m` both mean ten minutes. Accepts 0 to 1440 whole minutes or up to `86400s` in seconds. |
 | `--fraglimit 20` | `--frag-limit` | End when a player or team reaches 20 net frags. Accepts 0 to 255. |
 
 Zero turns off that limit. An omitted option preserves the game's setting.

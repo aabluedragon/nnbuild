@@ -35,6 +35,11 @@ int main()
         auto const limits = parse(g, {"--timelimit", "10", "--fraglimit=25", "-net", "/p1234", "/n0:8"});
         assert((limits == Args{"-net", "/p1234", "/n0:8"}));
         assert(nnbround::options.seconds == 600 && nnbround::options.frags == 25);
+        assert(parse(g, {"--net", "/p1234", "/n0:8", "--timelimit", "10m"}) ==
+               (Args{"--net", "/p1234", "/n0:8"}));
+        assert(nnbround::options.seconds == 600);
+        parse(g, {"--time-limit=10M"});
+        assert(nnbround::options.seconds == 600);
         parse(g, {"--timelimit=1440", "--fraglimit", "255"});
         assert(nnbround::options.seconds == 86400 && nnbround::options.frags == 255);
         parse(g, {"--time-limit=45s", "--frag-limit", "0"});
@@ -93,6 +98,8 @@ int main()
     parse(Caleb, {"--time-limit="}, false);
     parse(Exhumed, {"--fraglimit", "--match", "coop"}, false);
     parse(Wang, {"--timelimit", "1441"}, false);
+    parse(Wang, {"--timelimit", "1441m"}, false);
+    parse(Wang, {"--timelimit", "100ms"}, false);
     parse(Redneck, {"--frag-limit", "256"}, false);
     parse(Redneck, {"--frag-limit", "0s"}, false);
     parse(Redneck, {"--timelimit", "98765432101s"}, false);

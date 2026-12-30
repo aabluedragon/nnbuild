@@ -7,6 +7,13 @@
 
 int main()
 {
+    assert(NNB_SameHudNotice("RAILGUN!", "Railgun"));
+    assert(NNB_SameHudNotice("^12Plasma ^3Rifle", "PLASMA RIFLE!"));
+    assert(NNB_SameHudNotice("SHOTGUN", "SHOTGUN"));
+    assert(!NNB_SameHudNotice("^1", ""));
+    assert(!NNB_SameHudNotice("Railgun ammo", "Railgun"));
+    assert(!NNB_SameHudNotice("Shotgun", "Super Shotgun"));
+    assert(!NNB_SameHudNotice("4 rockets", "5 rockets"));
     auto width = [](const char *s) {
         int size = 0;
         for (; *s; ++s)

@@ -61,12 +61,17 @@ extern Result result;
 // the synchronized level switch still run through the normal network path.
 inline bool intermission() { return result.count != 0; }
 void reset();
-bool update(uint32_t now, Limits limits, Standings &board); // true once, when the host should advance
+bool update(uint32_t now, Limits limits, Standings &board, bool canAdvance = true); // true once, when the host should advance
+struct Clock
+{
+    uint32_t left, total; // milliseconds, both zero for an untimed match
+};
+Clock clockAt(uint32_t now);
 bool probeDue(uint32_t now, uint32_t last);
 
 // Optional prefix before the skin offer in a host's scoreboard probe.
-// Only sent during the intermission. Never consumed from a player.
+// Either the match clock or the final standings. Never consumed from a player.
 constexpr int maxWire = 8 + podium * (4 + sizeof(Entry::name));
-int write(uint8_t *data, int room, uint32_t now);
+int write(uint8_t *data, int room, uint32_t now, bool spectator = false);
 int read(uint8_t const *data, int size, uint32_t now);
 }

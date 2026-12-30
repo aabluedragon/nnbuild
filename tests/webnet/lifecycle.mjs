@@ -20,13 +20,13 @@ const lifecycle = [
 
 function page() {
     const elements = {}, navigations = [], transactions = [], timers = [], log = [];
-    const $ = id => (elements[id] ??= { hidden: true });
+    const $ = id => (elements[id] ??= { hidden: true, focus() {} });
     const ctx = vm.createContext({
         $, URLSearchParams, log, navigations, transactions, timers,
         setStatus: text => { $('status').textContent = text; },
         addLog: line => log.push(line), progress() {}, started: true, persistent: true,
         demoUrl: '', joinAddress: 'example.test:23513', choices: $('choices'), overlay: $('overlay'),
-        document: {}, setTimeout: fn => timers.push(fn),
+        document: {}, performance: { now: () => 10 }, setTimeout: fn => timers.push(fn),
         location: {
             get search() { return '?join=example.test%3A23513&bits=64'; },
             set search(query) { navigations.push(new URLSearchParams(query)); },
@@ -58,6 +58,45 @@ test('paced play uses one timestamp for every poll of a visible animation frame'
     document.hidden = false;
     next(1250);
     assert.equal(page.nnbFrameTime(), 1250);
+});
+
+test('clipboard gestures belong only to the active chat or console line', () => {
+    const listeners = {};
+    const actions = [];
+    let active = false;
+    const Module = {
+        _nnb_web_editing: () => active,
+        _nnb_web_clipboard(code) {
+            const key = String.fromCharCode(code);
+            if (key === 'v') actions.push(Module.nnbPaste);
+            else Module.nnbClipboard.setData('text/plain', key);
+        },
+    };
+    vm.runInNewContext(section('function editingGameLine(', '// The game sets the canvas'), {
+        window: { addEventListener(type, cb) { listeners[type] = cb; } },
+        started: true, stopped: false, restarting: false, Module,
+    });
+    const clipboardData = {getData: () => 'pasted', setData: (_, text) => actions.push(text)};
+    const event = {
+        isTrusted: true, clipboardData, ctrlKey: true, code: 'KeyV',
+        stopImmediatePropagation() { actions.push('stop'); },
+        preventDefault() { actions.push('prevent'); },
+    };
+    listeners.paste(event);
+    active = true;
+    listeners.copy({...event, isTrusted: false});
+    listeners.cut({...event, target: {closest: () => true}});
+    listeners.keydown({...event, altKey: true});
+    assert.deepEqual(actions, []);
+    // Let Chrome produce the real paste event before cancelling its default.
+    listeners.keydown(event);
+    assert.deepEqual(actions, ['stop']);
+    for (const type of ['paste', 'copy', 'cut']) {
+        actions.length = 0;
+        listeners[type](event);
+        assert.deepEqual(actions, ['prevent', 'stop', {paste:'pasted', copy:'c', cut:'x'}[type]]);
+        assert.ok(!('nnbPaste' in Module) && !('nnbClipboard' in Module));
+    }
 });
 
 test('Watch connects as a viewer without waiting for the intro in every game', () => {
@@ -130,6 +169,48 @@ test('retry does not navigate twice if storage completes after the timeout', () 
     const p = page();
     p.restart('again', '');
     p.timers.shift()();
+    p.transactions.shift()(null);
+    assert.equal(p.navigations.length, 1);
+    assert.equal(p.navigations[0].get('join'), p.joinAddress);
+});
+
+test('only transport loss on resuming a frozen match triggers one fresh join', () => {
+    const p = page();
+    p.joinTransport(null);
+    p.freezeMatch();
+    p.resumeMatch();
+    p.linkClosed();
+    p.linkClosed();
+    assert.match(p.$('status').textContent, /Rejoining/);
+    p.transactions.shift()(null);
+    p.timers.shift()();
+    assert.equal(p.navigations.length, 1);
+    assert.equal(p.navigations[0].get('join'), p.joinAddress);
+    assert.equal(p.navigations[0].get('bits'), '64');
+    for (const reason of ['ordinary', 'cancel', 'queue', 'loading', 'later']) {
+        const q = page();
+        q.joinTransport(null);
+        if (reason === 'queue') q.joinQueue(1);
+        if (reason === 'loading') q.joinSync(52);
+        if (reason !== 'ordinary') q.freezeMatch();
+        q.resumeMatch();
+        if (reason === 'cancel') q.Module.nnbCancelJoin = true;
+        if (reason === 'later') q.performance.now = () => 5000;
+        q.linkClosed();
+        assert.equal(q.transactions.length, 0, reason);
+        assert.equal(q.navigations.length, 0, reason);
+    }
+});
+
+test('a close reported while frozen waits for the resume event', () => {
+    const p = page();
+    p.joinTransport(null);
+    p.freezeMatch();
+    p.linkClosed();
+    assert.equal(p.transactions.length, 0);
+    p.resumeMatch();
+    p.resumeMatch();
+    assert.equal(p.transactions.length, 1);
     p.transactions.shift()(null);
     assert.equal(p.navigations.length, 1);
     assert.equal(p.navigations[0].get('join'), p.joinAddress);

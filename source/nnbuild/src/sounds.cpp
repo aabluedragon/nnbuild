@@ -265,7 +265,7 @@ static std::atomic<uint32_t> freeSlotReadIndex, freeSlotWriteIndex;
 
 sound_t** g_sounds;
 sound_t nullsound;
-voiceinfo_t nullvoice = { -1, FX_Ok, UINT16_MAX, 0, -1, 0, { 0, 0, 0 } };
+voiceinfo_t nullvoice = { -1, FX_Ok, UINT16_MAX, 0, -1, -1, 0, { 0, 0, 0 }, 0 };
 
 static int S_CrossplayGameFromSoundPrefix(char const *name, char const **entryName)
 {
@@ -341,6 +341,7 @@ static inline void S_FillVoiceInfo(voiceinfo_t* snd, int const owner, int const 
     snd->handle = voice;
     snd->dist = dist;
     snd->detached = 0;
+    snd->jetpackPlayer = -1;
     snd->ambientTag = 0;
     snd->started = timerGetTicks();
     //snd->last_sect = -1;
@@ -1183,6 +1184,17 @@ enum class SoundPlayMode { Normal, Preview, AmbientLoop, AmbientOneShot };
 
 static int S_PlaySoundImpl(int num, int source, int requestedSound, SoundPlayMode mode);
 
+static bool S_MultiplayerDukeDeath(int sound, int source)
+{
+    if (sound != NNB_DUKE_DEAD || numplayers < 2 || FURY || NAM_WW2GI || NAPALM ||
+        (unsigned)source >= MAXSPRITES || sprite[source].picnum != APLAYER || !S_SoundIsValid(sound))
+        return false;
+    int const slot = sprite[source].yvel;
+    auto const &s = *g_sounds[sound];
+    return (unsigned)slot < MAXPLAYERS && g_player[slot].ps && g_player[slot].ps->i == source &&
+           NNB_DukeVoiceCue(sound, s.flags, s.filename, false) == NNB_SkinCue::Death;
+}
+
 static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, SoundPlayMode mode)
 {
     bool const preview = mode == SoundPlayMode::Preview;
@@ -1200,7 +1212,8 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, SoundPla
     // already is not played again.
     if (g_nnbAhead)
     {
-        if (mode == SoundPlayMode::Normal)
+        // A speculative hit cannot confirm that another player died.
+        if (mode == SoundPlayMode::Normal && !S_MultiplayerDukeDeath(num, spriteNum))
             NNB_AheadHeard(num, spriteNum, pos.x, pos.y, pos.z, (unsigned)spriteNum < MAXSPRITES ? sprite[spriteNum].sectnum : -1);
         return -1;
     }
@@ -1275,6 +1288,19 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, SoundPla
             return -1;
         LOG_F(WARNING, "Invalid sound #%d", sndNum);
         return -1;
+    }
+
+    // Duke's multiplayer CON also picks DUKE_DEAD at random for a wound
+    // below half health. Substitute pain only for playback, before custom
+    // skin voices are chosen. CON and the sound ledger still see the request.
+    if (!ambience && S_MultiplayerDukeDeath(sndNum, spriteNum))
+    {
+        if (preview || (oldnet_predicting && sprite[spriteNum].extra <= 0)) return -1;
+        if (sprite[spriteNum].extra > 0)
+        {
+            sndNum = S_SoundIsValid(DUKE_LONGTERM_PAIN) ? DUKE_LONGTERM_PAIN : DUKE_GRUNT;
+            if (!S_SoundIsValid(sndNum)) return -1;
+        }
     }
 
     // Keep the original sound ID for script queries and prediction. A
@@ -1423,6 +1449,13 @@ error:
         fprintf(stderr, "Local voice started: sound %d mode %d at %u ms\n", sndNum, (int)mode, (unsigned)timerGetTicks());
     if (ambience)
         snd->voices[sndSlot].ambientTag = num;
+    else if (numplayers > 1 && !FURY && (num == DUKE_JETPACK_ON || num == DUKE_JETPACK_IDLE)
+             && sprite[spriteNum].picnum == APLAYER)
+    {
+        int const slot = sprite[spriteNum].yvel;
+        if ((unsigned)slot < MAXPLAYERS && g_player[slot].ps && g_player[slot].ps->i == spriteNum)
+            snd->voices[sndSlot].jetpackPlayer = slot;
+    }
     if (mode == SoundPlayMode::Normal)
         Net_EffectPresented(NetEffect::Sound, spriteNum, num);
     if (zpOwn)
@@ -2014,6 +2047,23 @@ static void S_UpdateAmbientEmitters(spritetype const *listener, bool randomPlayi
     }
 }
 
+// A correction can skip the turn-off or death tick. A respawn can even
+// reuse the player sprite, so a change of sprite identity isn't enough.
+// The local player's switch is heard on the predicted input timeline.
+static bool S_KeepJetpackVoice(voiceinfo_t const &voice)
+{
+    int const i = voice.owner, slot = voice.jetpackPlayer;
+    if (voice.detached || (unsigned)i >= MAXSPRITES || (unsigned)slot >= MAXPLAYERS)
+        return false;
+    auto const &s = sprite[i];
+    auto const p = g_player[slot].ps;
+    if (!p || p->i != i || s.statnum != STAT_PLAYER || s.picnum != APLAYER || s.yvel != slot ||
+        s.extra <= 0 || p->dead_flag)
+        return false;
+    return slot == myconnectindex && numplayers > 1 && predictedPlayer.i == i
+        ? predictedPlayer.jetpack_on != 0 : p->jetpack_on != 0;
+}
+
 void S_Update(void)
 {
     if ((ud.gm & (MODE_GAME | MODE_DEMO)) == 0)
@@ -2068,6 +2118,15 @@ void S_Update(void)
             auto& voice = g_sounds[sndnum]->voices[j];
             if (bitmap_test(&g_sounds[sndnum]->playing, j) == 0)
                 continue;
+
+            if (voice.jetpackPlayer >= 0 && !S_KeepJetpackVoice(voice))
+            {
+                FX_StopSound(voice.handle);
+                static bool const trace = getenv("NNB_SOUNDLOG") && atoi(getenv("NNB_SOUNDLOG"));
+                if (trace)
+                    fprintf(stderr, "Jetpack voice stopped: sound %d sprite %d tick %d\n", sndnum, voice.owner, (int)movefifoplc);
+                continue;
+            }
 
             if (voice.ambientTag && updateAmbience)
             {

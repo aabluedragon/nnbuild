@@ -1762,6 +1762,7 @@ int A_IncurDamage(int spriteNum)
                         pSprite->extra = 0;
 
                         g_player[playerNum].ps->wackedbyactor = pActor->htowner;
+                        NNB_AheadDestroyed(spriteNum, pActor->htowner);
 
                         if (sprite[pActor->htowner].picnum == APLAYER && playerNum != sprite[pActor->htowner].yvel)
                             g_player[playerNum].ps->frag_ps = sprite[pActor->htowner].yvel;

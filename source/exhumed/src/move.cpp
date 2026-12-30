@@ -51,6 +51,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "grenade.h"
 #include "save.h"
 #include "timer.h"
+#include "nnbzeroping.h"
 #include <string.h>
 #include <assert.h>
 #ifndef __WATCOMC__
@@ -2346,6 +2347,12 @@ int GrabChunkSprite()
     {
 // TODO	MonoOut("too many chunks being used at once!\n");
         return -1;
+    }
+    else
+    {
+        // A pooled chunk skips insertsprite. Treat this as a fresh piece
+        // for ownership and matching, just like the first use of the slot.
+        NNB_ZpSpawn(nSprite);
     }
 
     changespritestat(nSprite, 899);

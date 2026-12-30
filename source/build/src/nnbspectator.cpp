@@ -31,6 +31,7 @@ struct Viewer
     ENetPeer *peer;
     bool ready = false, requested = false;
     bool wantsResults = false, sentResult = false;
+    uint32_t lastClock = 0;
     double nextRequest = 0;
     explicit Viewer(ENetPeer *p) : peer(p) {}
 };
@@ -255,6 +256,7 @@ void NNB_SpectatorState(const char *game, const uint8_t *state, int32_t size)
         {
             v.ready = deliver(v, packet.data(), w.len + packed);
             v.sentResult = false;
+            v.lastClock = 0;
             v.requested = false;
             v.nextRequest = a.lastState + 1500;
         }
@@ -283,12 +285,18 @@ void NNB_SpectatorInputs(nnb_spec_bytes const &inputs, uint32_t check)
     {
         if (!v.ready) continue;
         v.ready = deliver(v, packet, w.len);
-        if (!nnbround::intermission()) v.sentResult = false;
-        if (v.ready && v.wantsResults && !v.sentResult && nnbround::intermission())
+        if (!v.ready || !v.wantsResults) continue;
+        uint32_t const now = timerGetTicks();
+        bool const final = nnbround::intermission();
+        if (!final) v.sentResult = false;
+        if (final ? v.sentResult : v.lastClock && now - v.lastClock < 2000) continue;
+        uint8_t bytes[1 + nnbround::maxWire] = {Frame::Round};
+        int const n = nnbround::write(bytes + 1, nnbround::maxWire, now, true);
+        if (!final) v.lastClock = now;
+        if (n)
         {
-            uint8_t bytes[1 + nnbround::maxWire] = {Frame::Round};
-            int const n = nnbround::write(bytes + 1, nnbround::maxWire, timerGetTicks());
-            if (n) v.sentResult = deliver(v, bytes, 1 + n);
+            v.ready = deliver(v, bytes, 1 + n);
+            v.sentResult = final && v.ready;
         }
     }
 }

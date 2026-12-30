@@ -660,12 +660,41 @@ function addLog(line) {
 
 let stopped = false, restarting = false;
 let syncing = false, queued = false;
+let playingOnline = false, frozenMatch = false, lostWhileFrozen = false, resumedAt = null;
 function joining() {
   return joinAddress && started && !stopped && !restarting && !Module.nnbCancelJoin;
+}
+// A hidden tab usually keeps its connection and resumes in place. A full
+// page freeze can close WebTransport itself. Only retry a link that was
+// already in play when the browser froze it, once, on that resume.
+function freezeMatch() {
+  frozenMatch = !!(playingOnline && joining());
+  lostWhileFrozen = false;
+  resumedAt = null;
+}
+function resumeMatch() {
+  if (!frozenMatch) return;
+  resumedAt = performance.now();
+  if (lostWhileFrozen) linkClosed();
+}
+function linkClosed() {
+  if (!frozenMatch || !joining()) return;
+  // The transport can report the close before the resume event, or as
+  // the browser drains queued events immediately afterwards.
+  if (resumedAt === null) {
+    lostWhileFrozen = true;
+    return;
+  }
+  frozenMatch = false;
+  if (performance.now() - resumedAt > 1500) return;
+  addLog('The browser closed the connection while frozen. Rejoining the match.');
+  restart('resume', '');
 }
 function joinTransport(name) {
   if (!joining()) return;
   const ready = name === null;
+  playingOnline = ready;
+  frozenMatch = false;
   $('leaveQueue').hidden = ready || !name;
   $('leaveQueue').textContent = 'Cancel';
   overlay.hidden = ready;
@@ -684,6 +713,7 @@ function joinTransport(name) {
 // The game reports the actual transfer sizes and the first view of the map.
 function joinSync(percent, download, loading = false) {
   if (!joining()) return;
+  playingOnline = false;
   syncing = true;
   if (queued) return;
   $('leaveQueue').hidden = false;
@@ -706,6 +736,7 @@ function joinSync(percent, download, loading = false) {
 
 function joinQueue(position, waitingForHost = false) {
   if (!joining()) return;
+  playingOnline = false;
   queued = !!position || waitingForHost;
   if (!queued) {
     if (syncing) joinSync(-1);
@@ -739,6 +770,9 @@ $('showlog').onclick = ev => {
   logEl.textContent = logLines.join('\n');
   logEl.scrollTop = logEl.scrollHeight;
 };
+document.addEventListener('freeze', freezeMatch);
+document.addEventListener('resume', resumeMatch);
+window.addEventListener('pagehide', () => { frozenMatch = false; });
 // Full screen: the part of the page that holds the game fills the screen, and
 // the picture is scaled to fit. The button here does it, and so does
 // FULLSCREEN in the game's VIDEO SETUP, through Module.nnbFullscreen below. A
@@ -780,6 +814,33 @@ window.addEventListener('keydown', ev => {
       && ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey)
     ev.preventDefault();
 }, true);
+
+// Let the browser deliver the user's real clipboard gesture instead of
+// SDL consuming the shortcut as a gameplay key. Leave HTML fields alone.
+function editingGameLine(ev) {
+  return ev.isTrusted && started && !stopped && !restarting &&
+    !ev.target?.closest?.('input, textarea, [contenteditable]') &&
+    Module._nnb_web_editing?.();
+}
+window.addEventListener('keydown', ev => {
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ['KeyC', 'KeyX', 'KeyV'].includes(ev.code)
+      && editingGameLine(ev)) ev.stopImmediatePropagation();
+}, true);
+for (const [type, key] of [['copy', 'c'], ['cut', 'x'], ['paste', 'v']]) {
+  window.addEventListener(type, ev => {
+    if (!ev.clipboardData || !editingGameLine(ev)) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    try {
+      Module.nnbClipboard = ev.clipboardData;
+      if (key === 'v') Module.nnbPaste = ev.clipboardData.getData('text/plain').slice(0, 512);
+      Module._nnb_web_clipboard(key.charCodeAt(0));
+    } finally {
+      delete Module.nnbClipboard;
+      delete Module.nnbPaste;
+    }
+  }, true);
+}
 
 // The game sets the canvas to the size of the video mode it draws. The page
 // shows it in that shape. Two classic modes are the exception: 320x200 and
@@ -1387,7 +1448,8 @@ function restart(what, value) {
   // 'again': the same options
   overlay.hidden = false;
   choices.hidden = true;
-  setStatus(what === 'menu' ? 'Returning to the menu…' : 'Joining…');
+  setStatus(what === 'menu' ? 'Returning to the menu…' :
+            what === 'resume' ? 'Rejoining the match after suspension…' : 'Joining…');
   let navigating = false;
   const go = () => {
     if (navigating) return;
@@ -2217,6 +2279,7 @@ var Module = {
   nnbJoinQueue: joinQueue,
   nnbJoinSync: joinSync,
   nnbJoinTransport: joinTransport,
+  nnbLinkClosed: linkClosed,
   nnbMessageBox: messageBox,
   // The game's own full screen setting (VIDEO SETUP) asks the page for it.
   nnbFullscreen: on => setFullscreen(!!on),

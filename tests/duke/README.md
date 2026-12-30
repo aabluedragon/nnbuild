@@ -11,6 +11,8 @@ the logs. Linux only. Nothing here runs as part of the build.
 | `skin-shadows.sh` | Compares the player and shadow frames in the E1L2 bookstore while standing, firing, moving and changing skins. Also checks restoring Duke and disabling shadows. |
 | `fury-shadows.sh` | Checks the floor shadow palette and height after Ion Fury's animation scripts run. Set `NNB_FURY` to the base game or Aftershock folder. |
 | `server-cycle.py` | Exercises the admin terminal, the first two custom maps and their companions, and the level name and percentage bar after pressing Use on an exit. |
+| `strikerdm.py` | Fires the railgun and LameDuke cannon through a delayed connection and checks sprite scales after the mod's render event. Set `NNB_DUKE_FULL` to the Atomic folder and `NNB_SDM` to your `StrikerDM-r245.pk3`. |
+| `voices.py` | Forces a low-health hit, a jetpack correction and a death on the host. Checks the remote client's playback. Set `NNB_DUKE_FULL` to the Atomic folder. |
 
 Run `NNB_DUKE=/path/to/shareware python3 tests/duke/server-cycle.py`
 or `NNB_DUKE_FULL=/path/to/atomic python3 tests/duke/server-cycle.py --atomic`.

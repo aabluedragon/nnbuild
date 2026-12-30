@@ -169,16 +169,29 @@ addToLibrary({
         NNBNet.link = link;
         NNBNet.inbox.push(hello);   // mmulti checks snapshot compatibility before ENet connects
         NNBNet.state = 2;
+        let lastPoll = -Infinity;
         link.onmessage = bytes => {
           if (NNBNet.link !== link) return;
           if (NNBNet.inbox.length >= NNBNet.inboxMax) NNBNet.inbox.shift();
           NNBNet.inbox.push(bytes);
+          // A throttled background tab can go longer than the server's
+          // timeout without a timer callback. Service the live connection
+          // in batches. Don't request pictures or wake on every packet.
+          const poll = Module['nnbBrowserWait']?.['pollNetwork'];
+          if (poll && document.hidden) {
+            const now = performance.now();
+            if (now - lastPoll >= 250) {
+              lastPoll = now;
+              poll();
+            }
+          }
         };
         link.onclose = () => {
           if (NNBNet.link !== link) return;
           NNBNet.link = null;
           NNBNet.state = 3;
           err('The connection to the host was closed.');
+          if (Module['nnbLinkClosed']) Module['nnbLinkClosed']();
         };
         out('Connected to ' + host + ':' + port + ' over ' + name + '.');
       }, error => {

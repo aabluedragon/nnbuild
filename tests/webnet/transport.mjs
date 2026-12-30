@@ -81,6 +81,36 @@ test('a prompt host uses one connection and keeps its snapshot greeting', async 
     assert.equal(timers.size, 0);
 });
 
+test('a hidden match services incoming packets even if the frame timer stops', async () => {
+    const { net, join, calls, advance, page } = browser();
+    join();
+    calls[0].open();
+    await advance(0);
+    calls[0].reply();
+    await advance(0);
+    const receive = calls[0].onmessage;
+    let polls = 0;
+    page.document = {hidden: false};
+    page.Module.nnbBrowserWait = {pollNetwork() {
+        assert.ok(net.inbox.length > 1);
+        ++polls;
+    }};
+    receive(new Uint8Array([10]));
+    assert.equal(polls, 0);
+    page.document.hidden = true;
+    for (let i = 0; i < 80; ++i) receive(new Uint8Array([11]));
+    await advance(249);
+    receive(new Uint8Array([12]));
+    assert.equal(polls, 1);
+    await advance(1);
+    receive(new Uint8Array([13]));
+    assert.equal(polls, 2);
+    net.close();
+    await advance(250);
+    receive(new Uint8Array([14]));
+    assert.equal(polls, 2);
+});
+
 test('a blocked WebTransport cannot postpone WebRTC or take over later', async () => {
     const { net, join, calls, advance } = browser();
     join();

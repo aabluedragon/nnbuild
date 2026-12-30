@@ -45,11 +45,21 @@ struct nnb_duke_shadows_t
     }
 };
 
+// A deployed HoloDuke is a second APLAYER. Its owner is -1, its yvel
+// names the wearer, and extra is a deployment counter, not health.
+// Check the exact sprite so unused starts and other decoys stay untouched.
+template <typename Player>
+static inline bool NNB_DukeHologram(Player const &p, int i)
+{
+    return p.holoduke_on == i && sprite[i].owner == -1 && sprite[i].statnum == STAT_PLAYER;
+}
+
 // Duke, Fury and Redneck use the same body and movement fields. Run
 // after the game's animation and script passes, only on original bodies.
 template <typename Player>
 static inline void NNB_DrawDukeSkins(Player const *players, int slots, int local, bool host,
-                                     int bodyTile, int bodies, int x, int y, int standOffset = 0)
+                                     int bodyTile, int bodies, int x, int y, int standOffset = 0,
+                                     int (*skinSource)(int) = nullptr)
 {
     if (!NNB_SkinsVisible(local, host) || (unsigned)bodyTile >= MAXTILES)
         return;
@@ -59,19 +69,24 @@ static inline void NNB_DrawDukeSkins(Player const *players, int slots, int local
         auto &t = tsprite[j];
         if ((unsigned)t.owner >= MAXSPRITES)
             continue;
-        auto const &s = sprite[t.owner];
+        int const source = skinSource ? skinSource(t.owner) : t.owner;
+        auto const &s = sprite[source];
         int const slot = s.yvel;
-        if (s.picnum != bodyTile || s.owner < 0 || (unsigned)slot >= (unsigned)slots ||
-            !players[slot].ps || players[slot].ps->i != t.owner || t.pal == 1)
+        if (s.picnum != bodyTile || (unsigned)slot >= (unsigned)slots || !players[slot].ps || t.pal == 1)
+            continue;
+        auto const &p = *players[slot].ps;
+        bool const holo = NNB_DukeHologram(p, source);
+        if (!holo && (s.owner < 0 || p.i != source))
             continue;
 
         int const pack = NNB_PlayerSkin(slot, local, host);
         if (!pack)
             continue;
-        auto const &p = *players[slot].ps;
         auto const input = players[slot].inputBits;
-        bool const underwater = (unsigned)p.cursectnum < (unsigned)numsectors && sector[p.cursectnum].lotag == 2;
-        auto const pose = s.extra <= 0 ? NNB_SkinPose::Dead
+        int const sect = holo ? s.sectnum : p.cursectnum;
+        bool const underwater = (unsigned)sect < (unsigned)numsectors && sector[sect].lotag == 2;
+        auto const pose = holo ? (underwater ? NNB_SkinPose::Swim : NNB_SkinPose::Stand)
+                        : s.extra <= 0 ? NNB_SkinPose::Dead
                         : underwater ? NNB_SkinPose::Swim
                         : !p.on_ground ? (p.vel.z < 0 ? NNB_SkinPose::Jump : NNB_SkinPose::Fall)
                         : input && TEST_SYNC_KEY(input->bits, SK_CROUCH) ? NNB_SkinPose::Crouch
