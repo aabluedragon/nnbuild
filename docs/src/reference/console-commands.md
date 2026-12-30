@@ -109,13 +109,14 @@ playdemo <number, file or web address>
 listplayers
 ```
 
-Shows every connected player with slot number, name and network address. The
-host is marked. It only works in a network game.
+Shows every connected player with slot number, name and network address.
+Only a host who also plays appears as `[host]`. A dedicated server lists
+the players who joined. This command only works in a network game.
 
 ```text
 listplayers
 Players:
-  0: Server  (this machine)  [host]
+  0: Alex  (this machine)  [host]
   1: Maya  192.0.2.44:23530
 ```
 

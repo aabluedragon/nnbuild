@@ -22,8 +22,8 @@ them. You can give them in several ways:
   [Server scripts](../modding/server-scripts.md) and
   [AI assistants and MCP](../editor/ai-and-mcp.md).
 
-A **slot** is a player's place in the match. Each slot has a number. The host
-is slot 0.
+A **slot** is a player's place in the match. Each slot has a number. A host
+who plays uses slot 0. A dedicated server leaves that slot out of the roster.
 
 ## See who is connected
 
@@ -31,8 +31,8 @@ is slot 0.
 listplayers
 ```
 
-The answer has one line per player: slot number, name and address. The host's
-own line says `(this machine)` and ends in `[host]`.
+Each player has a line with their slot number, name and address. In this example,
+the host also plays, so their line says `(this machine)` and ends in `[host]`.
 
 ```text
 Players:

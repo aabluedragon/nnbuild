@@ -92,12 +92,11 @@ in the same terminal and written to the log.
 ```text
 listplayers
 Players:
-  0: ARENA  (this machine)  [host]
   1: DUKEFAN  203.0.113.77:23530
 ```
 
-In the terminal each line of the answer also carries the log's usual prefix,
-which is left out here.
+The dedicated server has no player entry. Before anyone joins, you will
+see just the `Players:` heading. The example omits the usual log prefix.
 
 ### Send a message
 

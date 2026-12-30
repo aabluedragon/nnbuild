@@ -105,7 +105,8 @@ def check(game, folder, port, startup):
         if level:
             wait(guest, procs, level)
         send(admin, "listplayers")
-        wait(host, procs, rf"\b{slot}: Guest Two\b")
+        roster = wait(host, procs, rf"\b{slot}: Guest Two\b")
+        assert not re.search(r"\| +0: .*\[host\]", roster), game
         send(admin, "say hello everyone")
         if slot == 2:
             send(admin, "tell 1 bot only")
