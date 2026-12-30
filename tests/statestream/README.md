@@ -593,6 +593,14 @@ the jitter measurement, which stops at the first apparent wall.
 
 ## Dedicated console
 
+Run `python3 tests/statestream/launch-help.py ./nnbuild` without any game
+files to compare the launch guide's terminal fallback with the command
+reference and check that every entry has a description and an example.
+To check the window on a desktop, open `./nnbuild -h`, search for `-dd`,
+open the result and copy the first example. It should copy
+`nnbuild --dedicated`. Use Escape to return and **Documentation** to
+open the launch reference in the default browser.
+
 Run the console check with the same game folders and `NNB_BIN` as above.
 
 ```sh

@@ -949,6 +949,7 @@ nnbuild_game_proper := NNBuild
 
 nnbuild_game_objs := \
     gameselect.cpp \
+    launchhelp.cpp \
     update.cpp \
     actors.cpp \
     anim.cpp \

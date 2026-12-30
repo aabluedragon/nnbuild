@@ -15,6 +15,7 @@
 #include "sdl_inc.h"
 #include "softsurface.h"
 #include "nnbloadui.h"
+#include "nnblaunchhelp.h"
 
 #if SDL_MAJOR_VERSION >= 2
 # include "imgui.h"
@@ -842,7 +843,10 @@ int main(int argc, char *argv[])
     signal(SIGFPE, sighandler);
 #endif
 
+    auto const help = NNB_RequestedHelp(argc, argv);
     bool const serverConsole = sdlayer_detectHeadless(argc, argv);
+    if (help == NNBHelp::Text)
+        g_forceHeadless = 1;
     engineSetupLogging(argc, argv, serverConsole);
 
 #if SDL_VERSION_ATLEAST(2, 0, 8)
@@ -914,7 +918,7 @@ int main(int argc, char *argv[])
 #ifdef EDUKE32_OSX
     osx_preopen();
 #endif
-    if (!g_forceHeadless)
+    if (!g_forceHeadless && help == NNBHelp::Inactive)
         startwin_open();
 #ifdef EDUKE32_OSX
     osx_postopen();

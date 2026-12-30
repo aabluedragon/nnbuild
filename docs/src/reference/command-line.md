@@ -3,6 +3,15 @@
 Launch options are the words you add after the program name when you start
 NNBuild. This page lists them by purpose.
 
+Run `nnbuild -h` to open a searchable guide in its own window. No game
+installation is needed. Filter by game or category, type a switch or a
+description, then click a result to see its aliases and copy an example.
+**Ctrl+F** (**Command+F** on Mac) focuses the search field. **Enter**
+opens the first match. **Escape** goes back. **Documentation** opens this
+page in your default browser.
+
+For example, to play the third level of the first Duke episode, run
+
 ```sh
 nnbuild --game duke --skip-menu --volume 1 --level 3
 ```
@@ -51,12 +60,13 @@ The tables use these names for the runtimes:
 
 | Option | Runtime | What it does |
 | --- | --- | --- |
-| `-?`, `-help`, `--help` | Duke, Exhumed | Shows the option list of that runtime. Depending on the game and the system it appears in a message box or in the log. |
-| `-?`, `-h`, `-help` | SW, Blood, RR | The same, for these runtimes. |
+| `-h` | All | Opens the interactive launch guide. Without a display it prints the guide in the terminal. |
+| `--help`, `-help`, `-?` | All | Prints the options and examples to standard output and exits. |
 | `-debughelp` | Duke, RR | Shows the developer options. |
 
-NNBuild picks the game before any help is shown, so add `--game <name>` to get
-the help of a particular runtime.
+Use `-h` on its own for the window. An attached filename such as
+`-hmy.def` or a separate `-h my.def` in Exhumed still selects a
+[definitions file](#game-data-and-mods).
 
 ## Choosing the game
 
@@ -132,12 +142,12 @@ Notes on `--grp`:
 
 | Option | Other spellings | Argument | Runtime | What it does |
 | --- | --- | --- | --- | --- |
-| `--window` | `-wnd` | | Duke | Starts in a window. |
-| `--fullscreen` | `-fscr` | | Duke | Starts full screen. |
-| `--resolution` | `-res` | `WIDTHxHEIGHT` | Duke | Sets the resolution, from `320x200` to `8192x4320`. The value may be attached: `-res1280x720`. |
+| `--window` | `-wnd` | | Duke, SW, Blood, RR | Starts in a window. |
+| `--fullscreen` | `-fscr` | | Duke, SW, Blood, RR | Starts full screen. |
+| `--resolution` | `-res` | `WIDTHxHEIGHT` | Duke, SW, Blood, RR | Sets the resolution, from `320x200` to `8192x4320`. You can attach the value as in `-res1280x720`. |
 
-These options override the saved video settings for this run. In the other
-games, set the video mode in the game's own options menu.
+These options override the saved video settings for this run. In Exhumed,
+set the video mode in the game's options menu.
 
 ## Starting a level
 
@@ -181,6 +191,9 @@ games, set the video mode in the game's own options menu.
 | `-nomusic` | `-nm` | | Duke | Music off. RR accepts `-nm`. Exhumed accepts `-nomusic`. |
 | `-cfg` | | file | Duke, Blood, RR, Exhumed | Uses another settings file. |
 | `--skin` | `-skn` | name or number | All runtimes | Selects a [player skin](../multiplayer/playing-online.md#skins). Use `listskins` in the console for your edition's choices. |
+| `--skin-template` | | name, optional | All | Creates an editable folder under `skins` and exits. |
+| `--skin-pack` | | name | All | Builds a ZIP from the edited skin folder and exits. |
+| `--color` | `-clr` | name or `#rrggbb` | All | Sets the player colour. Quote hex colours in a shell, as in `--color "#2080ff"`. |
 | `-usecwd` | | | All runtimes | Keeps settings in the folder the game runs from and skips the search for installed copies. |
 | `--cmd` | `-c` | text | Duke | Runs console commands when the game is ready. Put several commands in one quoted argument, one per line, or repeat the option. |
 | `--cmd-file` | `-cf` | file | Duke | Reads startup console commands from a text file, one per line. Lines that start with `#` are ignored. |
@@ -334,6 +347,7 @@ These two games do not use `-net`.
 | Option | Argument | What it does |
 | --- | --- | --- |
 | `-server` | slots | Includes the host. Use up to 8 slots when playing or 9 with `--headless` for 8 players and 8 spectators. |
+| `--servername` | name | Sets the name the Blood server shows in the lobby. |
 | `--startnow`, `-sn` | | Server: start the match at once, alone. Players join while it runs. Includes `--latejoin`. |
 | `--latejoin`, `-lj` | | Server: wait for one other player only; more players join while the match runs. |
 | `--headless`, `--dedicated` | | Host from a terminal without a game window or sound. |
@@ -385,21 +399,20 @@ or playing sound. Windows opens a console for interactive desktop launches.
 
 | Option | Other spellings | Runtime | What it does |
 | --- | --- | --- | --- |
-| `--dedicated` | `-dd` | All | Runs with an [admin terminal](../multiplayer/dedicated-server.md#the-admin-console) and no game window. Type `spectate` to watch in a separate window. |
-| `--headless` | `-hl`, `--console` | All | The same. |
+| `--dedicated` | `-dd` | All | Starts a server with an [admin terminal](../multiplayer/dedicated-server.md#the-admin-console). Type `play` to join or `spectate` to watch in a separate window. |
+| `--headless` | `-hl`, `--console` | All | Runs without graphics or audio. Supply the network options when hosting. |
 | `--mapcycle-start <number>` | | Duke | Loads a numbered [maplist.txt entry](../multiplayer/dedicated-server.md#choose-the-first-map) and enables sequential rotation. The first entry is 1. |
 | `--server-auto-update` | | All | [Update and restart a dedicated server when empty](../multiplayer/dedicated-server.md#updating-an-empty-server). |
 | `--wait` | `-w` | RR, Exhumed | Do not start the match automatically. |
 
-- **Duke.** The server reads console commands typed in its terminal. It takes
-  one of the player slots but does not appear in the match. Combine it with
-  `--startnow` and `-net`. See
-  [Dedicated server](../multiplayer/dedicated-server.md).
-- **Exhumed and RR.** The server waits for players and starts the match by
-  itself. Both games read console commands from the terminal.
-- **SW.** A dedicated host takes no part in combat. Combine `--headless` with `--startnow`,
-  `-autonet` and `-net`. See
-  [Shadow Warrior](../games/shadow-warrior.md#joining-a-running-match).
+Run `nnbuild --dedicated` to host on UDP 23513. Without a starting map the
+host uses the first level. In Duke that is E1L1. Use `levels` and then
+`map E1L2` at the console to change it before anyone joins. The console
+stays available during lobby waits and after you close a local player or
+spectator window. See [Dedicated server](../multiplayer/dedicated-server.md)
+for slot counts, game-specific examples and map lists.
+
+To select network settings explicitly, use a command like this one.
 
 ```sh
 nnbuild --game duke --dedicated --startnow -name Server -net /p23513 /n0:8

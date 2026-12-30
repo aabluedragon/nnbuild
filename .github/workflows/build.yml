@@ -44,8 +44,8 @@ jobs:
         run: |
           make -j"$(nproc)" nnbuild PRETTY_OUTPUT=0 \
             FLAC_LIBS="-l:libFLAC.a -l:libogg.a" VPX_LIBS="-l:libvpx.a"
-      - name: Smoke test
-        run: SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./nnbuild --help
+      - name: Check launch help without game data or a display
+        run: python3 tests/statestream/launch-help.py ./nnbuild
       - name: Round-trip player skin templates
         run: python3 tests/statestream/skintemplate.py ./nnbuild
       - name: Build the lobby program

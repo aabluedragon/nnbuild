@@ -36,6 +36,7 @@
 #include "../../glue/nnbdefaults.h"
 #include "timer.h"
 #include "nnbloadui.h"
+#include "nnblaunchhelp.h"
 #if defined RENDERTYPESDL && !defined __EMSCRIPTEN__
 # include "sdl_inc.h"
 #endif
@@ -2730,6 +2731,14 @@ static void gs_updateArgs(int argc, char const * const *argv)
 // --- the engine entry point --------------------------------------------------
 int app_main(int32_t argc, char const * const * argv)
 {
+#ifndef __EMSCRIPTEN__
+    auto const help = NNB_RequestedHelp(argc, argv);
+    if (help != NNBHelp::Inactive)
+    {
+        NNB_ShowLaunchHelp(help);
+        return EXIT_SUCCESS;
+    }
+#endif
     artCrossplayClearForeignData();
     NNBJS_CaptureLaunchDir();   // NNBuild: record the launch dir now (before any chdir) for autojs/
     NNBJS_SetExecutablePath(argc > 0 ? argv[0] : NULL);

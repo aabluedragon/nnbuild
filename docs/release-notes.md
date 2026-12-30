@@ -22,6 +22,9 @@ before 1.0.0, and every later release contains everything they had.
 - In every game, type `play` at the dedicated console to join as a player
   or `spectate` to watch. Closing the separate game window leaves the
   server and its console running.
+- `nnbuild -h` opens a searchable [launch guide](https://nnb.nukemnet.com/reference/command-line.html)
+  with game and category filters. Click an option for its description and
+  copyable examples. Use `nnbuild --help` for the terminal version.
 - Use `listplayers` to see player slots, `say Hello everyone` to broadcast
   or `tell 1 Welcome` to message just one player. You can also use a name
   in quotes, as in `tell "Player Two" Welcome`. The alias `sayto` works too.
