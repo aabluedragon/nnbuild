@@ -52,21 +52,37 @@ static int nnbjs_playerSprite(void)
 {
     if ((unsigned)myconnectindex >= MAXPLAYERS || !g_player[myconnectindex].ps)
         return -1;
-    return g_player[myconnectindex].ps->i;
+    int const index = g_player[myconnectindex].ps->i;
+    return (unsigned)index < MAXSPRITES ? index : -1;
 }
-
-static int s_nnbjsMenuBackground = -1;
 
 namespace nnbjs_game {
 
+static bool activeSprite(int index)
+{
+    return (unsigned)index < MAXSPRITES && (unsigned)sprite[index].statnum < MAXSTATUS &&
+           (unsigned)sprite[index].sectnum < (unsigned)numsectors;
+}
+
 int A_Spawn(int spriteNum, int tileNum)
 {
+    // The engine uses the second argument as an existing sprite when
+    // initializing one in place. Otherwise it allocates a new sprite.
+    if (spriteNum == -1)
+    {
+        if (!activeSprite(tileNum) || (unsigned)sprite[tileNum].picnum >= MAXTILES) return -1;
+    }
+    else if (!activeSprite(spriteNum) || (unsigned)tileNum >= MAXTILES || headspritestat[MAXSTATUS] < 0)
+        return -1;
     return ::A_Spawn(spriteNum, tileNum);
 }
 
 int A_InsertSprite(int whatsect, int s_x, int s_y, int s_z, int s_pn, int s_s,
                    int s_xr, int s_yr, int s_a, int s_ve, int s_zv, int s_ow, int s_ss)
 {
+    if ((unsigned)whatsect >= (unsigned)numsectors || (unsigned)s_pn >= MAXTILES ||
+        (unsigned)s_ss >= MAXSTATUS || (s_ow != -1 && !activeSprite(s_ow)) || headspritestat[MAXSTATUS] < 0)
+        return -1;
     return ::A_InsertSprite(whatsect, s_x, s_y, s_z, s_pn, s_s, s_xr, s_yr, s_a, s_ve, s_zv, s_ow, s_ss);
 }
 
@@ -77,11 +93,11 @@ void log(const char *s)
 
 int spawn(int tile, int x, int y, int z, int owner)
 {
-    if ((unsigned)tile >= MAXTILES) return -1;
+    if ((unsigned)tile >= MAXTILES || (owner != -1 && !activeSprite(owner))) return -1;
     int const psp   = nnbjs_playerSprite();
     int const psect = (psp >= 0) ? sprite[psp].sectnum : -1;
 
-    int sect = (owner >= 0 && owner < MAXSPRITES && sprite[owner].sectnum >= 0) ? sprite[owner].sectnum : psect;
+    int sect = owner >= 0 ? sprite[owner].sectnum : psect;
 
     if (x == 0 && y == 0 && z == 0 && psp >= 0)          // no location -> at the player
     {
@@ -155,10 +171,19 @@ void sendPrivate(int player, uint32_t connection, const char *text)
         Net_ServerMessage(player, text);
 }
 
+static bool validGamevar(int id, int spriteNum, int playerNum)
+{
+    if ((unsigned)id >= (unsigned)g_gameVarCount) return false;
+    auto const flags = aGameVars[id].flags;
+    if ((flags & GAMEVAR_PERACTOR) && (unsigned)spriteNum >= MAXSPRITES) return false;
+    if ((flags & GAMEVAR_PERPLAYER) && (unsigned)playerNum >= MAXPLAYERS) return false;
+    return true;
+}
+
 int getGamevar(const char *name, int spriteNum, int playerNum, int *ok)
 {
     int const id = hash_find(&h_gamevars, name);
-    if (id < 0) { if (ok) *ok = 0; return 0; }
+    if (!validGamevar(id, spriteNum, playerNum)) { if (ok) *ok = 0; return 0; }
     if (ok) *ok = 1;
     return Gv_GetVarByLabel(name, 0, spriteNum, playerNum);
 }
@@ -166,7 +191,8 @@ int getGamevar(const char *name, int spriteNum, int playerNum, int *ok)
 void setGamevar(const char *name, int value, int spriteNum, int playerNum)
 {
     int const id = hash_find(&h_gamevars, name);
-    if (id >= 0) Gv_SetVar(id, value, spriteNum, playerNum);
+    if (validGamevar(id, spriteNum, playerNum) && !(aGameVars[id].flags & GAMEVAR_READONLY))
+        Gv_SetVar(id, value, spriteNum, playerNum);
 }
 
 int playerSprite(void) { return nnbjs_playerSprite(); }
@@ -209,7 +235,7 @@ const char *connectedServer(void)
     // has no remote server address, so report undefined instead of inventing one.
     return myconnectindex != connecthead && g_punchTargetAddr[0] ? g_punchTargetAddr : nullptr;
 }
-void setMenuBackground(int tile) { s_nnbjsMenuBackground = (unsigned)tile < MAXTILES ? tile : -1; }
+bool validMenuTile(int tile) { return (unsigned)tile < MAXTILES; }
 int currentMenu(void) { return g_currentMenu; }
 void openMenu(int menu) { ChangeToMenu(menu); }
 int menuOpen(void) { return (ud.gm & MODE_MENU) != 0; }
@@ -244,7 +270,6 @@ extern const nnbjs_services_t g_nnbjsDukeServices = {
     nnbjs_game::playerSpriteAt,
 };
 
-extern "C" int NNBJS_MenuBackground(void) { return s_nnbjsMenuBackground; }
 
 namespace nnbjs_game {
 
@@ -267,10 +292,99 @@ static hashtable_t *nnbjs_tableFor(int kind)
     }
 }
 
-int conGet(int kind, int index, const char *member, int parm2, int *ok)
+// The CON interpreter normally checks indices at the calling instruction.
+// JavaScript enters the field accessors directly, even with CON checks off.
+static int memberLabel(int kind, int index, char const *member, int parm2, int const *write)
 {
     hashtable_t *t = nnbjs_tableFor(kind);
     int const label = t ? hash_findcase(t, member) : -1;
+    if (label < 0) return -1;
+    auto const numeric = [parm2](memberlabel_t const &field) {
+        return !(field.flags & LABEL_ISSTRING) && (!(field.flags & LABEL_HASPARM2) ||
+                                                   (unsigned)parm2 < (unsigned)field.maxParm2);
+    };
+    switch (kind)
+    {
+        case NNBJS_ACTOR:
+            if ((unsigned)index >= MAXSPRITES || !numeric(ActorLabels[label])) return -1;
+            if (write)
+            {
+                if (!activeSprite(index)) return -1;
+                switch (ActorLabels[label].lId)
+                {
+                    case ACTOR_SECTNUM: if ((unsigned)*write >= (unsigned)numsectors) return -1; break;
+                    case ACTOR_STATNUM: if ((unsigned)*write >= MAXSTATUS) return -1; break;
+                    case ACTOR_PICNUM: if ((unsigned)*write >= MAXTILES) return -1; break;
+                    case ACTOR_OWNER: if (*write != -1 && (unsigned)*write >= MAXSPRITES) return -1; break;
+                }
+            }
+            break;
+        case NNBJS_PLAYER:
+        case NNBJS_INPUT:
+            if ((unsigned)index >= MAXPLAYERS || !g_player[index].ps) return -1;
+            if (kind == NNBJS_INPUT) break;
+            if (!numeric(PlayerLabels[label])) return -1;
+            if (write)
+                switch (PlayerLabels[label].lId)
+                {
+                    case PLAYER_I: case PLAYER_CONNECTED: return -1;
+                    case PLAYER_CURSECTNUM: if ((unsigned)*write >= (unsigned)numsectors) return -1; break;
+                    case PLAYER_CURR_WEAPON: if ((unsigned)*write >= MAX_WEAPONS) return -1; break;
+                    case PLAYER_LAST_WEAPON: case PLAYER_WANTWEAPONFIRE:
+                        if (*write != -1 && (unsigned)*write >= MAX_WEAPONS) return -1;
+                        break;
+                }
+            break;
+        case NNBJS_SECTOR:
+            if ((unsigned)index >= (unsigned)numsectors) return -1;
+            if (write)
+                switch (SectorLabels[label].lId)
+                {
+                    case SECTOR_WALLPTR: case SECTOR_WALLNUM: return -1;
+                    case SECTOR_CEILINGPICNUM: case SECTOR_FLOORPICNUM:
+                        if ((unsigned)*write >= MAXTILES) return -1;
+                        break;
+                }
+            break;
+        case NNBJS_WALL:
+            if ((unsigned)index >= (unsigned)numwalls) return -1;
+            if (write)
+                switch (WallLabels[label].lId)
+                {
+                    case WALL_POINT2: case WALL_NEXTWALL: case WALL_NEXTSECTOR: return -1;
+                    case WALL_OVERPICNUM: if (*write == -1) break; fallthrough__;
+                    case WALL_PICNUM: if ((unsigned)*write >= MAXTILES) return -1; break;
+                }
+            break;
+        case NNBJS_PROJECTILE:
+        case NNBJS_TILEDATA:
+            if ((unsigned)index >= MAXTILES) return -1;
+            break;
+        case NNBJS_ACTIVEPROJ:
+            if ((unsigned)index >= MAXSPRITES) return -1;
+            break;
+        case NNBJS_USERDEF:
+            if (!numeric(UserdefsLabels[label])) return -1;
+            if (write)
+                switch (UserdefsLabels[label].lId)
+                {
+                    case USERDEFS_MULTIMODE: case USERDEFS_VM_PLAYER: case USERDEFS_VM_SPRITE: return -1;
+                    case USERDEFS_M_LEVEL_NUMBER: case USERDEFS_LEVEL_NUMBER:
+                        if ((unsigned)*write >= MAXLEVELS) return -1;
+                        break;
+                    case USERDEFS_M_VOLUME_NUMBER: case USERDEFS_VOLUME_NUMBER:
+                        if ((unsigned)*write >= MAXVOLUMES) return -1;
+                        break;
+                }
+            break;
+        default: return -1;
+    }
+    return label;
+}
+
+int conGet(int kind, int index, const char *member, int parm2, int *ok)
+{
+    int const label = memberLabel(kind, index, member, parm2, nullptr);
     if (label < 0) { if (ok) *ok = 0; return 0; }
     if (ok) *ok = 1;
     switch (kind)
@@ -290,8 +404,7 @@ int conGet(int kind, int index, const char *member, int parm2, int *ok)
 
 void conSet(int kind, int index, const char *member, int value, int parm2)
 {
-    hashtable_t *t = nnbjs_tableFor(kind);
-    int const label = t ? hash_findcase(t, member) : -1;
+    int const label = memberLabel(kind, index, member, parm2, &value);
     if (label < 0) return;
     switch (kind)
     {
@@ -317,25 +430,26 @@ int conDefine(const char *name, int *ok)
 
 void sound(int num, int sprite)
 {
+    if ((unsigned)num >= MAXSOUNDS) return;
     if ((unsigned)sprite < MAXSPRITES) A_PlaySound(num, sprite);
     else                               S_PlaySound(num);
 }
 
 int shoot(int sprite, int tile)
 {
-    if ((unsigned)sprite >= MAXSPRITES) return -1;
+    if (!activeSprite(sprite) || (unsigned)tile >= MAXTILES || headspritestat[MAXSTATUS] < 0) return -1;
     return A_Shoot(sprite, tile);
 }
 
 void addAmmo(int playerNum, int weapon, int amount)
 {
-    if ((unsigned)playerNum < MAXPLAYERS && g_player[playerNum].ps)
+    if ((unsigned)weapon < MAX_WEAPONS && (unsigned)playerNum < MAXPLAYERS && g_player[playerNum].ps)
         P_AddAmmo(weapon, g_player[playerNum].ps, amount);
 }
 
 void addWeapon(int playerNum, int weapon, int switchTo)
 {
-    if ((unsigned)playerNum < MAXPLAYERS && g_player[playerNum].ps)
+    if ((unsigned)weapon < MAX_WEAPONS && (unsigned)playerNum < MAXPLAYERS && g_player[playerNum].ps)
         P_AddWeapon(g_player[playerNum].ps, weapon, switchTo);
 }
 
@@ -837,11 +951,15 @@ extern "C" void NNBJS_DevtoolsShutdownWindow(void) {}
 extern "C" void NNBJS_DrawHUD(void)
 {
     int n = 0;
-    nnbjs_text_t *t = NNBJS_TextSlots(&n);
-    for (int i = 0; i < n; i++)
-        if (t[i].used)
-            G_PrintGameText(0, STARTALPHANUM, t[i].x, t[i].y, t[i].str, t[i].shade, t[i].pal,
-                            8 + 16, 0, 0, xdim - 1, ydim - 1, 65536);
+    for (unsigned entry = 0; ; ++entry)
+    {
+        auto const *t = NNBJS_TextSlots(entry, &n);
+        if (!t) break;
+        for (int i = 0; i < n; ++i)
+            if (t[i].used)
+                G_PrintGameText(0, STARTALPHANUM, t[i].x, t[i].y, t[i].str, t[i].shade, t[i].pal,
+                                8 + 16, 0, 0, xdim - 1, ydim - 1, 65536);
+    }
 
 #if SDL_MAJOR_VERSION >= 2 && defined(USE_OPENGL)
     if (NNBJS_DevtoolsEnabled())

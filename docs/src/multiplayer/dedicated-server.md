@@ -271,15 +271,20 @@ the number attached, are the older way to set the game mode. Use `--cmd` and
 ## Server scripts
 
 A server can run a script written in JavaScript or TypeScript, for example to
-make timed announcements or to answer chat commands such as `!rules`. Give the
-script file on the command line, either by itself or after `--js`:
+make timed announcements or to answer chat commands such as `!rules`. Keep the
+script outside `autojs` and shared content. Use `--server-js` to allow
+command registration and replies on the host.
 
 ```sh
 nnbuild --headless --startnow --name ARENA --coop 1 --volume 1 --level 1 \
-  --js server.ts --net /p23513 /n0:9
+  --server-js admin/server.ts --net /p23513 /n0:9
 ```
 
-[Server scripts](../modding/server-scripts.md) explains how to write one.
+Grant additional access only to trusted scripts. For instance, a map vote
+script that reads the host’s map list and executes console commands needs
+`--server-js admin/server.ts --js-allow fs-read,console`. See
+[Script permissions](../modding/permissions.md) and
+[Server scripts](../modding/server-scripts.md).
 Scripts run on the servers of the other games too; the command lines are in
 [In the other games](../modding/server-scripts.md#in-the-other-games).
 

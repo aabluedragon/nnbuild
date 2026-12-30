@@ -5,6 +5,7 @@
 #include "grpscan.h"
 #include "sjson.h"
 #include "nnbjs.h"
+#include "nnbjs_sandbox.h"
 
 #include <cstdlib>
 #ifdef _WIN32
@@ -15,7 +16,7 @@ namespace DukeEditor {
 namespace {
 
 GameTarget launchTarget = GameTarget::Inherit;
-std::string launchFolder, launchEntry, temporaryFolder, originalDirectory;
+std::string launchFolder, launchEntry, temporaryFolder, originalDirectory, archiveIdentity;
 std::vector<std::string> options;
 std::vector<const char *> launchArgs;
 bool allowScripts;
@@ -103,6 +104,9 @@ bool PrepareProjectLaunch(int &argc, const char *const *&argv)
         auto const input = argv[projectArg + argumentCount - 1];
         if (looksLikeZip(input))
         {
+            archiveIdentity = nnbjs::canonicalPath(input);
+            if (archiveIdentity.empty() || nnbjs::isReserved(input) || nnbjs::isReserved(archiveIdentity))
+                allowScripts = false;
             temporaryFolder = ImportTemporaryProject(input, error);
             if (temporaryFolder.empty())
                 return fail(error);
@@ -251,10 +255,11 @@ bool ValidateProjectGame()
 }
 
 std::string const &LaunchProjectFolder() { return launchFolder; }
+std::string const &LaunchProjectArchive() { return archiveIdentity; }
 
 void ActivateProjectScripts(std::string const &folder, std::string const &map, MapSettings const &settings)
 {
-    // Scripts in an exported project use the same APIs as explicitly loaded mods.
+    // The ZIP opt-in permits sandboxed gameplay components only.
     if ((!launchFolder.empty() && folder == launchFolder && !temporaryFolder.empty() && !allowScripts) || folder.empty())
         return;
     ProjectSettings project;
@@ -274,7 +279,8 @@ void ActivateProjectScripts(std::string const &folder, std::string const &map, M
         }
         auto const script = folder + "/" + attachment.script;
         if (regularAsset(script))
-            NNBJS_ActivateAttachment(script.c_str(), map.c_str(), attachment.kind.c_str(), attachment.index);
+            NNBJS_ActivateAttachment(folder.c_str(), folder == launchFolder ? archiveIdentity.c_str() : nullptr,
+                attachment.script.c_str(), map.c_str(), attachment.kind.c_str(), attachment.index);
         else
             LOG_F(WARNING, "Project script %s could not be found.", attachment.script.c_str());
     }

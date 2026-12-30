@@ -14,7 +14,10 @@ responses, bad archive paths, cancellation and timeouts.
 
 `run.sh` runs one hidden host and one client at a time. Both have a file named
 `nftest.dat` with different bytes. The client must receive the server's copy
-in `netcache`, keep its own file and get into the match. Set
+in `netcache`, keep its own file and get into the match. The host also
+offers a private TypeScript file and a data ZIP containing scripts. Only
+the ZIP may transfer. Its scripts must stay inside the package and never run.
+Set
 `NF_CATALOGUE_FILE` to an exact copy of a published file to also check that
 the client gets it from NukemNet and the host sends no chunks for it.
 Redneck Rampage and Blood also join generated maps with a different local

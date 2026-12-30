@@ -1,11 +1,8 @@
 // NNBuild JavaScript scripting layer (QuickJS).
 //
-// Public C API used by the game to drive an embedded QuickJS runtime: load a
-// user script via `-js file.js`, fire gameplay events into it, let it draw HUD
-// text, spawn actors, exchange multiplayer chat, read/write files, etc.
-//
-// The implementation lives per-game (source/nnbuild/src/nnbjs.cpp for Duke);
-// this header is the shared contract so other games can provide the same API.
+// The shared host in source/nnbuild/src/nnbjs.cpp creates one runtime per
+// entry or project. Games supply their own services. File, network, chat
+// and administration rights are checked against the calling runtime.
 #pragma once
 #ifndef NNBJS_H_
 #define NNBJS_H_
@@ -17,8 +14,8 @@ extern "C" {
 #endif
 
 // CON struct kinds for the generic data accessors (nnb.getActor/getPlayer/...).
-// These mirror the label tables CON itself uses, so every CON-exposed member is
-// reachable by name.
+// Numeric members use CON's label tables with additional script-side
+// bounds checks. Structural links are read-only.
 enum {
     NNBJS_ACTOR = 0, NNBJS_PLAYER, NNBJS_INPUT, NNBJS_SECTOR, NNBJS_WALL,
     NNBJS_PROJECTILE, NNBJS_ACTIVEPROJ, NNBJS_TILEDATA, NNBJS_USERDEF
@@ -30,7 +27,9 @@ void NNBJS_CaptureLaunchDir(void);          // record the launch cwd early (befo
 void NNBJS_SetExecutablePath(const char *path); // record argv[0] so generators can find bundled templates safely
 int  NNBJS_GenerateProject(const char *name, int typescript); // create autojs/<name>/ JS or TS starter; 0 on success
 void NNBJS_SetGenericMode(int enabled);     // run core JS/debugger APIs without Duke game-state bindings
-void NNBJS_SetScriptPath(const char *path); // remember the -js argument (before init)
+void NNBJS_SetScriptPath(const char *path); // sandbox only, including legacy bare paths
+// Launcher only. Never pass arguments from a mod, demo, project or server.
+int NNBJS_AddLocalScript(const char *path, const char *permissions, int server);
 void NNBJS_SetDevtools(int enabled);         // enable the lightweight JavaScript diagnostics overlay
 int  NNBJS_DevtoolsEnabled(void);
 void NNBJS_SetDebug(int enabled);            // enable the localhost debugger attach endpoint
@@ -67,7 +66,8 @@ void NNBJS_DevtoolsShutdownWindow(void);
 void NNBJS_Init(void);                      // build the runtime and run the script (once, after game init)
 void NNBJS_BeginLevelAttachments(void);
 void NNBJS_EndLevelAttachments(void);
-void NNBJS_ActivateAttachment(const char *script, const char *map, const char *kind, int index);
+void NNBJS_ActivateAttachment(const char *folder, const char *identity, const char *script,
+                              const char *map, const char *kind, int index);
 void NNBJS_ClearAttachments(void);
 void NNBJS_NotifySpriteDeleted(int spriteNum);
 void NNBJS_RunFixedUpdate(double deltaSeconds);
@@ -189,7 +189,7 @@ int NNBJS_MenuRoute(int fromMenu, int itemIndex, int requestedMenu);
 // Script-registered HUD text, shared between the QuickJS side (which fills it)
 // and the game side (which draws it). x/y are in 0..320 / 0..200 HUD space.
 typedef struct { int used, id, x, y, pal, shade, z; char str[192]; } nnbjs_text_t;
-nnbjs_text_t *NNBJS_TextSlots(int *count);   // returns the fixed slot array
+const nnbjs_text_t *NNBJS_TextSlots(unsigned entry, int *count); // NULL after the last entry
 
 #ifdef __cplusplus
 }

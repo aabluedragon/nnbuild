@@ -34,7 +34,7 @@ for how you use it.
 - **A built-in map editor** that several people, and AI assistants, can use on
   the same map at the same time.
 - **Script mods** in JavaScript or TypeScript, with a project generator and
-  breakpoint debugging in VS Code.
+  breakpoint debugging in VS Code. See [script permissions](docs/src/modding/permissions.md) for private storage and server administration.
 
 ## Building
 

@@ -114,6 +114,11 @@ typedef struct
 
 static inline void NNB_NetFilesAdd(nnb_netfiles_t *l, const char *path)
 {
+    if (nnbjs::isSource(path))
+    {
+        LOG_F(WARNING, "Ignoring --netfile for a private script. Scripts are never offered to players.");
+        return;
+    }
     if (l->count < NNB_MAX_NETFILES)
         Bstrncpyz(l->path[l->count++], path, BMAX_PATH);
 }

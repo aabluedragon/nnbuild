@@ -47,7 +47,18 @@ for g in $games; do
     # A same-name, same-size local file must survive even a successful transfer.
     head -c "$SIZE" /dev/urandom > "$T/original"
     cp "$T/original" "$T/player/nftest.dat" || exit 2
-    files=(--netfile nftest.dat)
+    # A mistaken offer of a private entry must leave the other files intact.
+    echo "console.log('PRIVATE_SCRIPT_EXECUTED')" > "$T/host/operator.Ts"
+    # A pack may carry scripts as data. A virtual autojs directory in a
+    # downloaded pack must not be discovered by the game or run on a client.
+    python3 -I - "$T/host/nfpack.zip" <<'PY' || exit 2
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as archive:
+    archive.writestr('autojs/download/index.ts', "console.log('PRIVATE_SCRIPT_EXECUTED')")
+    archive.writestr('operator.ts', "console.log('PRIVATE_SCRIPT_EXECUTED')")
+    archive.writestr('pack.txt', 'test data')
+PY
+    files=(--netfile operator.Ts --netfile nftest.dat --netfile nfpack.zip)
     if [[ -n ${NF_CATALOGUE_FILE:-} ]]; then
         name=${NF_CATALOGUE_FILE##*/}
         cp -- "$NF_CATALOGUE_FILE" "$T/host/$name" || exit 2
@@ -102,6 +113,10 @@ PY
     joined=$(grep -aciE "joined the match|joined the game|You joined the game|Late join: in the match|is in the match after|multiplayer up|late-join client staged" "$T/player/out.txt" "$T/host/out.txt" | awk -F: '{s+=$NF} END {print s+0}')
     sync=$(grep -aciE "out of sync|desynchron" "$T/player/out.txt" "$T/host/out.txt" | awk -F: '{s+=$NF} END {print s+0}')
     if ! cmp -s "$T/player/nftest.dat" "$T/original"; then echo "FAIL $g: player's file was changed ($T)"; fail=1
+    elif ! grep -aqF 'Ignoring --netfile for a private script' "$T/host/out.txt" ||
+         find "$T/player" \( -iname operator.ts -o -iname index.ts \) -print -quit | grep -q . ||
+         grep -aqF 'PRIVATE_SCRIPT_EXECUTED' "$T/player/out.txt"; then echo "FAIL $g: private script handling ($T)"; fail=1
+    elif ! cmp -s "$T/host/nfpack.zip" "$T/player/netcache"/*/nfpack.zip; then echo "FAIL $g: missing data pack ($T)"; fail=1
     elif ! cmp -s "$T/host/nftest.dat" "$T/player/netcache"/*/nftest.dat; then echo "FAIL $g: the player has no identical copy ($T)"; fail=1
     elif ! grep -aqF 'Downloading nftest.dat from game server' "$T/player/out.txt"; then echo "FAIL $g: no game server fallback ($T)"; fail=1
     elif [[ $g == blood || $g == rr ]] && {

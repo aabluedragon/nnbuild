@@ -204,7 +204,9 @@ The context provides `kind`, `index`, `map`, and a fresh `state` object
 for each attachment. Use `state` for per-instance values. Components can
 use `nnb` and relative ES module imports. The next playtest reloads the
 component modules. Players can enable components in an exported ZIP with
-`--allow-project-scripts`.
+`--allow-project-scripts`. Components share a sandbox for this level and
+private storage for this project. Download cache scripts remain disabled.
+See [Script permissions](../../docs/src/modding/permissions.md).
 
 ### Prefabs
 

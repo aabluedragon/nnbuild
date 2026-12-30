@@ -1,7 +1,7 @@
 // Build 24/7 server script: the chat commands and the greeting of the Vienna
-// server. Started by NNBuild with --js (see vienna/ecosystem.config.js):
+// server. Started by NNBuild with --server-js (see vienna/ecosystem.config.js):
 //
-//   nnbuild ... --headless --startnow --js /etc/build247/scripts/server.ts --net /p23513 /n0:8
+//   nnbuild ... --headless --startnow --server-js /etc/build247/scripts/server.ts --js-allow fs-read,console --net /p23513 /n0:8
 //
 // A player types a line that starts with "!" into the chat (T by default).
 // Only that player sees the answer. Commands:

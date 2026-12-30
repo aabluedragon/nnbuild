@@ -72,7 +72,7 @@ def play(game, folder, args):
                            + (["--rr"] if runtime == "rr" else []), check=True)
             host += ["-mp_map" if runtime == "blood" else "-map", "yard.map"]
     if not bots or bot_opener:
-        host += ["--js", str(args.script.resolve())]
+        host += ["--server-js", str(args.script.resolve()), "--js-allow", "fs-read,console"]
     if args.spectator:
         match.connect(runtime, host, [], bots, args.port, lockstep=args.lockstep)
         guest += ["--spectator", f"127.0.0.1:{args.port}"]

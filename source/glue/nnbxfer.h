@@ -17,6 +17,7 @@
 #define nnbxfer_h_
 
 #include "compat.h"
+#include "nnbscriptpath.h"
 #include "crc32.h"
 #include "vfs.h"
 #ifdef __EMSCRIPTEN__
@@ -124,6 +125,9 @@ static inline const char *NNB_XferBaseName(const char *path)
 // A name a player may write: no folders, nothing hidden, no special characters.
 static inline bool NNB_XferValidName(const char *name)
 {
+    // Scripts belong to local mods or the host's administration. Archives
+    // are mounted as game data and are never searched by the JS loader.
+    if (nnbjs::isSource(name)) return false;
     size_t const len = Bstrlen(name);
     if (len == 0 || len > NNB_XFER_NAME_MAX || name[0] == '.' || name[len - 1] == '.' ||
         name[len - 1] == ' ' || Bstrstr(name, ".."))

@@ -169,7 +169,7 @@ Scripts run fully in the Duke runtime games and partly in Shadow Warrior. See [W
 2. Start the game again. Scripts are read once per launch. There is no reload while the game runs.
 3. Read the log. Use `log()` or `console.log()` to print values.
 
-If a script has a syntax error or throws an error that nothing catches, the game shows the error text in a dialog and closes. Fix the script and start again. See [how errors are reported](debugging-vscode.md#how-errors-are-reported).
+A syntax error or uncaught exception disables the mod. Look for `[js]` in the game log. Fix the script and start again. See [how errors are reported](debugging-vscode.md#how-errors-are-reported).
 
 Try a first change. Replace the `start` handler with this and restart:
 
@@ -217,3 +217,5 @@ You can also load one file directly with `--js`:
 ```sh
 ./nnbuild --js ./hello.js
 ```
+
+Scripts start with private storage. See [Script permissions](permissions.md) before using host files, sockets, chat, or console commands.

@@ -461,16 +461,19 @@ Notes:
 
 ## Script mods
 
-These options belong to the JavaScript and TypeScript mod system. Mods run in
-the Duke and SW runtimes. See [Modding](../modding/overview.md).
+The unified native program supports JavaScript and TypeScript in all games.
+See [Script permissions](../modding/permissions.md) for private storage and
+permission boundaries.
 
 | Option | Other spellings | Argument | Runtime | What it does |
 | --- | --- | --- | --- | --- |
-| `--js` | `-js` | file | Duke, SW | Loads a script file (`.js` or `.ts`). Works anywhere on the command line. |
+| `--js` | `-js` | file | All | Loads a local JS or TS gameplay entry in its own sandbox. |
+| `--server-js` | | file | All | Loads a private administration entry on a dedicated or listen host. Keep it outside `autojs` and shared packs. |
+| `--js-allow` | | comma-separated names | All native | Grants `fs-read`, `fs`, `network`, `chat` or `console` to the immediately preceding `--js` or `--server-js` entry. |
 | *script file* | | | Duke | A file name ending in `.js`, `.ts`, `.mjs`, `.mts`, `.cjs` or `.cts`, given without an option, is loaded as a script. |
 | `--gen-ts` | `-gts` | name, optional | All | Creates a TypeScript mod starter in `autojs/<name>/` and exits. No game is started. |
 | `--gen-js` | `-gjs` | name, optional | All | The same for JavaScript. |
-| `--debug` | `-dbg` | port, optional | Duke, SW | Turns on the script debugger connection for VS Code. The default port is 8501. Also skips the menus. The port can be attached (`-dbg8600`) and is honoured by the Duke runtime. |
+| `--debug` | `-dbg` | port, optional | All | Turns on the script debugger connection for VS Code. The default port is 8501. Also skips the menus. The port can be attached (`-dbg8600`) and is honoured by the Duke runtime. |
 | `--devtools` | `-dt` | | Duke, SW | Opens the script DevTools window. Includes `--debug`. In the Duke runtime it also forces windowed mode. |
 
 Mods in `autojs/<name>/index.ts` or `index.js` are loaded automatically. The
@@ -478,9 +481,10 @@ Mods in `autojs/<name>/index.ts` or `index.js` are loaded automatically. The
 is left out of `--gen-ts` or `--gen-js`, the next free name of the form `mod-1`,
 `mod-2` is used.
 
-The `index.ts` or `index.js` of a mod in `autojs` can carry extra launch
-options for debugging, in a comment at its top. They are used only when NNBuild
-is started with `--debug` or `--devtools`:
+A mod’s `index.ts` or `index.js` can select a game, data, map, level or
+display mode when launched with `--debug` or `--devtools`. See the
+[allowed debug options](../modding/debugging-vscode.md#launch-arguments-the-nnbdparams-directive).
+The directive cannot grant privileges or run console commands.
 
 ```ts
 /// nnbd.params="--game duke --gamegrp /home/you/games/duke3d/DUKE3D.GRP"
@@ -497,7 +501,7 @@ These options belong to the Duke runtime. See
 | `--build-editor` | map file, optional | Opens the classic Build editing tools. |
 | `--project` | folder or ZIP | Plays a project. With `--editor`, opens it for editing. |
 | `--project-map` | map path inside the project | Chooses which map of the project to play or edit. |
-| `--allow-project-scripts` | | Lets the script files inside a project ZIP run. They do not run otherwise. |
+| `--allow-project-scripts` | | Enables sandboxed JS/TS in a local project ZIP. Cached downloads stay excluded. |
 
 A project ZIP given without an option is played as a project. This is what
 happens when you drop the ZIP onto the program.

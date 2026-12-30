@@ -24,6 +24,7 @@
 #include "common_game.h"
 #include "crc32.h"
 #include "nnbjs.h"
+#include "nnbjs_sandbox.h"
 #include "nnbskin.h"
 #include "mmulti.h"
 #include "enet_webnet.h"
@@ -598,28 +599,81 @@ static void gs_parseDebugParams(char const *text)
     }
 }
 
-static void gs_collectDebugParamsFromFile(char const *filename)
+// Mod-authored debug headers are conveniences for launching a game and
+// map. Never interpret them as commands, host options or permission grants.
+static bool gs_safeDebugParams(int first)
 {
-    FILE *file = fopen(filename, "r");
-    if (!file) return;
-    char line[2048];
-    for (int i = 0; i < 32 && fgets(line, sizeof(line), file); ++i)
+    for (int i = first; i < gs_debugParamCount; ++i)
     {
-        char *p = line; while (*p && isspace((unsigned char)*p)) ++p;
+        auto const arg = gs_debugParams[i];
+        if (gs_option(arg, "--skip-cinema", "-sc", "-nologo", nullptr) ||
+            gs_option(arg, "--skip-menu", "-sm", "-nosetup", nullptr) ||
+            gs_option(arg, "--window", "-wnd", nullptr, nullptr) ||
+            gs_option(arg, "--fullscreen", "-fscr", nullptr, nullptr)) continue;
+        char const *value = nullptr;
+        bool const game = gs_option(arg, "--game", "-gm", "-game", &value);
+        bool const group = !game && (gs_option(arg, "--grp", "-g", "-grp", &value) ||
+                                     gs_option(arg, "--gamegrp", "-gamegrp", nullptr, &value));
+        bool const map = !game && !group && gs_option(arg, "--map", "-map", nullptr, &value);
+        if (!game && !group && !map && !gs_compactValueOption(arg, "--volume", "-v", &value) &&
+            !gs_compactValueOption(arg, "--episode", "-e", &value) &&
+            !gs_compactValueOption(arg, "--level", "-l", &value) &&
+            !gs_compactValueOption(arg, "--skill", "-s", &value)) return false;
+        value = gs_takeOptionValue(&i, gs_debugParamCount, gs_debugParams, value && *value ? value : nullptr);
+        if (!value || !*value || *value == '-' || *value == '@') return false;
+        if (game)
+        {
+            if (gs_gameFromName(value) < 0) return false;
+        }
+        else if (group || map)
+        {
+            auto const ext = strrchr(value, '.');
+            if (!ext || nnbjs::isReserved(value)) return false;
+            if (map ? Bstrcasecmp(ext, ".map") :
+                (Bstrcasecmp(ext, ".grp") && Bstrcasecmp(ext, ".rff") && Bstrcasecmp(ext, ".dat") &&
+                 Bstrcasecmp(ext, ".pk3") && Bstrcasecmp(ext, ".zip"))) return false;
+        }
+        else if (strspn(value, "0123456789") != strlen(value) || strlen(value) > 3) return false;
+    }
+    return true;
+}
+
+static void gs_collectDebugParamsFromFile(std::string const &filename)
+{
+    std::string source;
+    if (!nnbjs::Sandbox({}, filename, false, 0).source(filename, source)) return;
+    size_t pos = 0;
+    for (int i = 0; i < 32 && pos < source.size(); ++i)
+    {
+        auto const end = source.find('\n', pos);
+        auto const line = source.substr(pos, end - pos);
+        if (line.size() > 2048 || line.find('\0') != std::string::npos) break;
+        pos = end == std::string::npos ? source.size() : end + 1;
+        auto p = line.c_str();
+        while (*p && isspace((unsigned char)*p)) ++p;
         if (!Bstrncasecmp(p, "///", 3))
         {
-            p += 3; while (*p && isspace((unsigned char)*p)) ++p;
+            p += 3;
+            while (*p && isspace((unsigned char)*p)) ++p;
             static char constexpr directive[] = "nnbd.params";
             if (!Bstrncasecmp(p, directive, sizeof(directive) - 1))
             {
-                p += sizeof(directive) - 1; while (*p && isspace((unsigned char)*p)) ++p;
-                if (*p == '=') { ++p; gs_parseDebugParams(p); }
+                p += sizeof(directive) - 1;
+                while (*p && isspace((unsigned char)*p)) ++p;
+                if (*p != '=') break;
+                int const first = gs_debugParamCount;
+                gs_parseDebugParams(p + 1);
+                if (!gs_safeDebugParams(first))
+                {
+                    while (gs_debugParamCount > first)
+                        Xfree(const_cast<char *>(gs_debugParams[--gs_debugParamCount]));
+                    LOG_F(WARNING, "Ignoring unsupported nnbd.params in %s", filename.c_str());
+                }
                 break;
             }
         }
         else if (*p && Bstrncasecmp(p, "//", 2)) break;
     }
-    fclose(file);
 }
 
 // The console picker may read a line only when a person is at a terminal.
@@ -794,26 +848,8 @@ static int gs_parseResolution(char const *value, int *width, int *height)
 
 static void gs_collectDebugParams(void)
 {
-    DIR *directory = opendir("autojs");
-    if (!directory) return;
-    dirent *entry;
-    while ((entry = readdir(directory)) != NULL)
-    {
-        if (entry->d_name[0] == '.') continue;
-        // Match auto-loading: TypeScript wins when both index files exist.
-        char path[BMAX_PATH * 2];
-        char const *extensions[] = { "ts", "js" };
-        for (auto extension : extensions)
-        {
-            Bsnprintf(path, sizeof(path), "autojs/%s/index.%s", entry->d_name, extension);
-            FILE *file = fopen(path, "r");
-            if (!file) continue;
-            fclose(file);
-            gs_collectDebugParamsFromFile(path);
-            break;
-        }
-    }
-    closedir(directory);
+    for (auto const &path : nnbjs::autoEntries("."))
+        gs_collectDebugParamsFromFile(path);
 }
 
 static char const * const *gs_buildArgvWithDebugParams(int argc, char const * const *argv, int *outArgc)
@@ -2041,7 +2077,7 @@ static char const **gs_filterArgv(int argc, char const * const * argv, int *outA
         inlineValue = NULL;
         if (gs_option(argv[i], "--js", "-js", NULL, &inlineValue))
         {
-            (void)gs_takeOptionValue(&i, argc, argv, inlineValue);  // the script path was already captured by app_main
+            (void)gs_takeOptionValue(&i, argc, argv, inlineValue);  // scripts are accepted only from the original argv
             continue;
         }
         inlineValue = NULL;
@@ -2728,6 +2764,60 @@ static void gs_updateArgs(int argc, char const * const *argv)
 #endif
 }
 
+// Consume grants only on the process's own command line. In particular,
+// demo arguments, debug directives and project manifests have not run yet.
+// Keep the original argv for a server restart, but not for a local player.
+static bool gs_scriptArgs(int argc, char const *const *argv, std::vector<char const *> &rest)
+{
+    rest.push_back(argv[0]);
+    // A listen host can use the same local operator tools. The runtime
+    // also checks the game's actual server role before evaluating the file.
+    bool hosting = g_forceHeadless != 0;
+    for (int i = 1; i < argc; ++i)
+        if (!Bstrcasecmp(argv[i], "-server") || !Bstrcasecmp(argv[i], "--server") ||
+            !Bstrncasecmp(argv[i], "/n0:", 4)) hosting = true;
+    for (int i = 1; i < argc; ++i)
+    {
+        char const *value = nullptr;
+        bool const admin = gs_option(argv[i], "--server-js", nullptr, nullptr, &value);
+        if (!admin && !gs_option(argv[i], "--js", "-js", nullptr, &value))
+        {
+            if (gs_option(argv[i], "--js-allow", nullptr, nullptr, &value))
+            {
+                LOG_F(ERROR, "Put --js-allow immediately after --js <file> or --server-js <file>.");
+                return false;
+            }
+            rest.push_back(argv[i]);
+            continue;
+        }
+        if (admin && !hosting)
+        {
+            LOG_F(ERROR, "--server-js requires a dedicated server or a multiplayer listen host.");
+            return false;
+        }
+        auto const path = gs_takeOptionValue(&i, argc, argv, value);
+        if (!path || !path[0] || path[0] == '-')
+        {
+            LOG_F(ERROR, "Expected a local JS/TS script path.");
+            return false;
+        }
+        char const *grants = nullptr;
+        if (i + 1 < argc && gs_option(argv[i+1], "--js-allow", nullptr, nullptr, &value))
+        {
+            ++i;
+            grants = gs_takeOptionValue(&i, argc, argv, value);
+            if (!grants || !grants[0])
+            {
+                LOG_F(ERROR, "Missing permission list after --js-allow.");
+                return false;
+            }
+        }
+        if (!NNBJS_AddLocalScript(path, grants, admin)) return false;
+    }
+    rest.push_back(nullptr);
+    return true;
+}
+
 // --- the engine entry point --------------------------------------------------
 int app_main(int32_t argc, char const * const * argv)
 {
@@ -2778,6 +2868,10 @@ int app_main(int32_t argc, char const * const * argv)
     else if (autoUpdateRequested)
         LOG_F(WARNING, "--server-auto-update requires --dedicated or --headless; automatic updates are disabled.");
     gs_updateArgs(argc, argv);
+    std::vector<char const *> gameArgs;
+    if (!gs_scriptArgs(argc, argv, gameArgs)) return EXIT_FAILURE;
+    argc = int(gameArgs.size()) - 1;
+    argv = gameArgs.data();
 
     if (gs_debugModeRequested(argc, argv))
     {
@@ -2798,17 +2892,6 @@ int app_main(int32_t argc, char const * const * argv)
     launchArgv = gs_demoArgs(launchArgc, launchArgv, &launchArgc);
     gs_startArgs.assign(launchArgv, launchArgv + launchArgc);
     gs_parseCrossplayDomainArgs(launchArgc, launchArgv);
-
-    // Parse launcher-owned script arguments before Duke's legacy parser. In
-    // particular, the legacy -net option treats later tokens as network data;
-    // an NNBuild option must work in any position instead of being swallowed.
-    for (int i = 1; i < launchArgc; ++i)
-    {
-        const char *inlineValue = NULL;
-        if (!gs_option(launchArgv[i], "--js", "-js", NULL, &inlineValue)) continue;
-        const char *path = gs_takeOptionValue(&i, launchArgc, launchArgv, inlineValue);
-        if (path && path[0]) NNBJS_SetScriptPath(path);
-    }
 
     // This is a launcher command, not a Duke-only gameplay option: generate a
     // project before choosing a game, then exit without opening a game window.

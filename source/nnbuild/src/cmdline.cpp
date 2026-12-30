@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //#include "demo.h"
 #include "screens.h"
 #include "nnbjs.h"
+#include "nnbscriptpath.h"
 #include "renderlayer.h"
 #include "cmdline.h"
 #include "mapeditor.h"
@@ -132,14 +133,6 @@ static bool G_ReadStartupCommands(const char *path)
     }
     buildvfs_fclose(file);
     return ok;
-}
-
-static bool G_IsScriptPath(char const *path)
-{
-    auto const ext = Bstrrchr(path, '.');
-    return ext && (!Bstrcasecmp(ext, ".js") || !Bstrcasecmp(ext, ".ts")
-                || !Bstrcasecmp(ext, ".mjs") || !Bstrcasecmp(ext, ".mts")
-                || !Bstrcasecmp(ext, ".cjs") || !Bstrcasecmp(ext, ".cts"));
 }
 
 static void G_SetCommandLineScreenMode(int32_t mode)
@@ -258,7 +251,9 @@ static void G_ShowParameterHelp(void)
         "-c#\t\tUse MP mode #, 1 = Dukematch, 2 = Coop, 3 = Team Dukematch\n"
         "-c, --cmd <text>\tRun startup console commands, one per line (repeatable)\n"
         "-cf, --cmd-file <path>\tRead startup console commands, one per line (repeatable)\n"
-        "-js, --js <path>\tLoad a JavaScript or TypeScript mod; a bare path also works\n"
+        "-js, --js <path>\tLoad a sandboxed JavaScript or TypeScript mod\n"
+        "--server-js <path>\tLoad a host-only administration script\n"
+        "--js-allow <list>\tGrant the preceding local script fs-read,fs,network,chat or console\n"
         "-g, --grp [file.grp]\tUse a group/data file; also infers game if -gm is omitted\n"
         "-h[file.def]\tUse an alternate def\n"
         "-j[dir]\t\tAdds a directory to EDuke32's search list\n"
@@ -268,7 +263,6 @@ static void G_ShowParameterHelp(void)
         "-gm.wpns, --game.weapons <name>\tCrossplay: use this game's weapon rules/data\n"
         "-gjs, --gen-js [name]\tCreate autojs/<name>/ JavaScript mod starter and exit\n"
         "-gts, --gen-ts [name]\tCreate autojs/<name>/ TypeScript mod starter and exit\n"
-        "-js, --js [file.js]\tLoad a JavaScript user script\n"
         "-skn, --skin <name|#>\tBuilt-in skin, custom pack name, or default\n"
         "--skin-template [name]\tCreate an editable skins/<name> folder and exit\n"
         "--skin-pack <name>\tBuild a skin ZIP from the edited Sprites.bmp and exit\n"
@@ -464,7 +458,7 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                 ++i;
                 continue;
             }
-            if (*c != '-' && G_IsScriptPath(c) && (!firstnet || buildvfs_exists(c)))
+            if (*c != '-' && nnbjs::isSource(c) && (!firstnet || buildvfs_exists(c)))
             {
                 NNBJS_SetScriptPath(c);
                 ++i;

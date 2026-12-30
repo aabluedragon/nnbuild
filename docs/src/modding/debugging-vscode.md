@@ -140,6 +140,8 @@ There is no reason to add `--debug` to a normal launch. It delays your scripts a
 
 ## Launch arguments: the `nnbd.params` directive
 
+Debug headers accept game selection, data groups, a MAP, episode or volume, level, skill, window or fullscreen mode, and skipping the menu or cinema. An unsupported option such as `--cmd`, `--server-js` or `--js-allow` causes the whole directive to be ignored.
+
 The **Launch NNBuild** configuration cannot pass game arguments. Put them into your entry file instead, as a special comment near the top:
 
 ```ts
@@ -177,7 +179,7 @@ Remove the leading `// ` and adjust the paths to activate it.
 
 Click in the gutter left of a line, as in any VS Code project.
 
-Breakpoints work in entry files: `index.ts`, `index.js`, and files loaded with `--js`. They currently do not stop in:
+The debugger attaches to the first unprivileged runtime. It skips administration entries and entries with grants. Breakpoints work in that runtime's entry file. They currently do not stop in:
 
 - files loaded with a relative `import` or `require`, such as `import './util.ts'`. The game keeps the `./` in the path it records for the file, so the path is not the one VS Code sends. You can still step into such a file from a breakpoint in the entry file.
 - [map script components](map-script-components.md).
@@ -246,7 +248,7 @@ What the view is depends on the platform:
 
 The **Evaluate** field runs an expression as global code and shows the result as JSON text. For example `nnb.player()` or `globalThis.myValue`. It cannot see the top-level variables of your modules. Store a value on `globalThis` if you want to inspect it.
 
-An expression that throws an error is treated like any other script error: the game shows the error and closes. Type carefully.
+An uncaught evaluation error disables the debugged entry.
 
 ### The DevTools page (macOS)
 
@@ -281,24 +283,9 @@ The **Resume** button is part of the DevTools window on Linux and Windows. The D
 
 ## How errors are reported
 
-A script error that nothing catches is fatal. This applies to:
+A syntax error, uncaught exception or unhandled promise rejection disables that mod for this run. Other entries and the game keep running. Check the game log for `[js]`, the entry path, the failing operation, and the stack trace when available. Diagnostics leave the clipboard untouched.
 
-- a syntax error, or an error at the top level of a file while it is loaded,
-- an error thrown in an event handler, a timer, a socket listener, an `fs` callback, a chat command handler or a component method,
-- a rejected promise that has no handler. See [Promises and errors](modules.md#promises-and-errors).
-
-When that happens, the game:
-
-1. Writes the message and the stack trace to the game log, prefixed with `[js]`.
-2. Copies the full text to the clipboard.
-3. Shows a dialog titled *NNBuild JavaScript Error* with the message and the stack trace.
-4. Exits after you close the dialog.
-
-The message names the place, for example `failed to load /…/index.ts`, `uncaught exception in frame handler #1 (disabled)` or `unhandled promise rejection`. The stack trace lists file names and line numbers.
-
-Notes:
-
-- Despite the word `(disabled)` in the message for event handlers, the game does not switch the handler off and carry on. It always exits. Use `try`/`catch` where an error is acceptable.
-- A script file that cannot be read is only logged (`could not read …`). The game continues without it.
+- Handle expected failures such as denied permissions inside the script. See [Promises and errors](modules.md#promises-and-errors).
+- Fix the file and restart the game or project playtest to reload it.
 - For TypeScript files, a syntax error is reported by the JavaScript engine after the types have been removed. If the message makes no sense, the cause is often a construct the converter does not handle. See [TypeScript support and its limits](project-layout.md#typescript-support-and-its-limits).
-- On a server, a script error stops the server. See [Errors stop the server](server-scripts.md#errors-stop-the-server).
+- A server keeps running if a script fails. Check the log if player commands stop responding. See [Handling errors](server-scripts.md#handling-errors).

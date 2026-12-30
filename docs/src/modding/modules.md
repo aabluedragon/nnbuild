@@ -16,7 +16,7 @@ This is not Node.js. Only the functions listed on this page exist. A function th
 | [`console`](#console) | global | | Logging |
 | [`require`](#require) | global | | CommonJS-style loading |
 
-All of these work in every game that runs scripts, except `cvar`, which needs the Duke runtime.
+The same [permission checks](permissions.md) apply to module imports, globals, `require` and `node:` aliases in each game.
 
 ## How callbacks are scheduled
 
@@ -30,18 +30,11 @@ The JavaScript engine runs on the game's main thread. Callbacks do not interrupt
 
 So a timer or a network callback is never more exact than one frame. On a headless server the loop still runs, and all of this works.
 
-An error that a callback does not catch closes the game. See [how errors are reported](debugging-vscode.md#how-errors-are-reported).
+An uncaught callback error disables its mod and is logged. See [how errors are reported](debugging-vscode.md#how-errors-are-reported).
 
 ## Promises and errors
 
-A promise that is rejected at a moment when no handler is attached to it closes the game with an "unhandled promise rejection" error. The game does not wait to see whether you attach a handler later.
-
-This has practical consequences:
-
-- An `async` function that throws before its first `await` ends the game, even when the caller uses `try`/`catch` or `.catch()`. Put a `try`/`catch` **inside** the `async` function.
-- The functions of `fs.promises` reject immediately when the operation fails. Such a failure ends the game. Use the `…Sync` functions with `try`/`catch`, or check with `existsSync` first.
-- `response.json()` rejects immediately when the body is not valid JSON. Use `JSON.parse(await response.text())` inside `try`/`catch`.
-- `await fetch(…)` inside `try`/`catch` is safe. The request fails later, when the handler is already attached.
+Handle errors with `try`/`catch` around `await` or attach `.catch()`. NNBuild checks for unhandled rejections after processing the mod's pending jobs. A rejection still unhandled at that point disables the affected mod. A denied socket or `fetch` call can also throw synchronously.
 
 ## fs
 
@@ -50,7 +43,7 @@ import fs from 'fs';
 import { readFileSync, writeFileSync } from 'fs';
 ```
 
-A relative path is relative to the folder the game runs in. That is usually the folder of the selected game data, not the folder of your script. Use absolute paths if the location matters.
+Paths are private to the mod by default. Use `data:notes.txt` to keep a file private even with an explicit `fs-read` or `fs` grant. For path rules, host access, and limits see [Script permissions](permissions.md).
 
 ### Synchronous functions
 
@@ -106,13 +99,15 @@ on('start', async () => {
 });
 ```
 
-Read the warning under [Promises and errors](#promises-and-errors): a failing call ends the game. Use these functions only where failure is not expected.
+Catch an expected failure with `try`/`catch` around `await` or attach `.catch()` to the returned promise.
 
 ### Not implemented
 
 Everything else from Node's `fs`, including: `open`/`read`/`write`/`close` on file handles, streams, `copyFile`, `rm`, `rmdir`, `readdir` and `stat` in callback or promise form, `watch`, `access`, `chmod`, recursive `mkdir`, file descriptors, `Buffer`.
 
 ## dgram
+
+Requires the native `network` grant. Each entry can hold up to 64 UDP sockets.
 
 UDP sockets.
 
@@ -161,6 +156,8 @@ Things to know:
 Not implemented: `once`, `off`/`removeListener`, `connect`, `setBroadcast`, `addMembership` and the other multicast functions, `ref`/`unref`, `send` with offset and length.
 
 ## net
+
+Requires the native `network` grant. Each entry can hold up to 64 TCP sockets.
 
 Outgoing TCP connections. There is no TCP server.
 
@@ -211,7 +208,7 @@ Not implemented: `createServer` and everything about listening, `new net.Socket(
 
 ## cvar
 
-**Duke runtime.** Runs console commands. It is a module and also a global object.
+Requires the `console` grant. Available as a module and as a global object.
 
 ```ts
 import cvar from 'cvar';
@@ -232,6 +229,8 @@ cvar.set('r_maxfps', 60);
 
 ## fetch
 
+Requires the native `network` grant. Only HTTP and HTTPS are accepted. Redirects are disabled. Each entry may have up to 16 pending requests. Responses are limited to 8 MiB.
+
 `fetch(url, options?)` returns a promise for a response object. The request runs on a background thread. The promise settles on a later frame. `fetch` is a global function. It needs no import.
 
 Options:
@@ -248,7 +247,7 @@ The response object:
 | --- | --- |
 | `status` | The HTTP status code. |
 | `ok` | `true` for status 200 to 299. |
-| `url` | The final URL, after redirects. |
+| `url` | The request URL. |
 | `headers.get(name)` | The value of a response header, or `null`. The name is not case-sensitive. |
 | `text()` | Promise for the body as a string. |
 | `json()` | Promise for the body parsed as JSON. |
@@ -284,7 +283,6 @@ Platform notes:
 - **macOS** uses libcurl.
 - **Linux** uses the system's libcurl, loaded on the first `fetch` call (`libcurl.so.4` or `libcurl-gnutls.so.4`). If it is not installed, the promise is rejected with `fetch: libcurl is not installed on this system`.
 - **Windows** uses the HTTP client built into Windows. Name lookup and connecting time out after 10 seconds, sending and receiving after 30 seconds.
-- With libcurl, redirects are followed and connecting times out after 10 seconds. There is no limit on the total duration of a request.
 
 Not implemented: `Request`, `Response` and `Headers` constructors, `AbortController` and `signal`, `statusText`, `blob()`, `formData()`, streaming bodies, iterating over headers, the options `redirect`, `credentials`, `mode` and `cache`.
 

@@ -1932,13 +1932,14 @@ console is ready. The legacy `-c1`, `-c2`, and `-c3` game mode options still wor
 
 ```sh
 ./nnbuild -dedicated -startnow -c2 --cmd-file startup.txt --cmd "echo Server ready" \
-  ./server.ts -net /p23513 /n0:4
+  --server-js ./server.ts --js-allow console -net /p23513 /n0:4
 ```
 
-NNBuild runs local `.js` and `.ts` files as embedded QuickJS mods. Supply a
-file path directly or use `--js`. The `nnb`, `cvar`, and `fs` modules are
-available in headless mode. Scripts can use CON events, gamevars, the gameplay
-bindings, and the console. Server-only world changes should use synchronized
+Gameplay scripts loaded via `--js` or `autojs` run in separate sandboxes.
+Use `--server-js` to register player commands or send private replies.
+Add `--js-allow console` for trusted administration scripts that need to run
+commands. See [Script permissions](../../docs/src/modding/permissions.md).
+Server-only world changes should use synchronized
 host commands such as `spawn` and `monsters`. JavaScript state and timers are
 initialized again on a pack change.
 

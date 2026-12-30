@@ -790,6 +790,7 @@ void DebugOut(const char *fmt, ...)
 
 void ShutDown(void)
 {
+    NNBJS_Shutdown();
     CONFIG_WriteSetup(0);
     ShutdownCD();
     if (bSerialPlay)

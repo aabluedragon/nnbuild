@@ -1001,6 +1001,7 @@ nnbuild_game_objs := \
     sounds.cpp \
     sync.cpp \
     utils.cpp \
+    nnbjs_sandbox.cpp \
     nnbjs.cpp \
     nnbjs_ts.cpp \
     nnbjs_duke.cpp \

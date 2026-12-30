@@ -8,7 +8,8 @@ This page explains how the game finds scripts, how `import` and `require` find o
 | --- | --- | --- |
 | Auto-loaded project | `autojs/my-mod/index.ts` | Loaded at every start. No option needed. |
 | `--js <file>` | `./nnbuild --js mods/test.js` | Short form `-js`. Can be given several times. `--js=<file>` also works. |
-| Bare path | `./nnbuild ./server.ts` | A command-line word that does not start with `-` and ends in `.js`, `.ts`, `.mjs`, `.mts`, `.cjs` or `.cts`. Duke runtime only; use `--js` for Shadow Warrior. |
+| Host administration | `./nnbuild --dedicated --server-js admin/rules.ts` | Private to a dedicated or listen host. Keep it outside `autojs` and all shared content. |
+| Bare path | `./nnbuild ./local.ts` | A command-line word that does not start with `-` and ends in `.js`, `.ts`, `.mjs`, `.mts`, `.cjs` or `.cts`. Duke runtime only; use `--js` for Shadow Warrior. |
 | Script attached to a map object | `Scripts/Station.js` in an editor project | A different model with its own hooks. See [Map script components](map-script-components.md). |
 
 ### Auto-loaded projects
@@ -36,10 +37,10 @@ After a `-net` option, a bare path is only treated as a script if the file exist
 
 ### Load order and limits
 
-- Scripts from `--js` and bare paths are loaded first, in command-line order. Auto-loaded projects follow, in the order the operating system lists the folders. Do not rely on the order between two auto-loaded mods.
+- Explicit entries are queued before automatic discovery. Do not rely on the order in which the filesystem lists automatic mods.
 - A file is loaded only once, even if it is named twice.
 - At most 64 entry scripts are loaded.
-- All scripts run in one JavaScript runtime. They share the global object, the `nnb` event handlers and the HUD text ids. Each entry file is its own module, so top-level `const` and `let` names do not collide.
+- Each entry has its own JavaScript runtime, globals, handlers, permissions, HUD text IDs and private data. All entries interact with the same game world. See [Script permissions](permissions.md).
 - Scripts are loaded once per launch. There is no hot reload.
 
 ### Scripts in an editor project
@@ -55,7 +56,7 @@ When the project is a folder, both forms run without extra options. When the pro
 ./nnbuild --allow-project-scripts --project "/path/to/My Project.zip"
 ```
 
-Only pass this option for projects you trust. A script can read and write files and open network connections.
+The option enables sandboxed code for a local project. Downloaded ZIPs inside `netcache` cannot enable scripts, and a project never receives local grants.
 
 ## Entry files are ES modules
 
@@ -88,15 +89,14 @@ See [API reference](api-reference.md) and [Built-in modules](modules.md).
 
 ```ts
 import { clamp } from './util.ts';
-import { table } from '../shared/table.js';
+import { table } from './shared/table.js';
 ```
 
 - A path is resolved against the folder of the file that contains the `import`.
 - Write the complete file name with its extension. The game does not try `.js`, `.ts` or `index` files for you.
-- A name that is not a built-in module is always treated as a file path. There is no `node_modules` lookup. `import x from 'lodash'` looks for a file named `lodash` next to your script.
-- Absolute paths work.
-- Files ending in `.ts`, `.mts` or `.cts` are converted from TypeScript. All other files are read as JavaScript.
-- A module is identified by its path text. Import a file with the same spelling everywhere, or it is loaded twice.
+- Non-built-in modules must be `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts` files in the entry folder or its subfolders. Map components can import from their own project. There is no `node_modules` lookup.
+- Paths are normalized within that tree. Parent components can reach a sibling directory within the tree. External paths, links, download cache files, and mod storage are excluded, including for entries with file grants.
+- TypeScript is converted at load time. Each mod caches its own modules.
 
 ### `require`
 
@@ -111,15 +111,7 @@ const util = require('./util.js');
 - For built-in names it returns an object with the module's functions.
 - For files it works like CommonJS: the file gets `exports`, `module` and `require`, and `require` returns `module.exports`. The result is cached per path.
 - Write the complete file name with its extension.
-- A relative path is resolved against the folder of the **entry script that was loaded last**. It is not resolved against the file that calls `require`.
-
-Because of the last rule:
-
-- Call `require` for your own files only at the top level of your entry file, while it is being loaded. A `require` that runs later, for example inside an event handler, can look in another mod's folder.
-- A file loaded with `require` cannot reliably `require` files from its own sub-folder.
-- In map script components, use `import`.
-
-Prefer `import` for your own files. It does not have these problems.
+- A relative path uses the calling module's folder, including from a nested module or delayed callback. The same source restrictions apply to `import`, dynamic `import()` and `require`.
 
 ## TypeScript support and its limits
 

@@ -1,10 +1,10 @@
 # TypeScript examples
 
-Each example is a complete `index.ts`. Put it in `autojs/<name>/index.ts`, or generate a project first with `./nnbuild --gen-ts <name>` and replace the generated `index.ts`. See [Quick start](quick-start.md).
+Each example is a complete TypeScript entry. For server examples 3 and 4 use a private `admin/server.ts` file outside `autojs`. For the other examples use a gameplay mod. Put it in `autojs/<name>/index.ts`, or generate a project first with `./nnbuild --gen-ts <name>` and replace the generated `index.ts`. See [Quick start](quick-start.md).
 
 All examples keep to the TypeScript that the game can convert. See [TypeScript support and its limits](project-layout.md#typescript-support-and-its-limits).
 
-Examples 5, 9 and 10 use only `on`, `log` and built-in modules. They also run in Shadow Warrior. The other examples need a Duke runtime game.
+Examples 3, 4, 5, 9 and 10 use the shared native API. See [Script permissions](permissions.md) for required grants.
 
 All examples pass the type check (`npm run check`) against the generated `nnb.d.ts`.
 
@@ -55,6 +55,8 @@ on('actorSpawned', (e) => {
 
 ## 3. A custom chat command
 
+Launch with `./nnbuild --dedicated --server-js admin/server.ts`.
+
 Adds two commands that players type into chat on a server: `!players` lists who is online, `!roll 20` rolls a die.
 
 ```ts
@@ -78,6 +80,8 @@ try {
 `registerCommand` throws when the game is not a multiplayer server. The `try`/`catch` keeps the mod harmless in single-player. A handler can answer by returning a string or by calling `reply`. See [Server scripts](server-scripts.md#chat-commands).
 
 ## 4. A timed announcement that changes the map
+
+Launch with `./nnbuild --dedicated --server-js admin/server.ts --js-allow console`.
 
 Every ten minutes the host announces a map change and switches to the next map of the rotation one minute later.
 
@@ -121,7 +125,7 @@ on('start', () => {
 });
 ```
 
-The `'utf8'` argument makes `readFileSync` return a string. Without it you get bytes. The file is created in the folder the game runs in.
+The `'utf8'` argument makes `readFileSync` return a string. Without it you get bytes. The file is created in the mod’s [private storage folder](permissions.md#save-a-preference).
 
 ## 6. Reading and setting a gamevar
 
@@ -193,6 +197,8 @@ The engine fires `EVENT_JUMP` when a player starts a jump. `e.sprite` is that pl
 
 ## 9. A fetch call
 
+For this trusted example use `./nnbuild --js autojs/demo/index.ts --js-allow network`.
+
 Downloads a web page when the mod starts and logs the status code and the length of the body.
 
 ```ts
@@ -209,9 +215,11 @@ on('start', async () => {
 });
 ```
 
-The `try`/`catch` is inside the `async` function on purpose. A rejected promise that nothing handles closes the game. See [Promises and errors](modules.md#promises-and-errors).
+The `try`/`catch` is inside the `async` function on purpose. An unhandled rejection disables the mod. See [Promises and errors](modules.md#promises-and-errors).
 
 ## 10. A UDP socket
+
+For this trusted example use `./nnbuild --js autojs/demo/index.ts --js-allow network`.
 
 Opens a UDP socket on the local computer, sends itself one datagram and logs what arrives.
 

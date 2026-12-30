@@ -234,7 +234,7 @@ The ticker counts only while its node is active, so the final log shows about 9 
 
 ## Limits and pitfalls
 
-- An error thrown inside a lifecycle method closes the game, like any uncaught script error.
+- An uncaught exception in a lifecycle method disables the mod and records the error in the log.
 - Inside `update`, `fixedUpdate` and `lateUpdate`, a component may destroy itself. Do not destroy components of *other* sprites or nodes from inside these methods. Do it later, for example with `setTimeout(() => other.Destroy(), 0)`.
 - Components are local to the computer that runs the script. A component that changes the game world in multiplayer must run identically on every computer. See [Keeping the game in sync](server-scripts.md#keeping-the-game-in-sync).
 - In TypeScript, keep to the supported subset. Class fields, typed method parameters and `extends` work. `implements`, generic classes and constructor parameter properties do not. See [TypeScript support and its limits](project-layout.md#typescript-support-and-its-limits).

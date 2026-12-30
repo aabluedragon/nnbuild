@@ -1,17 +1,9 @@
-// NNBuild JavaScript scripting layer (QuickJS-ng) — Duke3D implementation.
-//
-// Provides an embedded JS runtime driven by `-js file.js`:
-//   * ES modules (import/export), a CommonJS-style require(), and an `fs` module
-//   * an `nnb` module/global: event listeners (nnb.on), HUD text, actor spawning,
-//     multiplayer chat, CON gamevar access
-//   * the game fires gameplay events into JS via the NNBJS_Fire* C API.
-//
-// Game-specific bindings (spawn, gamevars, chat, HUD draw) are marked "Duke
-// binding" and are the seam to port this to the other games later.
+// NNBuild's shared QuickJS host. Each mod and project owns a ScriptRealm.
+// Native bindings use the calling JSContext to select all state and grants.
+// The game provides session services and, in Duke, the gameplay bindings.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <dirent.h>
 #include <ctype.h>
 #include <errno.h>
 #include <sys/stat.h>
@@ -19,6 +11,8 @@
 #include <algorithm>
 #include <chrono>
 #include <map>
+#include <memory>
+#include "nnbjs_sandbox.h"
 #include <set>
 #include <string>
 #include <vector>
@@ -53,17 +47,21 @@ static void nnbjs_sock_nonblocking(int fd) { u_long on = 1; ioctlsocket((SOCKET)
 static bool nnbjs_sock_would_block(void) { return WSAGetLastError() == WSAEWOULDBLOCK; }
 static bool nnbjs_sock_in_progress(void) { int const e = WSAGetLastError(); return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS; }
 static int  nnbjs_mkdir(const char *path) { return _mkdir(path); }
-static char *nnbjs_realpath(const char *path, char *resolved) { return _fullpath(resolved, path, 1024); }
 # define NNBJS_SHUT_WR SD_SEND
 # define NNBJS_FD(fd) ((SOCKET)(fd))
 #else
 static void nnbjs_net_startup(void) {}
 static int  nnbjs_sock_close(int fd) { return close(fd); }
 static void nnbjs_sock_nonblocking(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK); }
-static bool nnbjs_sock_would_block(void) { return errno == EAGAIN || errno == EWOULDBLOCK; }
+static bool nnbjs_sock_would_block(void)
+{
+#if EAGAIN != EWOULDBLOCK
+    if (errno == EWOULDBLOCK) return true;
+#endif
+    return errno == EAGAIN;
+}
 static bool nnbjs_sock_in_progress(void) { return errno == EINPROGRESS; }
 static int  nnbjs_mkdir(const char *path) { return mkdir(path, 0755); }
-static char *nnbjs_realpath(const char *path, char *resolved) { return realpath(path, resolved); }
 # define NNBJS_SHUT_WR SHUT_WR
 # define NNBJS_FD(fd) (fd)
 #endif
@@ -93,7 +91,7 @@ namespace nnbjs_game {
     int  gameStarted(void);
     int  skill(void), episode(void), level(void), localPlayer(void), hostPlayer(void), playerCount(void), playerAt(int ordinal), playerSpriteAt(int player);
     const char *episodeName(void), *levelName(void), *userMap(void), *playerName(int player), *connectedServer(void);
-    void setMenuBackground(int tile);
+    bool validMenuTile(int tile);
     int currentMenu(void);
     void openMenu(int menu);
     int menuOpen(void);
@@ -125,10 +123,12 @@ extern "C" { unsigned char g_nnbjsConEventListened[NNBJS_MAXCONEVENTS]; }
 
 // ------------------------------------------------------------------------------
 
-static JSRuntime *s_rt  = nullptr;
-static JSContext *s_ctx = nullptr;
+// Only the first runtime is attached to the local, opt-in debugger. No
+// script binding ever uses this pointer to select its authority.
+static JSContext *s_debugContext;
 struct ScriptComponent
 {
+    JSContext *ctx = nullptr;
     JSValue context = JS_UNDEFINED;
     JSValue update = JS_UNDEFINED, fixedUpdate = JS_UNDEFINED;
     JSValue detach = JS_UNDEFINED, dispose = JS_UNDEFINED;
@@ -139,10 +139,7 @@ struct ScriptComponent
 static std::vector<ScriptComponent> s_components;
 static std::set<int> s_deletedDuringLoad;
 static bool s_loadingLevel;
-static unsigned s_componentEpoch;
 static std::chrono::steady_clock::time_point s_lastComponentFrame;
-static constexpr char componentSuffix[] = "?nnbcomponent=";
-static char  s_scriptDir[1024]  = {0};   // dir of the script currently being loaded (require base)
 static int   s_enabled = 0;
 static int   s_initTried = 0;            // guards a single init attempt
 static int   s_startPending = 0;
@@ -150,7 +147,6 @@ static int   s_startWaitFrames = 0;
 static int   s_scriptsLoaded = 0;
 static int   s_gameStartedPending = 0;
 static int   s_gameSessionActive = 0;
-static int   s_fatalScriptError = 0;
 static int   s_genericMode = 0;
 
 // ---- Game services (nnbjs.h). Duke's table lives in nnbjs_duke.cpp; another
@@ -172,7 +168,6 @@ static bool nnbjs_is_server(void)
     return sv && sv->isServer && sv->isServer();
 }
 struct nnbjs_fs_callback_t { JSValue callback, value; int error, existsStyle; };
-static std::vector<nnbjs_fs_callback_t> s_fsCallbacks;
 
 // The shared runtime is also used by games that do not have Duke's logging
 // globals.  Keep their script diagnostics on the process log instead of
@@ -188,25 +183,39 @@ static void nnbjs_log(const char *message)
     else nnbjs_game::log(message);
 }
 
-// UDP sockets are non-blocking and polled by NNBJS_RunFrame.  That keeps all
-// QuickJS calls on the game thread while preserving Node's event-driven dgram
-// model.
-struct nnbjs_dgram_socket_t { int fd = -1; int family = AF_INET; JSValue listeners = JS_UNDEFINED; };
-static JSClassID s_dgramSocketClass;
-static std::vector<nnbjs_dgram_socket_t *> s_dgramSockets;
-struct nnbjs_net_socket_t { int fd = -1; int connecting = 0; int closed = 0; JSValue listeners = JS_UNDEFINED; };
-static JSClassID s_netSocketClass;
-static std::vector<nnbjs_net_socket_t *> s_netSockets;
-struct nnbjs_fetch_result_t { JSValue resolve, reject; long status = 0; std::string body, error, url; std::unordered_map<std::string, std::string> headers; };
-static pthread_mutex_t s_fetchMutex = PTHREAD_MUTEX_INITIALIZER;
-static std::deque<nnbjs_fetch_result_t *> s_fetchReady;
-static std::atomic<bool> s_fetchShuttingDown { false };
-struct nnbjs_fetch_request_t { char *url; char *method; std::vector<uint8_t> body; std::vector<std::string> headers; nnbjs_fetch_result_t *result; };
+// Only the owning context touches these handles. The JS wrapper owns the
+// native socket, whose reference back to that wrapper is borrowed.
+struct ScriptSocket
+{
+    int fd = -1;
+    JSValue listeners = JS_UNDEFINED, object = JS_UNDEFINED;
+    void close()
+    {
+        if (fd >= 0) nnbjs_sock_close(fd);
+        fd = -1;
+    }
+};
+struct nnbjs_dgram_socket_t : ScriptSocket { int family = AF_INET; };
+struct nnbjs_net_socket_t : ScriptSocket { bool connecting = false, closed = false; };
+// Worker threads own only the response bytes. JS handles never leave the
+// runtime that created them, even if a request outlives that runtime.
+struct FetchResponse
+{
+    std::atomic<bool> ready{false};
+    long status = 0;
+    std::string body, error, url;
+    std::unordered_map<std::string, std::string> headers;
+};
+struct PendingFetch { std::shared_ptr<FetchResponse> response; JSValue resolve, reject; };
+struct nnbjs_fetch_request_t
+{
+    std::string url, method = "GET";
+    std::vector<uint8_t> body;
+    std::vector<std::string> headers;
+    std::shared_ptr<FetchResponse> result;
+};
 static int   s_observedMenuOpen = -1;
 static int   s_observedMenuId = -1;
-// The game calls NNBJS_RunFrame every rendered frame. Avoid crossing into
-// QuickJS at all when no script has requested the high-frequency event.
-static int   s_frameEventListened = 0;
 static int   s_devtools = 0;
 static int   s_debug = 0;
 static int   s_debugPort = 8501;
@@ -215,7 +224,6 @@ static char s_devtoolsLogs[NNBJS_DEVTOOLS_LOGS][192];
 static int s_devtoolsLogCount = 0;
 static int s_devtoolsPaused = 0;
 static char s_devtoolsCurrentEvent[64];
-static JSValue s_devtoolsEvent = JS_UNDEFINED;
 
 /* The engine pauses on the game thread, while the DevTools HTTP listener runs
  * independently.  This transport is the narrow, synchronized bridge between
@@ -235,26 +243,10 @@ static std::atomic<bool> s_debuggerWorkPending { false };
 // Set once the VS Code adapter has polled the bridge. Until then nobody will
 // send "configurationDone", so start-up only waits a few seconds for it.
 static std::atomic<bool> s_debugClientSeen { false };
-static std::unordered_map<std::string, std::string> s_menuTextOverrides;
-static std::unordered_map<uint64_t, int> s_menuRoutes;
 
 static uint64_t nnbjs_menu_route_key(int menu, int item)
 {
     return (uint64_t)(uint32_t)menu << 32 | (uint32_t)item;
-}
-
-extern "C" const char *NNBJS_MenuText(const char *text)
-{
-    if (!text) return text;
-    auto const it = s_menuTextOverrides.find(text);
-    return it == s_menuTextOverrides.end() ? text : it->second.c_str();
-}
-
-extern "C" int NNBJS_MenuRoute(int fromMenu, int itemIndex, int requestedMenu)
-{
-    auto it = s_menuRoutes.find(nnbjs_menu_route_key(fromMenu, itemIndex));
-    if (it == s_menuRoutes.end()) it = s_menuRoutes.find(nnbjs_menu_route_key(fromMenu, -1));
-    return it == s_menuRoutes.end() ? requestedMenu : it->second;
 }
 
 static size_t nnbjs_debug_read(void *opaque, char *buffer, size_t length)
@@ -289,7 +281,7 @@ static void nnbjs_devtools_log(const char *line)
 }
 
 // The set of scripts to load: -js files plus autojs/<name>/index.{ts,js}.
-struct nnbjs_script_t { char path[1024]; };
+struct nnbjs_script_t { std::string path; unsigned grants = 0; std::string identity; };
 enum { NNBJS_MAX_SCRIPTS = 64 };
 static nnbjs_script_t s_scripts[NNBJS_MAX_SCRIPTS];
 static int s_scriptCount = 0;
@@ -319,18 +311,52 @@ static int nnbjs_safe_project_name(const char *in, char *out, size_t outsz)
 }
 static char s_exeDir[1024];      // argv[0] directory; used by --gen-* template fallback.
 
-static void nnbjs_add_script(const char *path)
+enum class ScriptSource { Legacy, LocalArgument, Automatic };
+
+static bool nnbjs_add_script(const char *path, ScriptSource source, unsigned grants = 0,
+                             std::string const &identity = {})
 {
-    if (!path || s_scriptCount >= NNBJS_MAX_SCRIPTS) return;
-    char canonical[2048];
-    const char *storedPath = nnbjs_realpath(path, canonical) ? canonical : path;
-    for (int i = 0; i < s_scriptCount; i++)
-        if (!strcmp(s_scripts[i].path, storedPath)) return;   // dedupe
-    snprintf(s_scripts[s_scriptCount++].path, sizeof(s_scripts[0].path), "%s", storedPath);
+    if (!path || !*path || (grants && source != ScriptSource::LocalArgument)) return false;
+    // An automatic entry was already checked without following links.
+    // Keep that exact path. Source reads recheck each component on open.
+    auto const entry = source == ScriptSource::Automatic ? std::string(path) : nnbjs::entryPath(path);
+    if (entry.empty())
+    {
+        LOG_F(ERROR, "Cannot load script '%s'. Choose a local JS/TS file outside netcache and mod storage.", path);
+        return false;
+    }
+    // A server entry must not also be discoverable by a player launch.
+    if ((grants & nnbjs::Server) && (nnbjs::isAutomatic(entry) || nnbjs::isAutomatic(path)))
+    {
+        LOG_F(ERROR, "Keep --server-js files outside autojs.");
+        return false;
+    }
+    for (int i = 0; i < s_scriptCount; ++i)
+        if (s_scripts[i].path == entry)
+        {
+            if (source == ScriptSource::LocalArgument && s_scripts[i].grants != grants)
+            {
+                LOG_F(ERROR, "Conflicting permissions for '%s'. Specify each script once.", path);
+                return false;
+            }
+            return true;
+        }
+    if (s_scriptCount >= NNBJS_MAX_SCRIPTS) return false;
+    s_scripts[s_scriptCount++] = {entry, grants, identity};
+    return true;
 }
 
-static JSValue s_events;   // { eventName: [fn, ...] }
-static JSValue s_serverCommands;
+static std::vector<std::string> nnbjs_other_entries(std::string const &entry, unsigned grants)
+{
+    std::vector<std::string> result;
+    for (int i = 0; i < s_scriptCount; ++i)
+    {
+        auto const &other = s_scripts[i];
+        if (other.path != entry && (other.grants != grants || (other.grants & nnbjs::Server)))
+            result.push_back(other.path);
+    }
+    return result;
+}
 
 using Clock = std::chrono::steady_clock;
 struct ScriptTimer
@@ -340,17 +366,148 @@ struct ScriptTimer
     bool repeats;
     std::vector<JSValue> values;
 };
-static std::map<uint32_t, ScriptTimer> s_timers;
-static uint32_t s_nextTimer;
+// No shared JS values. Every explicit entry, autojs mod and project gets
+// a separate QuickJS heap, global object, module graph and callback queues.
+enum { NNBJS_MAX_TEXT = 64, NNBJS_MAX_MENU_CHANGES = 512 };
+struct ScriptRealm
+{
+    ScriptRealm(std::string const &home, std::string const &entry, bool project, unsigned grants,
+                std::string const &identity)
+        : files(home, entry, project, grants, identity, nnbjs_other_entries(entry, grants)),
+          path(entry), project(project) {}
+
+    nnbjs::Sandbox const files;
+    std::string const path;
+    bool const project;
+    nnbjs_text_t text[NNBJS_MAX_TEXT]{};
+    int menuBackground = -1;
+    std::unordered_map<std::string, std::string> menuText;
+    std::unordered_map<uint64_t, int> menuRoutes;
+    JSRuntime *rt = nullptr;
+    JSContext *ctx = nullptr;
+    JSValue events = JS_UNDEFINED, serverCommands = JS_UNDEFINED;
+    JSValue componentExports = JS_UNDEFINED, requireCache = JS_UNDEFINED;
+    JSClassID dgramSocketClass = 0, netSocketClass = 0;
+    std::vector<nnbjs_dgram_socket_t *> dgramSockets;
+    std::vector<nnbjs_net_socket_t *> netSockets;
+    std::vector<PendingFetch> fetches;
+    std::vector<nnbjs_fs_callback_t> fsCallbacks;
+    std::map<uint32_t, ScriptTimer> timers;
+    uint32_t nextTimer = 0;
+    bool frameEventListened = false, disabled = false;
+    std::set<int> conEvents;
+    std::vector<JSValue> rejections;
+    Clock::time_point deadline{};
+    unsigned depth = 0;
+};
+static std::vector<std::unique_ptr<ScriptRealm>> s_realms;
+
+// Apply overlays from live entries only. An entry can change or clear
+// its own overlays without deleting the choices of another mod.
+extern "C" const char *NNBJS_MenuText(const char *text)
+{
+    if (!text) return text;
+    for (auto r = s_realms.rbegin(); r != s_realms.rend(); ++r)
+    {
+        if ((*r)->disabled || (*r)->menuText.empty()) continue;
+        auto const &labels = (*r)->menuText;
+        auto const it = labels.find(text);
+        if (it != labels.end()) return it->second.c_str();
+    }
+    return text;
+}
+
+extern "C" int NNBJS_MenuBackground(void)
+{
+    for (auto r = s_realms.rbegin(); r != s_realms.rend(); ++r)
+        if (!(*r)->disabled && (*r)->menuBackground >= 0) return (*r)->menuBackground;
+    return -1;
+}
+
+extern "C" int NNBJS_MenuRoute(int fromMenu, int itemIndex, int requestedMenu)
+{
+    for (int item : {itemIndex, -1})
+        for (auto r = s_realms.rbegin(); r != s_realms.rend(); ++r)
+        {
+            if ((*r)->disabled || (*r)->menuRoutes.empty()) continue;
+            auto const &routes = (*r)->menuRoutes;
+            auto const it = routes.find(nnbjs_menu_route_key(fromMenu, item));
+            if (it != routes.end()) return it->second;
+        }
+    return requestedMenu;
+}
+
+static void nnbjs_update_con_flag(int event)
+{
+    s_conEventListened[event] = std::any_of(s_realms.begin(), s_realms.end(),
+            [=](auto const &r) { return !r->disabled && r->conEvents.count(event) != 0; });
+}
+
+static ScriptRealm &realm(JSContext *ctx)
+{
+    return *static_cast<ScriptRealm *>(JS_GetContextOpaque(ctx));
+}
+
+static ScriptRealm &realm(JSRuntime *rt)
+{
+    return *static_cast<ScriptRealm *>(JS_GetRuntimeOpaque(rt));
+}
+
+// Nested game events cannot refresh a mod's time budget. A debugger session
+// may pause at a breakpoint, but it does not change any access permissions.
+struct ScriptCall
+{
+    ScriptRealm &owner;
+    explicit ScriptCall(ScriptRealm &r) : owner(r)
+    {
+        if (!owner.depth++)
+            owner.deadline = Clock::now() + std::chrono::milliseconds(250);
+    }
+    ~ScriptCall() { --owner.depth; }
+};
+
+static int nnbjs_interrupt(JSRuntime *, void *opaque)
+{
+    auto &r = *static_cast<ScriptRealm *>(opaque);
+    return r.disabled || (r.depth && r.ctx != s_debugContext && Clock::now() >= r.deadline);
+}
+
+// QuickJS checks its interrupt handler periodically. Check before expensive
+// file, module and log operations too, since they can dominate a short loop.
+static bool nnbjs_check_budget(JSContext *ctx)
+{
+    auto &r = realm(ctx);
+    if (!nnbjs_interrupt(r.rt, &r)) return true;
+    JS_ThrowInternalError(ctx, "script time limit exceeded");
+    return false;
+}
+
+static JSValue denied(JSContext *ctx, char const *permission)
+{
+    return JS_ThrowTypeError(ctx, "NNBuild sandbox: permission denied (%s)", permission);
+}
+
+// A request is a query against this entry's immutable launch grants. No
+// prompt, manifest or script-supplied path can authorize extra capabilities.
+static JSValue js_nnb_requestPermission(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
+{
+    if (!argc || !JS_IsString(argv[0])) return JS_ThrowTypeError(ctx, "nnb.requestPermission(name)");
+    size_t size;
+    auto name = JS_ToCStringLen(ctx, &size, argv[0]);
+    if (!name) return JS_EXCEPTION;
+    auto const p = nnbjs::permission(std::string(name, size));
+    JS_FreeCString(ctx, name);
+    return JS_NewBool(ctx, p && (realm(ctx).files.grants & p) == p);
+}
 
 static void nnbjs_clear_timer(JSContext *ctx, uint32_t id)
 {
-    auto const timer = s_timers.find(id);
-    if (timer == s_timers.end())
+    auto const timer = realm(ctx).timers.find(id);
+    if (timer == realm(ctx).timers.end())
         return;
     for (auto value : timer->second.values)
         JS_FreeValue(ctx, value);
-    s_timers.erase(timer);
+    realm(ctx).timers.erase(timer);
 }
 
 static JSValue js_set_timer(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv, int repeats)
@@ -358,6 +515,7 @@ static JSValue js_set_timer(JSContext *ctx, JSValueConst, int argc, JSValueConst
     if (argc < 1 || !JS_IsFunction(ctx, argv[0]))
         return JS_ThrowTypeError(ctx, "Expected a timer callback");
 
+    if (realm(ctx).timers.size() >= 1024) return JS_ThrowRangeError(ctx, "Too many pending timers");
     int64_t milliseconds = 0;
     if (argc >= 2 && JS_ToInt64(ctx, &milliseconds, argv[1]) < 0)
         return JS_EXCEPTION;
@@ -366,8 +524,8 @@ static JSValue js_set_timer(JSContext *ctx, JSValueConst, int argc, JSValueConst
     for (int i = 2; i < argc; ++i)
         timer.values.push_back(JS_DupValue(ctx, argv[i]));
 
-    auto const id = ++s_nextTimer;
-    s_timers.emplace(id, std::move(timer));
+    auto const id = ++realm(ctx).nextTimer;
+    realm(ctx).timers.emplace(id, std::move(timer));
     return JS_NewUint32(ctx, id);
 }
 
@@ -383,34 +541,7 @@ static JSValue js_clear_timer(JSContext *ctx, JSValueConst, int argc, JSValueCon
     return JS_UNDEFINED;
 }
 
-// JS-defined component classes/functions shared by the global, CommonJS, and
-// ES-module forms of `nnb`.  They intentionally live in one closure so a
-// component attached through any import style is visible everywhere.
-static JSValue s_componentExports = JS_UNDEFINED;
-
-// Script-registered HUD text, kept C-side so the draw hook is trivial.
-// (nnbjs_text_t is declared in nnbjs.h so the game-side draw code shares the layout.)
-enum { NNBJS_MAX_TEXT = 64 };
-static nnbjs_text_t s_text[NNBJS_MAX_TEXT];
-
 // ---------------------------------------------------------------- utilities ---
-
-static char *nnbjs_read_file(const char *path, size_t *out_len)
-{
-    FILE *f = fopen(path, "rb");
-    if (!f) return nullptr;
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    if (n < 0) { fclose(f); return nullptr; }
-    fseek(f, 0, SEEK_SET);
-    char *buf = (char *)malloc((size_t)n + 1);
-    if (!buf) { fclose(f); return nullptr; }
-    size_t rd = fread(buf, 1, (size_t)n, f);
-    fclose(f);
-    buf[rd] = 0;
-    if (out_len) *out_len = rd;
-    return buf;
-}
 
 // The VS Code files every generated project receives (launch and task
 // definitions, a short guide and the debug adapter). They are compiled in so
@@ -439,112 +570,85 @@ static char *nnbjs_read_vscode_template(const char *file, size_t *out_len)
 extern "C" char *nnbjs_ts_to_js(const char *src, size_t *len);
 
 // Read a source file; transpile it from TypeScript if it ends in .ts / .mts / .cts.
-static char *nnbjs_load_source(const char *path, size_t *out_len)
+static bool nnbjs_load_source(nnbjs::Sandbox const &files, std::string const &path, std::string &text)
 {
-    size_t len = 0; char *src = nnbjs_read_file(path, &len);
-    if (!src) return nullptr;
-    size_t n = strlen(path);
-    int isTs = (n >= 3 && (!strcasecmp(path + n - 3, ".ts") ||
-               (n >= 4 && (!strcasecmp(path + n - 4, ".mts") || !strcasecmp(path + n - 4, ".cts")))));
-    if (isTs)
+    if (!files.source(path, text)) return false;
+    char const *ext = strrchr(path.c_str(), '.');
+    if (ext && (!strcasecmp(ext, ".ts") || !strcasecmp(ext, ".mts") || !strcasecmp(ext, ".cts")))
     {
-        size_t jslen = 0;
-        char *js = nnbjs_ts_to_js(src, &jslen);
-        free(src);
-        if (out_len) *out_len = jslen;
-        return js;
+        size_t length = 0;
+        char *js = nnbjs_ts_to_js(text.c_str(), &length);
+        if (!js) return false;
+        text.assign(js, length);
+        Bfree(js);
     }
-    if (out_len) *out_len = len;
-    return src;
+    return true;
 }
 
-// Resolve a (possibly relative) module/require path against the main script dir.
-static void nnbjs_resolve(const char *name, char *out, size_t outsz)
+// A permission error is catchable. If a mod doesn't handle an error, stop
+// that mod without terminating a match or replacing the user's clipboard.
+static void nnbjs_dump_error(JSContext *ctx, const char *context = "JavaScript error")
 {
-    if (name[0] == '/' || s_scriptDir[0] == 0)
-        snprintf(out, outsz, "%s", name);
-    else
-        snprintf(out, outsz, "%s/%s", s_scriptDir, name);
-}
-
-[[noreturn]] static void nnbjs_fatal_error(const char *context, const char *message, const char *stack = nullptr)
-{
-    char summary[8192];
-    snprintf(summary, sizeof(summary), "%s%s%s", context ? context : "JavaScript error", context ? ": " : "", message ? message : "(unknown JavaScript error)");
-    nnbjs_log(summary);
-    nnbjs_devtools_log(summary);
-    if (stack && stack[0]) { nnbjs_log(stack); nnbjs_devtools_log(stack); }
-
-    // Native message boxes on macOS provide selectable/copyable message text.
-    // Show this before ending the process: errors otherwise vanish into the
-    // engine log, especially for a TypeScript parse failure during startup.
-    if (!s_fatalScriptError++)
-    {
-        char detail[12000];
-        snprintf(detail, sizeof(detail), "%s%s%s\n\nThe full text has been copied to the clipboard and written to the NNBuild log. The game will close after this dialog is dismissed.", summary,
-                 stack && stack[0] ? "\n\n" : "", stack && stack[0] ? stack : "");
-        SDL_SetClipboardText(detail);
-        wm_msgbox("NNBuild JavaScript Error", "%s", detail);
-    }
-    exit(EXIT_FAILURE);
-}
-
-static void nnbjs_dump_error(JSContext *ctx, const char *context = nullptr)
-{
+    auto &r = realm(ctx);
     JSValue exc = JS_GetException(ctx);
-    const char *msg = JS_ToCString(ctx, exc);
-    char message[2048]; snprintf(message, sizeof(message), "%s", msg ? msg : "(unknown JS error)");
-    if (msg) JS_FreeCString(ctx, msg);
-    char stackText[6144] = {};
-    JSValue stack = JS_GetPropertyStr(ctx, exc, "stack");
-    if (!JS_IsUndefined(stack))
+    if (!r.disabled)
     {
-        const char *st = JS_ToCString(ctx, stack);
-        if (st) { snprintf(stackText, sizeof(stackText), "%s", st); JS_FreeCString(ctx, st); }
+        r.disabled = true;
+        for (auto const ev : r.conEvents) nnbjs_update_con_flag(ev);
+        for (auto socket : r.dgramSockets) socket->close();
+        for (auto socket : r.netSockets) { socket->close(); socket->closed = true; }
+        const char *msg = JS_ToCString(ctx, exc);
+        char line[3072];
+        snprintf(line, sizeof(line), "%s disabled: %s: %s", r.path.c_str(), context, msg ? msg : "unknown error");
+        if (msg) JS_FreeCString(ctx, msg);
+        nnbjs_log(line);
+        nnbjs_devtools_log(line);
+        if (JS_IsError(exc))
+        {
+            JSValue stack = JS_GetPropertyStr(ctx, exc, "stack");
+            auto text = JS_IsString(stack) ? JS_ToCString(ctx, stack) : nullptr;
+            if (text) { nnbjs_log(text); nnbjs_devtools_log(text); JS_FreeCString(ctx, text); }
+            JS_FreeValue(ctx, stack);
+        }
     }
-    JS_FreeValue(ctx, stack);
     JS_FreeValue(ctx, exc);
-    nnbjs_fatal_error(context ? context : "JavaScript error", message, stackText);
 }
 
-// QuickJS reports a bare `Promise.reject()` through this runtime hook instead
-// of JS_ExecutePendingJob().  Without it, an unhandled async failure vanishes.
-static void nnbjs_promise_rejection_tracker(JSContext *ctx, JSValueConst, JSValueConst reason, bool isHandled, void *)
+// QuickJS can notify us before a caller gets a chance to attach catch()
+// or await a rejected promise. Check only after draining this realm's jobs.
+static void nnbjs_promise_rejection_tracker(JSContext *ctx, JSValueConst promise, JSValueConst, bool handled, void *)
 {
-    if (isHandled) return;
-    const char *message = JS_ToCString(ctx, reason);
-    char text[2048]; snprintf(text, sizeof(text), "%s", message ? message : "(unknown rejection)");
-    if (message) JS_FreeCString(ctx, message);
-    char stackText[6144] = {};
-
-    if (JS_IsObject(reason))
+    auto &pending = realm(ctx).rejections;
+    if (!handled)
     {
-        JSValue stack = JS_GetPropertyStr(ctx, reason, "stack");
-        if (!JS_IsUndefined(stack))
-        {
-            const char *text = JS_ToCString(ctx, stack);
-            if (text) { snprintf(stackText, sizeof(stackText), "%s", text); JS_FreeCString(ctx, text); }
-        }
-        JS_FreeValue(ctx, stack);
+        pending.push_back(JS_DupValue(ctx, promise));
+        return;
     }
-    nnbjs_fatal_error("unhandled promise rejection", text, stackText);
+    for (auto it = pending.begin(); it != pending.end(); ++it)
+        if (JS_IsSameValue(ctx, *it, promise))
+        {
+            JS_FreeValue(ctx, *it);
+            pending.erase(it);
+            return;
+        }
 }
 
 static void nnbjs_pump_timers(JSContext *ctx)
 {
-    if (s_timers.empty())
+    if (realm(ctx).timers.empty())
         return;
 
     auto const now = Clock::now();
     std::vector<uint32_t> due;
-    for (auto const &timer : s_timers)
+    for (auto const &timer : realm(ctx).timers)
         if (timer.second.due <= now)
             due.push_back(timer.first);
 
     for (auto const id : due)
     {
-        auto const timer = s_timers.find(id);
-        if (timer == s_timers.end())
+        if (realm(ctx).disabled) break;
+        auto const timer = realm(ctx).timers.find(id);
+        if (timer == realm(ctx).timers.end())
             continue;
         std::vector<JSValue> values;
         for (auto value : timer->second.values)
@@ -566,6 +670,7 @@ static void nnbjs_pump_timers(JSContext *ctx)
 
 static JSValue js_console_log(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
+    if (!nnbjs_check_budget(ctx)) return JS_EXCEPTION;
     char line[1024]; line[0] = 0; size_t off = 0;
     for (int i = 0; i < argc; i++)
     {
@@ -584,54 +689,118 @@ static JSValue js_console_log(JSContext *ctx, JSValueConst, int argc, JSValueCon
 
 // -------------------------------------------------------------- dgram module ---
 
-static void nnbjs_dgram_remove(nnbjs_dgram_socket_t *socket)
+template <class T>
+static JSValue socket_object(JSContext *ctx, T *socket, JSClassID id, std::vector<T *> &sockets)
 {
-    for (auto it = s_dgramSockets.begin(); it != s_dgramSockets.end(); ++it)
-        if (*it == socket) { s_dgramSockets.erase(it); break; }
+    socket->object = JS_NewObjectClass(ctx, id);
+    if (!JS_IsException(socket->object)) socket->listeners = JS_NewObjectProto(ctx, JS_NULL);
+    if (JS_IsException(socket->object) || JS_IsException(socket->listeners))
+    {
+        JS_FreeValue(ctx, socket->object);
+        socket->close();
+        delete socket;
+        return JS_EXCEPTION;
+    }
+    JS_SetOpaque(socket->object, socket);
+    sockets.push_back(socket);
+    return socket->object;
 }
 
-static void js_dgram_socket_finalizer(JSRuntime *rt, JSValue value)
+template <class T>
+static void socket_finalize(JSRuntime *rt, JSValue value, JSClassID id, std::vector<T *> &sockets)
 {
-    auto *socket = (nnbjs_dgram_socket_t *)JS_GetOpaque(value, s_dgramSocketClass);
+    auto socket = static_cast<T *>(JS_GetOpaque(value, id));
     if (!socket) return;
-    if (socket->fd >= 0) nnbjs_sock_close(socket->fd);
-    nnbjs_dgram_remove(socket);
+    auto it = std::find(sockets.begin(), sockets.end(), socket);
+    if (it != sockets.end()) sockets.erase(it);
+    socket->close();
     JS_FreeValueRT(rt, socket->listeners);
     delete socket;
 }
 
-static JSValue js_dgram_emit(JSContext *ctx, nnbjs_dgram_socket_t *socket, const char *event, int argc, JSValueConst *argv)
+static void js_dgram_socket_finalizer(JSRuntime *rt, JSValue value)
 {
+    socket_finalize(rt, value, realm(rt).dgramSocketClass, realm(rt).dgramSockets);
+}
+
+static void js_net_socket_finalizer(JSRuntime *rt, JSValue value)
+{
+    socket_finalize(rt, value, realm(rt).netSocketClass, realm(rt).netSockets);
+}
+
+static void socket_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
+{
+    // A listener can close over its own socket. Make that cycle visible to GC.
+    auto udp = static_cast<nnbjs_dgram_socket_t *>(JS_GetOpaque(value, realm(rt).dgramSocketClass));
+    auto tcp = static_cast<nnbjs_net_socket_t *>(JS_GetOpaque(value, realm(rt).netSocketClass));
+    if (udp) JS_MarkValue(rt, udp->listeners, mark);
+    if (tcp) JS_MarkValue(rt, tcp->listeners, mark);
+}
+
+template <class T, class Poll>
+static void poll_sockets(JSContext *ctx, std::vector<T *> sockets, Poll poll)
+{
+    // A callback may open or release any socket, including the one being
+    // polled. Pin all the wrappers in this snapshot before calling into JS.
+    for (auto socket : sockets) JS_DupValue(ctx, socket->object);
+    for (auto socket : sockets)
+    {
+        if (socket->fd >= 0 && !realm(ctx).disabled) poll(socket);
+        JS_FreeValue(ctx, socket->object);
+    }
+}
+
+static void socket_emit(JSContext *ctx, ScriptSocket *socket, const char *event, int argc, JSValueConst *argv)
+{
+    if (realm(ctx).disabled) return;
     JSValue list = JS_GetPropertyStr(ctx, socket->listeners, event);
-    if (JS_IsUndefined(list)) { JS_FreeValue(ctx, list); return JS_UNDEFINED; }
-    int64_t length = 0; JS_GetLength(ctx, list, &length);
-    for (uint32_t i = 0; i < (uint64_t)length; ++i)
+    if (JS_IsUndefined(list)) return;
+    int64_t length = 0;
+    JS_GetLength(ctx, list, &length);
+    for (uint32_t i = 0; i < length && !realm(ctx).disabled; ++i)
     {
         JSValue listener = JS_GetPropertyUint32(ctx, list, i);
         if (JS_IsFunction(ctx, listener))
         {
             JSValue result = JS_Call(ctx, listener, JS_UNDEFINED, argc, argv);
-            if (JS_IsException(result)) nnbjs_dump_error(ctx, "uncaught exception in dgram handler");
+            if (JS_IsException(result)) nnbjs_dump_error(ctx, "uncaught exception in socket handler");
             JS_FreeValue(ctx, result);
         }
         JS_FreeValue(ctx, listener);
     }
     JS_FreeValue(ctx, list);
-    return JS_UNDEFINED;
 }
 
-static JSValue js_dgram_on(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+static JSValue socket_on(JSContext *ctx, ScriptSocket *socket, JSValueConst object, int argc, JSValueConst *argv)
 {
-    auto *socket = (nnbjs_dgram_socket_t *)JS_GetOpaque2(ctx, this_val, s_dgramSocketClass);
     if (!socket) return JS_EXCEPTION;
     if (argc < 2 || !JS_IsFunction(ctx, argv[1])) return JS_ThrowTypeError(ctx, "socket.on(event, listener)");
-    const char *event = JS_ToCString(ctx, argv[0]); if (!event) return JS_EXCEPTION;
+    const char *event = JS_ToCString(ctx, argv[0]);
+    if (!event) return JS_EXCEPTION;
     JSValue list = JS_GetPropertyStr(ctx, socket->listeners, event);
-    if (JS_IsUndefined(list)) { JS_FreeValue(ctx, list); list = JS_NewArray(ctx); JS_SetPropertyStr(ctx, socket->listeners, event, JS_DupValue(ctx, list)); }
-    int64_t length = 0; JS_GetLength(ctx, list, &length);
+    if (JS_IsUndefined(list))
+    {
+        list = JS_NewArray(ctx);
+        JS_SetPropertyStr(ctx, socket->listeners, event, JS_DupValue(ctx, list));
+    }
+    int64_t length = 0;
+    JS_GetLength(ctx, list, &length);
     JS_SetPropertyUint32(ctx, list, (uint32_t)length, JS_DupValue(ctx, argv[1]));
-    JS_FreeValue(ctx, list); JS_FreeCString(ctx, event);
-    return JS_DupValue(ctx, this_val);
+    JS_FreeValue(ctx, list);
+    JS_FreeCString(ctx, event);
+    return JS_DupValue(ctx, object);
+}
+
+static JSValue js_dgram_on(JSContext *ctx, JSValueConst object, int argc, JSValueConst *argv)
+{
+    auto socket = static_cast<nnbjs_dgram_socket_t *>(JS_GetOpaque2(ctx, object, realm(ctx).dgramSocketClass));
+    return socket_on(ctx, socket, object, argc, argv);
+}
+
+static JSValue js_net_on(JSContext *ctx, JSValueConst object, int argc, JSValueConst *argv)
+{
+    auto socket = static_cast<nnbjs_net_socket_t *>(JS_GetOpaque2(ctx, object, realm(ctx).netSocketClass));
+    return socket_on(ctx, socket, object, argc, argv);
 }
 
 static int js_dgram_resolve(JSContext *ctx, JSValueConst portValue, JSValueConst hostValue, int family, sockaddr_storage *address, socklen_t *addressLength)
@@ -650,15 +819,15 @@ static int js_dgram_resolve(JSContext *ctx, JSValueConst portValue, JSValueConst
 
 static JSValue js_dgram_bind(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
-    auto *socket = (nnbjs_dgram_socket_t *)JS_GetOpaque2(ctx, this_val, s_dgramSocketClass);
+    auto *socket = (nnbjs_dgram_socket_t *)JS_GetOpaque2(ctx, this_val, realm(ctx).dgramSocketClass);
     if (!socket) return JS_EXCEPTION;
     if (argc < 1) return JS_ThrowTypeError(ctx, "socket.bind(port[, address][, callback])");
     int callback = argc > 1 && JS_IsFunction(ctx, argv[argc-1]) ? argc - 1 : -1;
-    JSValueConst host = callback > 1 ? argv[1] : JS_UNDEFINED;
+    JSValueConst host = argc > 1 && callback != 1 ? argv[1] : JS_UNDEFINED;
     sockaddr_storage address {}; socklen_t addressLength = 0;
     if (js_dgram_resolve(ctx, argv[0], host, socket->family, &address, &addressLength)) return JS_EXCEPTION;
     if (bind(socket->fd, (sockaddr *)&address, addressLength)) return JS_ThrowReferenceError(ctx, "dgram.bind: cannot bind socket");
-    js_dgram_emit(ctx, socket, "listening", 0, nullptr);
+    socket_emit(ctx, socket, "listening", 0, nullptr);
     if (callback >= 0) { JSValue result = JS_Call(ctx, argv[callback], JS_UNDEFINED, 0, nullptr); if (JS_IsException(result)) nnbjs_dump_error(ctx, "uncaught exception in dgram bind callback"); JS_FreeValue(ctx, result); }
     return JS_DupValue(ctx, this_val);
 }
@@ -673,7 +842,7 @@ static int js_dgram_copy_bytes(JSContext *ctx, JSValueConst value, std::vector<u
 
 static JSValue js_dgram_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
-    auto *socket = (nnbjs_dgram_socket_t *)JS_GetOpaque2(ctx, this_val, s_dgramSocketClass);
+    auto *socket = (nnbjs_dgram_socket_t *)JS_GetOpaque2(ctx, this_val, realm(ctx).dgramSocketClass);
     if (!socket) return JS_EXCEPTION;
     if (argc < 2) return JS_ThrowTypeError(ctx, "socket.send(message, port[, address][, callback])");
     int callback = JS_IsFunction(ctx, argv[argc-1]) ? argc - 1 : -1;
@@ -690,16 +859,16 @@ static JSValue js_dgram_send(JSContext *ctx, JSValueConst this_val, int argc, JS
 
 static JSValue js_dgram_close(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
-    auto *socket = (nnbjs_dgram_socket_t *)JS_GetOpaque2(ctx, this_val, s_dgramSocketClass);
+    auto *socket = (nnbjs_dgram_socket_t *)JS_GetOpaque2(ctx, this_val, realm(ctx).dgramSocketClass);
     if (!socket) return JS_EXCEPTION;
-    if (socket->fd >= 0) { nnbjs_sock_close(socket->fd); socket->fd = -1; js_dgram_emit(ctx, socket, "close", 0, nullptr); }
+    if (socket->fd >= 0) { nnbjs_sock_close(socket->fd); socket->fd = -1; socket_emit(ctx, socket, "close", 0, nullptr); }
     if (argc && JS_IsFunction(ctx, argv[0])) { JSValue result = JS_Call(ctx, argv[0], JS_UNDEFINED, 0, nullptr); if (JS_IsException(result)) nnbjs_dump_error(ctx, "uncaught exception in dgram close callback"); JS_FreeValue(ctx, result); }
     return JS_UNDEFINED;
 }
 
 static JSValue js_dgram_address(JSContext *ctx, JSValueConst this_val, int, JSValueConst *)
 {
-    auto *socket = (nnbjs_dgram_socket_t *)JS_GetOpaque2(ctx, this_val, s_dgramSocketClass);
+    auto *socket = (nnbjs_dgram_socket_t *)JS_GetOpaque2(ctx, this_val, realm(ctx).dgramSocketClass);
     if (!socket) return JS_EXCEPTION;
     sockaddr_storage address {}; socklen_t length = sizeof(address);
     if (socket->fd < 0 || getsockname(socket->fd, (sockaddr *)&address, &length)) return JS_ThrowReferenceError(ctx, "dgram.address: socket is closed");
@@ -709,16 +878,20 @@ static JSValue js_dgram_address(JSContext *ctx, JSValueConst this_val, int, JSVa
 
 static JSValue js_dgram_createSocket(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
+    if (!realm(ctx).files.allows(nnbjs::Network)) return denied(ctx, "network");
     if (argc < 1) return JS_ThrowTypeError(ctx, "dgram.createSocket(type[, callback])");
     const char *type = JS_ToCString(ctx, argv[0]); if (!type) return JS_EXCEPTION;
     int const family = !strcmp(type, "udp6") ? AF_INET6 : !strcmp(type, "udp4") ? AF_INET : 0; JS_FreeCString(ctx, type);
     if (!family) return JS_ThrowTypeError(ctx, "dgram.createSocket type must be 'udp4' or 'udp6'");
     nnbjs_net_startup();
-    auto *socket = new nnbjs_dgram_socket_t; socket->family = family;
+    if (realm(ctx).dgramSockets.size() >= 64) return JS_ThrowRangeError(ctx, "Too many UDP sockets");
+    auto *socket = new nnbjs_dgram_socket_t;
+    socket->family = family;
     socket->fd = (int)::socket(socket->family, SOCK_DGRAM, 0);
     if (socket->fd < 0) { delete socket; return JS_ThrowReferenceError(ctx, "dgram.createSocket: cannot create socket"); }
-    nnbjs_sock_nonblocking(socket->fd); socket->listeners = JS_NewObject(ctx);
-    JSValue object = JS_NewObjectClass(ctx, s_dgramSocketClass); JS_SetOpaque(object, socket); s_dgramSockets.push_back(socket);
+    nnbjs_sock_nonblocking(socket->fd);
+    auto object = socket_object(ctx, socket, realm(ctx).dgramSocketClass, realm(ctx).dgramSockets);
+    if (JS_IsException(object)) return object;
     if (argc > 1 && JS_IsFunction(ctx, argv[1]))
     {
         JSValue args[2] = { JS_NewString(ctx, "message"), JS_DupValue(ctx, argv[1]) };
@@ -730,91 +903,134 @@ static JSValue js_dgram_createSocket(JSContext *ctx, JSValueConst, int argc, JSV
 
 static void nnbjs_dgram_poll(JSContext *ctx)
 {
-    for (auto *socket : s_dgramSockets)
-    {
-        if (socket->fd < 0) continue;
-        for (;;)
+    poll_sockets(ctx, realm(ctx).dgramSockets, [ctx](nnbjs_dgram_socket_t *socket) {
+        for (int i = 0; i < 32 && socket->fd >= 0 && !realm(ctx).disabled; ++i)
         {
             uint8_t data[65536]; sockaddr_storage from {}; socklen_t fromLength = sizeof(from); int const received = (int)recvfrom(socket->fd, (char *)data, sizeof(data), 0, (sockaddr *)&from, &fromLength);
-            if (received < 0) { if (!nnbjs_sock_would_block()) { JSValue error = JS_NewError(ctx); js_dgram_emit(ctx, socket, "error", 1, &error); JS_FreeValue(ctx, error); } break; }
+            if (received < 0) { if (!nnbjs_sock_would_block()) { JSValue error = JS_NewError(ctx); socket_emit(ctx, socket, "error", 1, &error); JS_FreeValue(ctx, error); } break; }
             char host[NI_MAXHOST] = "", service[NI_MAXSERV] = ""; getnameinfo((sockaddr *)&from, fromLength, host, sizeof(host), service, sizeof(service), NI_NUMERICHOST | NI_NUMERICSERV);
-            JSValue args[2] = { JS_NewUint8ArrayCopy(ctx, data, (size_t)received), JS_NewObject(ctx) }; JS_SetPropertyStr(ctx, args[1], "address", JS_NewString(ctx, host)); JS_SetPropertyStr(ctx, args[1], "port", JS_NewInt32(ctx, atoi(service))); JS_SetPropertyStr(ctx, args[1], "family", JS_NewString(ctx, from.ss_family == AF_INET6 ? "IPv6" : "IPv4")); JS_SetPropertyStr(ctx, args[1], "size", JS_NewInt32(ctx, (int)received)); js_dgram_emit(ctx, socket, "message", 2, args); JS_FreeValue(ctx, args[0]); JS_FreeValue(ctx, args[1]);
+            JSValue args[2] = { JS_NewUint8ArrayCopy(ctx, data, (size_t)received), JS_NewObject(ctx) }; JS_SetPropertyStr(ctx, args[1], "address", JS_NewString(ctx, host)); JS_SetPropertyStr(ctx, args[1], "port", JS_NewInt32(ctx, atoi(service))); JS_SetPropertyStr(ctx, args[1], "family", JS_NewString(ctx, from.ss_family == AF_INET6 ? "IPv6" : "IPv4")); JS_SetPropertyStr(ctx, args[1], "size", JS_NewInt32(ctx, (int)received)); socket_emit(ctx, socket, "message", 2, args); JS_FreeValue(ctx, args[0]); JS_FreeValue(ctx, args[1]);
         }
-    }
+    });
 }
 
 // --------------------------------------------------------------- net module ---
-
-static void nnbjs_net_remove(nnbjs_net_socket_t *socket)
-{
-    for (auto it = s_netSockets.begin(); it != s_netSockets.end(); ++it)
-        if (*it == socket) { s_netSockets.erase(it); break; }
-}
-static void js_net_socket_finalizer(JSRuntime *rt, JSValue value)
-{
-    auto *socket = (nnbjs_net_socket_t *)JS_GetOpaque(value, s_netSocketClass);
-    if (!socket) return; if (socket->fd >= 0) nnbjs_sock_close(socket->fd); nnbjs_net_remove(socket); JS_FreeValueRT(rt, socket->listeners); delete socket;
-}
-static void js_net_emit(JSContext *ctx, nnbjs_net_socket_t *socket, const char *event, int argc, JSValueConst *argv)
-{
-    JSValue list = JS_GetPropertyStr(ctx, socket->listeners, event); if (JS_IsUndefined(list)) { JS_FreeValue(ctx, list); return; }
-    int64_t length = 0; JS_GetLength(ctx, list, &length);
-    for (uint32_t i = 0; i < (uint64_t)length; ++i) { JSValue listener = JS_GetPropertyUint32(ctx, list, i); if (JS_IsFunction(ctx, listener)) { JSValue result = JS_Call(ctx, listener, JS_UNDEFINED, argc, argv); if (JS_IsException(result)) nnbjs_dump_error(ctx, "uncaught exception in net handler"); JS_FreeValue(ctx, result); } JS_FreeValue(ctx, listener); }
-    JS_FreeValue(ctx, list);
-}
-static JSValue js_net_on(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
-{
-    auto *socket = (nnbjs_net_socket_t *)JS_GetOpaque2(ctx, this_val, s_netSocketClass); if (!socket) return JS_EXCEPTION;
-    if (argc < 2 || !JS_IsFunction(ctx, argv[1])) return JS_ThrowTypeError(ctx, "socket.on(event, listener)");
-    const char *event = JS_ToCString(ctx, argv[0]); if (!event) return JS_EXCEPTION;
-    JSValue list = JS_GetPropertyStr(ctx, socket->listeners, event); if (JS_IsUndefined(list)) { JS_FreeValue(ctx, list); list = JS_NewArray(ctx); JS_SetPropertyStr(ctx, socket->listeners, event, JS_DupValue(ctx, list)); }
-    int64_t length = 0; JS_GetLength(ctx, list, &length); JS_SetPropertyUint32(ctx, list, (uint32_t)length, JS_DupValue(ctx, argv[1])); JS_FreeValue(ctx, list); JS_FreeCString(ctx, event); return JS_DupValue(ctx, this_val);
-}
 static void js_net_close(JSContext *ctx, nnbjs_net_socket_t *socket, int hadError)
 {
-    if (socket->closed) return; socket->closed = 1; if (socket->fd >= 0) { nnbjs_sock_close(socket->fd); socket->fd = -1; } JSValue args[1] = { JS_NewBool(ctx, hadError) }; js_net_emit(ctx, socket, "close", 1, args); JS_FreeValue(ctx, args[0]);
+    if (socket->closed) return;
+    socket->closed = true;
+    socket->close();
+    JSValue error = JS_NewBool(ctx, hadError);
+    socket_emit(ctx, socket, "close", 1, &error);
+    JS_FreeValue(ctx, error);
 }
 static JSValue js_net_write(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
-    auto *socket = (nnbjs_net_socket_t *)JS_GetOpaque2(ctx, this_val, s_netSocketClass); if (!socket) return JS_EXCEPTION;
-    if (!argc) return JS_ThrowTypeError(ctx, "socket.write(data[, callback])"); if (socket->closed) return JS_ThrowReferenceError(ctx, "net.Socket is closed");
+    auto *socket = (nnbjs_net_socket_t *)JS_GetOpaque2(ctx, this_val, realm(ctx).netSocketClass); if (!socket) return JS_EXCEPTION;
+    if (!argc) return JS_ThrowTypeError(ctx, "socket.write(data[, callback])");
+    if (socket->closed) return JS_ThrowReferenceError(ctx, "net.Socket is closed");
     std::vector<uint8_t> data; if (js_dgram_copy_bytes(ctx, argv[0], &data)) return JS_EXCEPTION;
     int const written = (int)send(socket->fd, (const char *)data.data(), (int)data.size(), 0); int const failed = written < 0;
     if (argc > 1 && JS_IsFunction(ctx, argv[argc-1])) { JSValue result = JS_Call(ctx, argv[argc-1], JS_UNDEFINED, 0, nullptr); if (JS_IsException(result)) nnbjs_dump_error(ctx, "uncaught exception in net write callback"); JS_FreeValue(ctx, result); }
-    if (failed) { JSValue error = JS_NewError(ctx); js_net_emit(ctx, socket, "error", 1, &error); JS_FreeValue(ctx, error); return JS_FALSE; } return JS_TRUE;
+    if (failed) { JSValue error = JS_NewError(ctx); socket_emit(ctx, socket, "error", 1, &error); JS_FreeValue(ctx, error); return JS_FALSE; } return JS_TRUE;
 }
 static JSValue js_net_end(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
-    auto *socket = (nnbjs_net_socket_t *)JS_GetOpaque2(ctx, this_val, s_netSocketClass); if (!socket) return JS_EXCEPTION;
+    auto *socket = (nnbjs_net_socket_t *)JS_GetOpaque2(ctx, this_val, realm(ctx).netSocketClass); if (!socket) return JS_EXCEPTION;
     if (argc && !JS_IsFunction(ctx, argv[0])) { JSValue result = js_net_write(ctx, this_val, 1, argv); if (JS_IsException(result)) return result; JS_FreeValue(ctx, result); }
-    if (!socket->closed) shutdown(socket->fd, NNBJS_SHUT_WR); if (argc && JS_IsFunction(ctx, argv[argc-1])) { JSValue result = JS_Call(ctx, argv[argc-1], JS_UNDEFINED, 0, nullptr); if (JS_IsException(result)) nnbjs_dump_error(ctx, "uncaught exception in net end callback"); JS_FreeValue(ctx, result); } return JS_DupValue(ctx, this_val);
+    if (!socket->closed) shutdown(socket->fd, NNBJS_SHUT_WR);
+    if (argc && JS_IsFunction(ctx, argv[argc-1])) { JSValue result = JS_Call(ctx, argv[argc-1], JS_UNDEFINED, 0, nullptr); if (JS_IsException(result)) nnbjs_dump_error(ctx, "uncaught exception in net end callback"); JS_FreeValue(ctx, result); } return JS_DupValue(ctx, this_val);
 }
 static JSValue js_net_destroy(JSContext *ctx, JSValueConst this_val, int, JSValueConst *)
 {
-    auto *socket = (nnbjs_net_socket_t *)JS_GetOpaque2(ctx, this_val, s_netSocketClass); if (!socket) return JS_EXCEPTION; js_net_close(ctx, socket, 0); return JS_DupValue(ctx, this_val);
+    auto *socket = (nnbjs_net_socket_t *)JS_GetOpaque2(ctx, this_val, realm(ctx).netSocketClass); if (!socket) return JS_EXCEPTION; js_net_close(ctx, socket, 0); return JS_DupValue(ctx, this_val);
 }
 static JSValue js_net_setNoDelay(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
-    auto *socket = (nnbjs_net_socket_t *)JS_GetOpaque2(ctx, this_val, s_netSocketClass); if (!socket) return JS_EXCEPTION; int enabled = 1; if (argc) enabled = JS_ToBool(ctx, argv[0]); setsockopt(socket->fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&enabled, sizeof(enabled)); return JS_DupValue(ctx, this_val);
+    auto *socket = (nnbjs_net_socket_t *)JS_GetOpaque2(ctx, this_val, realm(ctx).netSocketClass); if (!socket) return JS_EXCEPTION; int enabled = 1; if (argc) enabled = JS_ToBool(ctx, argv[0]); setsockopt(socket->fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&enabled, sizeof(enabled)); return JS_DupValue(ctx, this_val);
 }
 static JSValue js_net_createConnection(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
-    if (!argc) return JS_ThrowTypeError(ctx, "net.createConnection(port[, host][, callback])"); nnbjs_net_startup(); int callback = JS_IsFunction(ctx, argv[argc-1]) ? argc - 1 : -1;
+    if (!realm(ctx).files.allows(nnbjs::Network)) return denied(ctx, "network");
+    if (!argc) return JS_ThrowTypeError(ctx, "net.createConnection(port[, host][, callback])");
+    if (realm(ctx).netSockets.size() >= 64) return JS_ThrowRangeError(ctx, "Too many TCP sockets");
+    nnbjs_net_startup();
+    int callback = JS_IsFunction(ctx, argv[argc-1]) ? argc - 1 : -1;
     int32_t port = 0; if (JS_ToInt32(ctx, &port, argv[0]) || port < 1 || port > 65535) return JS_ThrowRangeError(ctx, "port must be between 1 and 65535");
     int freeHost = 0; const char *host = "127.0.0.1";
     if (argc > 1 && callback != 1) { host = JS_ToCString(ctx, argv[1]); freeHost = 1; if (!host) return JS_EXCEPTION; }
     char service[16]; snprintf(service, sizeof(service), "%d", port); addrinfo hints {}; hints.ai_socktype = SOCK_STREAM; hints.ai_family = AF_UNSPEC; addrinfo *result = nullptr; int const rc = getaddrinfo(host, service, &hints, &result); if (freeHost) JS_FreeCString(ctx, host);
     if (rc || !result) return JS_ThrowReferenceError(ctx, "net.createConnection: cannot resolve host");
     auto *socket = new nnbjs_net_socket_t; socket->fd = (int)::socket(result->ai_family, SOCK_STREAM, 0); if (socket->fd < 0) { freeaddrinfo(result); delete socket; return JS_ThrowReferenceError(ctx, "net.createConnection: cannot create socket"); }
-    nnbjs_sock_nonblocking(socket->fd); int const connectResult = connect(socket->fd, result->ai_addr, (int)result->ai_addrlen); int const connectPending = connectResult && nnbjs_sock_in_progress(); freeaddrinfo(result);
+#ifndef _WIN32
+    if (socket->fd >= FD_SETSIZE)
+    {
+        socket->close();
+        delete socket;
+        freeaddrinfo(result);
+        return JS_ThrowRangeError(ctx, "Socket descriptor outside select range");
+    }
+#endif
+    nnbjs_sock_nonblocking(socket->fd);
+    int const connectResult = connect(socket->fd, result->ai_addr, (int)result->ai_addrlen); int const connectPending = connectResult && nnbjs_sock_in_progress(); freeaddrinfo(result);
     if (connectResult && !connectPending) { nnbjs_sock_close(socket->fd); delete socket; return JS_ThrowReferenceError(ctx, "net.createConnection: cannot connect"); }
-    socket->connecting = connectResult != 0; socket->listeners = JS_NewObject(ctx); JSValue object = JS_NewObjectClass(ctx, s_netSocketClass); JS_SetOpaque(object, socket); s_netSockets.push_back(socket);
+    // Notify a successful synchronous connect at the same safe point as
+    // a pending one, after JS has had a chance to attach its listeners.
+    socket->connecting = true;
+    auto object = socket_object(ctx, socket, realm(ctx).netSocketClass, realm(ctx).netSockets);
+    if (JS_IsException(object)) return object;
     if (callback >= 0) { JSValue args[2] = { JS_NewString(ctx, "connect"), JS_DupValue(ctx, argv[callback]) }; JSValue ignored = js_net_on(ctx, object, 2, args); JS_FreeValue(ctx, ignored); JS_FreeValue(ctx, args[0]); JS_FreeValue(ctx, args[1]); }
     return object;
 }
 static void nnbjs_net_poll(JSContext *ctx)
 {
-    for (auto *socket : s_netSockets) { if (socket->closed) continue; if (socket->connecting) { fd_set writeSet; FD_ZERO(&writeSet); FD_SET(NNBJS_FD(socket->fd), &writeSet); timeval timeout {}; int const ready = select(socket->fd + 1, nullptr, &writeSet, nullptr, &timeout); if (ready > 0) { int error = 0; socklen_t length = sizeof(error); getsockopt(socket->fd, SOL_SOCKET, SO_ERROR, (char *)&error, &length); if (!error) { socket->connecting = 0; js_net_emit(ctx, socket, "connect", 0, nullptr); } else { JSValue value = JS_NewError(ctx); js_net_emit(ctx, socket, "error", 1, &value); JS_FreeValue(ctx, value); js_net_close(ctx, socket, 1); } } } if (socket->connecting) continue; for (;;) { uint8_t data[65536]; int const received = (int)recv(socket->fd, (char *)data, sizeof(data), 0); if (received > 0) { JSValue value = JS_NewUint8ArrayCopy(ctx, data, (size_t)received); js_net_emit(ctx, socket, "data", 1, &value); JS_FreeValue(ctx, value); continue; } if (!received) { js_net_emit(ctx, socket, "end", 0, nullptr); js_net_close(ctx, socket, 0); } else if (!nnbjs_sock_would_block()) { JSValue value = JS_NewError(ctx); js_net_emit(ctx, socket, "error", 1, &value); JS_FreeValue(ctx, value); js_net_close(ctx, socket, 1); } break; } }
+    poll_sockets(ctx, realm(ctx).netSockets, [ctx](nnbjs_net_socket_t *socket) {
+        auto fail = [&]() {
+            JSValue value = JS_NewError(ctx);
+            socket_emit(ctx, socket, "error", 1, &value);
+            JS_FreeValue(ctx, value);
+            js_net_close(ctx, socket, 1);
+        };
+        if (socket->connecting)
+        {
+            fd_set writeSet, errorSet;
+            FD_ZERO(&writeSet);
+            FD_SET(NNBJS_FD(socket->fd), &writeSet);
+            errorSet = writeSet;
+            timeval timeout{};
+            int ready = select(socket->fd + 1, nullptr, &writeSet, &errorSet, &timeout);
+            if (ready <= 0) return;
+            int error = 0;
+            socklen_t length = sizeof(error);
+            if (getsockopt(socket->fd, SOL_SOCKET, SO_ERROR, (char *)&error, &length) || error)
+            {
+                fail();
+                return;
+            }
+            socket->connecting = false;
+            socket_emit(ctx, socket, "connect", 0, nullptr);
+        }
+        for (int i = 0; i < 32 && !socket->closed && !realm(ctx).disabled; ++i)
+        {
+            uint8_t data[65536];
+            int const received = (int)recv(socket->fd, (char *)data, sizeof(data), 0);
+            if (received > 0)
+            {
+                JSValue value = JS_NewUint8ArrayCopy(ctx, data, (size_t)received);
+                if (JS_IsException(value)) { nnbjs_dump_error(ctx); break; }
+                socket_emit(ctx, socket, "data", 1, &value);
+                JS_FreeValue(ctx, value);
+                continue;
+            }
+            if (!received)
+            {
+                socket_emit(ctx, socket, "end", 0, nullptr);
+                js_net_close(ctx, socket, 0);
+            }
+            else if (!nnbjs_sock_would_block()) fail();
+            break;
+        }
+    });
 }
 
 // ------------------------------------- fetch (build/include/nnbhttp.h) ---
@@ -831,12 +1047,14 @@ static void nnbjs_fetch_perform(nnbjs_fetch_request_t *request)
 {
     nnb_httprequest_t r;
     r.url = request->url;
-    r.method = request->method ? request->method : "GET";
+    r.method = request->method;
+    r.followRedirects = false;
+    r.maxBytes = 8 * 1024 * 1024;
     r.headers = request->headers;
     r.body.assign(request->body.begin(), request->body.end());
     nnb_httpanswer_t answer;
     NNB_HttpRun(r, answer);
-    nnbjs_fetch_result_t *const result = request->result;
+    auto &result = request->result;
     result->status = answer.status;
     result->url = answer.url;
     result->body.swap(answer.body);
@@ -851,16 +1069,17 @@ static void *nnbjs_fetch_thread(void *opaque)
 {
     auto *request = (nnbjs_fetch_request_t *)opaque;
     nnbjs_fetch_perform(request);
-    free(request->url); free(request->method);
-    pthread_mutex_lock(&s_fetchMutex);
-    if (!s_fetchShuttingDown) s_fetchReady.push_back(request->result);
-    else delete request->result; // The owning QuickJS runtime is gone; do not touch JSValue handles.
-    pthread_mutex_unlock(&s_fetchMutex); delete request; return nullptr;
+    request->result->ready.store(true, std::memory_order_release);
+    delete request;
+    return nullptr;
 }
+
 static JSValue js_fetch_body(JSContext *ctx, JSValueConst this_val, int json)
 {
-    JSValue resolving[2]; JSValue promise = JS_NewPromiseCapability(ctx, resolving); JSValue body = JS_GetPropertyStr(ctx, this_val, "_body"); JSValue value = body;
-    if (json) { const char *text = JS_ToCString(ctx, body); value = text ? JS_ParseJSON(ctx, text, strlen(text), "fetch response") : JS_EXCEPTION; if (text) JS_FreeCString(ctx, text); JS_FreeValue(ctx, body); }
+    JSValue resolving[2], promise = JS_NewPromiseCapability(ctx, resolving);
+    if (JS_IsException(promise)) return promise;
+    JSValue body = JS_GetPropertyStr(ctx, this_val, "_body"), value = body;
+    if (json && !JS_IsException(body)) { const char *text = JS_ToCString(ctx, body); value = text ? JS_ParseJSON(ctx, text, strlen(text), "fetch response") : JS_EXCEPTION; if (text) JS_FreeCString(ctx, text); JS_FreeValue(ctx, body); }
     JSValue callback = JS_IsException(value) ? resolving[1] : resolving[0]; JSValue argument = JS_IsException(value) ? JS_GetException(ctx) : value; JSValue ignored = JS_Call(ctx, callback, JS_UNDEFINED, 1, &argument); JS_FreeValue(ctx, ignored); JS_FreeValue(ctx, argument); JS_FreeValue(ctx, resolving[0]); JS_FreeValue(ctx, resolving[1]); return promise;
 }
 static JSValue js_fetch_text(JSContext *ctx, JSValueConst this_val, int, JSValueConst *) { return js_fetch_body(ctx, this_val, 0); }
@@ -874,19 +1093,131 @@ static JSValue js_fetch_arrayBuffer(JSContext *ctx, JSValueConst this_val, int, 
 }
 static JSValue js_fetch_headers_get(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
-    if (!argc) return JS_NULL; const char *name = JS_ToCString(ctx, argv[0]); if (!name) return JS_EXCEPTION; std::string key(name); JS_FreeCString(ctx, name); for (char &c : key) c = (char)tolower((unsigned char)c); JSValue values = JS_GetPropertyStr(ctx, this_val, "_values"); JSValue value = JS_GetPropertyStr(ctx, values, key.c_str()); JS_FreeValue(ctx, values); if (JS_IsUndefined(value)) { JS_FreeValue(ctx, value); return JS_NULL; } return value;
+    if (!argc) return JS_NULL;
+    const char *name = JS_ToCString(ctx, argv[0]); if (!name) return JS_EXCEPTION; std::string key(name); JS_FreeCString(ctx, name); for (char &c : key) c = (char)tolower((unsigned char)c); JSValue values = JS_GetPropertyStr(ctx, this_val, "_values"); JSValue value = JS_GetPropertyStr(ctx, values, key.c_str()); JS_FreeValue(ctx, values); if (JS_IsUndefined(value)) { JS_FreeValue(ctx, value); return JS_NULL; } return value;
 }
+static bool js_string(JSContext *ctx, JSValueConst value, std::string &out)
+{
+    if (!nnbjs_check_budget(ctx)) return false;
+    size_t size;
+    auto text = JS_ToCStringLen(ctx, &size, value);
+    if (!text) return false;
+    out.assign(text, size);
+    JS_FreeCString(ctx, text);
+    return true;
+}
+
+static bool js_fetch_options(JSContext *ctx, JSValueConst options, nnbjs_fetch_request_t &request)
+{
+    JSValue method = JS_GetPropertyStr(ctx, options, "method");
+    bool ok = !JS_IsException(method) && (!JS_IsString(method) || js_string(ctx, method, request.method));
+    JS_FreeValue(ctx, method);
+    if (!ok) return false;
+
+    JSValue body = JS_GetPropertyStr(ctx, options, "body");
+    ok = !JS_IsException(body) && (JS_IsUndefined(body) || JS_IsNull(body) || !js_dgram_copy_bytes(ctx, body, &request.body));
+    JS_FreeValue(ctx, body);
+    if (!ok) return false;
+
+    JSValue headers = JS_GetPropertyStr(ctx, options, "headers");
+    if (JS_IsException(headers)) return false;
+    if (JS_IsObject(headers))
+    {
+        JSPropertyEnum *names = nullptr;
+        uint32_t count = 0;
+        ok = !JS_GetOwnPropertyNames(ctx, &names, &count, headers, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY);
+        for (uint32_t i = 0; ok && i < count; ++i)
+        {
+            auto name = JS_AtomToCString(ctx, names[i].atom);
+            JSValue value = JS_GetProperty(ctx, headers, names[i].atom);
+            std::string text;
+            ok = name && !JS_IsException(value) && js_string(ctx, value, text);
+            if (ok) request.headers.emplace_back(std::string(name) + ": " + text);
+            if (name) JS_FreeCString(ctx, name);
+            JS_FreeValue(ctx, value);
+        }
+        if (names) JS_FreePropertyEnum(ctx, names, count);
+    }
+    JS_FreeValue(ctx, headers);
+    return ok;
+}
+
 static JSValue js_fetch(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
-    if (!argc) return JS_ThrowTypeError(ctx, "fetch(url[, options])"); const char *url = JS_ToCString(ctx, argv[0]); if (!url) return JS_EXCEPTION;
-    auto *result = new nnbjs_fetch_result_t; JSValue resolving[2]; JSValue promise = JS_NewPromiseCapability(ctx, resolving); result->resolve = resolving[0]; result->reject = resolving[1]; auto *request = new nnbjs_fetch_request_t {}; request->url = strdup(url); JS_FreeCString(ctx, url); request->result = result;
-    if (argc > 1 && JS_IsObject(argv[1])) { JSValue method = JS_GetPropertyStr(ctx, argv[1], "method"), body = JS_GetPropertyStr(ctx, argv[1], "body"), headers = JS_GetPropertyStr(ctx, argv[1], "headers"); if (JS_IsString(method)) { const char *text = JS_ToCString(ctx, method); request->method = text ? strdup(text) : nullptr; if (text) JS_FreeCString(ctx, text); } if (!JS_IsUndefined(body) && !JS_IsNull(body) && js_dgram_copy_bytes(ctx, body, &request->body)) { JS_FreeValue(ctx, method); JS_FreeValue(ctx, body); JS_FreeValue(ctx, headers); free(request->url); free(request->method); delete request; JS_FreeValue(ctx, result->resolve); JS_FreeValue(ctx, result->reject); delete result; return JS_EXCEPTION; } if (JS_IsObject(headers)) { JSPropertyEnum *names = nullptr; uint32_t count = 0; if (!JS_GetOwnPropertyNames(ctx, &names, &count, headers, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY)) { for (uint32_t i = 0; i < count; ++i) { char const *name = JS_AtomToCString(ctx, names[i].atom); JSValue value = JS_GetProperty(ctx, headers, names[i].atom); char const *text = JS_ToCString(ctx, value); if (name && text) request->headers.emplace_back(std::string(name) + ": " + text); if (name) JS_FreeCString(ctx, name); if (text) JS_FreeCString(ctx, text); JS_FreeValue(ctx, value); JS_FreeAtom(ctx, names[i].atom); } js_free(ctx, names); } } JS_FreeValue(ctx, method); JS_FreeValue(ctx, body); JS_FreeValue(ctx, headers); }
-    pthread_t thread; if (pthread_create(&thread, nullptr, nnbjs_fetch_thread, request)) { free(request->url); free(request->method); delete request; JS_FreeValue(ctx, result->resolve); JS_FreeValue(ctx, result->reject); delete result; return JS_ThrowInternalError(ctx, "fetch: cannot create worker thread"); } pthread_detach(thread); return promise;
+    auto &r = realm(ctx);
+    if (!r.files.allows(nnbjs::Network)) return denied(ctx, "network");
+    if (!argc) return JS_ThrowTypeError(ctx, "fetch(url[, options])");
+    auto request = std::make_unique<nnbjs_fetch_request_t>();
+    if (!js_string(ctx, argv[0], request->url)) return JS_EXCEPTION;
+    // The engine downloader also understands file://. Scripts only get HTTP
+    // and HTTPS, including when a host grants network but no file access.
+    if ((strncasecmp(request->url.c_str(), "http://", 7) && strncasecmp(request->url.c_str(), "https://", 8)) ||
+        request->url.find('\0') != std::string::npos)
+        return JS_ThrowTypeError(ctx, "fetch requires an HTTP or HTTPS URL");
+    if (argc > 1 && JS_IsObject(argv[1]) && !js_fetch_options(ctx, argv[1], *request)) return JS_EXCEPTION;
+    if (r.fetches.size() >= 16) return JS_ThrowRangeError(ctx, "Too many pending requests");
+    JSValue resolving[2];
+    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    if (JS_IsException(promise)) return promise;
+    request->result = std::make_shared<FetchResponse>();
+    r.fetches.push_back({request->result, resolving[0], resolving[1]});
+    pthread_t thread;
+    auto work = request.release();
+    if (pthread_create(&thread, nullptr, nnbjs_fetch_thread, work))
+    {
+        work->result->error = "fetch: cannot create worker thread";
+        work->result->ready = true;
+        delete work;
+    }
+    else pthread_detach(thread);
+    return promise;
 }
+
 static void nnbjs_fetch_drain(JSContext *ctx)
 {
-    std::deque<nnbjs_fetch_result_t *> ready; pthread_mutex_lock(&s_fetchMutex); ready.swap(s_fetchReady); pthread_mutex_unlock(&s_fetchMutex);
-    for (auto *result : ready) { JSValue argument; JSValue callback; if (!result->error.empty()) { argument = JS_NewError(ctx); JS_SetPropertyStr(ctx, argument, "message", JS_NewString(ctx, result->error.c_str())); callback = result->reject; } else { argument = JS_NewObject(ctx); JS_SetPropertyStr(ctx, argument, "status", JS_NewInt32(ctx, (int)result->status)); JS_SetPropertyStr(ctx, argument, "ok", JS_NewBool(ctx, result->status >= 200 && result->status < 300)); JS_SetPropertyStr(ctx, argument, "url", JS_NewString(ctx, result->url.c_str())); JS_SetPropertyStr(ctx, argument, "_body", JS_NewStringLen(ctx, result->body.data(), result->body.size())); JS_SetPropertyStr(ctx, argument, "_bytes", JS_NewUint8ArrayCopy(ctx, (const uint8_t *)result->body.data(), result->body.size())); JS_SetPropertyStr(ctx, argument, "text", JS_NewCFunction(ctx, js_fetch_text, "text", 0)); JS_SetPropertyStr(ctx, argument, "json", JS_NewCFunction(ctx, js_fetch_json, "json", 0)); JS_SetPropertyStr(ctx, argument, "arrayBuffer", JS_NewCFunction(ctx, js_fetch_arrayBuffer, "arrayBuffer", 0)); JSValue headers = JS_NewObject(ctx), values = JS_NewObject(ctx); for (auto const &header : result->headers) JS_SetPropertyStr(ctx, values, header.first.c_str(), JS_NewString(ctx, header.second.c_str())); JS_SetPropertyStr(ctx, headers, "_values", values); JS_SetPropertyStr(ctx, headers, "get", JS_NewCFunction(ctx, js_fetch_headers_get, "get", 1)); JS_SetPropertyStr(ctx, argument, "headers", headers); callback = result->resolve; } JSValue ignored = JS_Call(ctx, callback, JS_UNDEFINED, 1, &argument); JS_FreeValue(ctx, ignored); JS_FreeValue(ctx, argument); JS_FreeValue(ctx, result->resolve); JS_FreeValue(ctx, result->reject); delete result; }
+    auto &requests = realm(ctx).fetches;
+    if (realm(ctx).disabled) return;
+    // A promise callback may initiate a new request.
+    std::vector<PendingFetch> ready;
+    for (auto it = requests.begin(); it != requests.end();)
+    {
+        if (!it->response->ready.load(std::memory_order_acquire)) { ++it; continue; }
+        ready.push_back(*it);
+        it = requests.erase(it);
+    }
+    for (auto &pending : ready)
+    {
+        auto const &result = *pending.response;
+        JSValue argument;
+        if (!result.error.empty())
+        {
+            argument = JS_NewError(ctx);
+            JS_SetPropertyStr(ctx, argument, "message", JS_NewString(ctx, result.error.c_str()));
+        }
+        else
+        {
+            argument = JS_NewObject(ctx);
+            JS_SetPropertyStr(ctx, argument, "status", JS_NewInt32(ctx, (int)result.status));
+            JS_SetPropertyStr(ctx, argument, "ok", JS_NewBool(ctx, result.status >= 200 && result.status < 300));
+            JS_SetPropertyStr(ctx, argument, "url", JS_NewString(ctx, result.url.c_str()));
+            JS_SetPropertyStr(ctx, argument, "_body", JS_NewStringLen(ctx, result.body.data(), result.body.size()));
+            JS_SetPropertyStr(ctx, argument, "_bytes", JS_NewUint8ArrayCopy(ctx, (const uint8_t *)result.body.data(), result.body.size()));
+            JS_SetPropertyStr(ctx, argument, "text", JS_NewCFunction(ctx, js_fetch_text, "text", 0));
+            JS_SetPropertyStr(ctx, argument, "json", JS_NewCFunction(ctx, js_fetch_json, "json", 0));
+            JS_SetPropertyStr(ctx, argument, "arrayBuffer", JS_NewCFunction(ctx, js_fetch_arrayBuffer, "arrayBuffer", 0));
+            JSValue headers = JS_NewObject(ctx), values = JS_NewObjectProto(ctx, JS_NULL);
+            for (auto const &header : result.headers)
+                JS_SetPropertyStr(ctx, values, header.first.c_str(), JS_NewString(ctx, header.second.c_str()));
+            JS_SetPropertyStr(ctx, headers, "_values", values);
+            JS_SetPropertyStr(ctx, headers, "get", JS_NewCFunction(ctx, js_fetch_headers_get, "get", 1));
+            JS_SetPropertyStr(ctx, argument, "headers", headers);
+        }
+        JSValue ignored = JS_Call(ctx, result.error.empty() ? pending.resolve : pending.reject, JS_UNDEFINED, 1, &argument);
+        JS_FreeValue(ctx, ignored);
+        JS_FreeValue(ctx, argument);
+        JS_FreeValue(ctx, pending.resolve);
+        JS_FreeValue(ctx, pending.reject);
+    }
 }
 
 // ----------------------------------------------------------------- fs module ---
@@ -906,82 +1237,101 @@ static int js_fs_text_encoding(JSContext *ctx, int argc, JSValueConst *argv, int
     return 0;
 }
 
-static JSValue js_fs_readFile_impl(JSContext *ctx, int argc, JSValueConst *argv, int legacyText)
+static JSValue fsFailure(JSContext *ctx, char const *operation)
+{
+    return JS_ThrowReferenceError(ctx, "fs.%s failed: check the mod's private path, permissions and storage limit", operation);
+}
+
+static JSValue js_fs_readFileSync_node(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
     if (argc < 1) return JS_ThrowTypeError(ctx, "fs.readFile(path)");
-    const char *path = JS_ToCString(ctx, argv[0]);
-    if (!path) return JS_EXCEPTION;
-    size_t len = 0; char *buf = nnbjs_read_file(path, &len);
-    JS_FreeCString(ctx, path);
-    if (!buf) return JS_ThrowReferenceError(ctx, "fs.readFile: cannot open file");
-    JSValue v = (legacyText || js_fs_text_encoding(ctx, argc, argv, 1))
-        ? JS_NewStringLen(ctx, buf, len) : JS_NewUint8ArrayCopy(ctx, (const uint8_t *)buf, len);
-    free(buf);
-    return v;
+    std::string path, data;
+    if (!js_string(ctx, argv[0], path)) return JS_EXCEPTION;
+    if (!realm(ctx).files.read(path, data)) return fsFailure(ctx, "readFile");
+    return js_fs_text_encoding(ctx, argc, argv, 1)
+        ? JS_NewStringLen(ctx, data.data(), data.size())
+        : JS_NewUint8ArrayCopy(ctx, reinterpret_cast<uint8_t const *>(data.data()), data.size());
 }
-static JSValue js_fs_readFile(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
-{ return js_fs_readFile_impl(ctx, argc, argv, 1); } // legacy NNBuild form
-static JSValue js_fs_readFileSync_node(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
-{ return js_fs_readFile_impl(ctx, argc, argv, 0); }
 
-static JSValue js_fs_writeImpl(JSContext *ctx, int argc, JSValueConst *argv, const char *mode)
+static JSValue js_fs_writeImpl(JSContext *ctx, int argc, JSValueConst *argv, bool append)
 {
     if (argc < 2) return JS_ThrowTypeError(ctx, "fs.writeFile(path, data)");
-    const char *path = JS_ToCString(ctx, argv[0]);
-    size_t len = 0; const char *data = JS_ToCStringLen(ctx, &len, argv[1]);
-    if (!path || !data) { if (path) JS_FreeCString(ctx, path); if (data) JS_FreeCString(ctx, data); return JS_EXCEPTION; }
-    FILE *f = fopen(path, mode);
-    int ok = 0;
-    if (f) { ok = (fwrite(data, 1, len, f) == len); fclose(f); }
-    JS_FreeCString(ctx, path); JS_FreeCString(ctx, data);
-    if (!ok) return JS_ThrowReferenceError(ctx, "fs.writeFile: cannot write file");
-    return JS_UNDEFINED;
+    std::string path, data;
+    if (!js_string(ctx, argv[0], path) || !js_string(ctx, argv[1], data)) return JS_EXCEPTION;
+    return realm(ctx).files.write(path, data, append) ? JS_UNDEFINED : fsFailure(ctx, append ? "appendFile" : "writeFile");
 }
-static JSValue js_fs_writeFile (JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) { return js_fs_writeImpl(ctx, argc, argv, "wb"); }
-static JSValue js_fs_appendFile(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv) { return js_fs_writeImpl(ctx, argc, argv, "ab"); }
+
+static JSValue js_fs_writeFile(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
+{ return js_fs_writeImpl(ctx, argc, argv, false); }
+static JSValue js_fs_appendFile(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
+{ return js_fs_writeImpl(ctx, argc, argv, true); }
 
 using nnbjs_fs_function_t = JSValue (*)(JSContext *, JSValueConst, int, JSValueConst *);
 
 static JSValue js_fs_exists(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
-    if (argc < 1) return JS_FALSE;
-    const char *path = JS_ToCString(ctx, argv[0]);
-    if (!path) return JS_FALSE;
-    FILE *f = fopen(path, "rb");
-    int ex = (f != nullptr);
-    if (f) fclose(f);
-    JS_FreeCString(ctx, path);
-    return JS_NewBool(ctx, ex);
+    if (!argc) return JS_FALSE;
+    std::string path;
+    if (!js_string(ctx, argv[0], path)) return JS_EXCEPTION;
+    nnbjs::Info info;
+    return JS_NewBool(ctx, realm(ctx).files.info(path, info));
 }
 
 static JSValue js_fs_unlinkSync(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
-    if (argc < 1) return JS_ThrowTypeError(ctx, "fs.unlinkSync(path)");
-    const char *path = JS_ToCString(ctx, argv[0]); if (!path) return JS_EXCEPTION;
-    int const ok = unlink(path) == 0; JS_FreeCString(ctx, path);
-    return ok ? JS_UNDEFINED : JS_ThrowReferenceError(ctx, "fs.unlink: cannot remove file");
+    if (!argc) return JS_ThrowTypeError(ctx, "fs.unlinkSync(path)");
+    std::string path;
+    if (!js_string(ctx, argv[0], path)) return JS_EXCEPTION;
+    return realm(ctx).files.remove(path) ? JS_UNDEFINED : fsFailure(ctx, "unlink");
 }
+
 static JSValue js_fs_renameSync(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
     if (argc < 2) return JS_ThrowTypeError(ctx, "fs.renameSync(oldPath, newPath)");
-    const char *from = JS_ToCString(ctx, argv[0]), *to = JS_ToCString(ctx, argv[1]);
-    if (!from || !to) { if (from) JS_FreeCString(ctx, from); if (to) JS_FreeCString(ctx, to); return JS_EXCEPTION; }
-    int const ok = rename(from, to) == 0; JS_FreeCString(ctx, from); JS_FreeCString(ctx, to);
-    return ok ? JS_UNDEFINED : JS_ThrowReferenceError(ctx, "fs.rename: cannot rename file");
+    std::string from, to;
+    if (!js_string(ctx, argv[0], from) || !js_string(ctx, argv[1], to)) return JS_EXCEPTION;
+    return realm(ctx).files.rename(from, to) ? JS_UNDEFINED : fsFailure(ctx, "rename");
 }
+
 static JSValue js_fs_mkdirSync(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
-    if (!argc) return JS_ThrowTypeError(ctx, "fs.mkdirSync(path[, options])"); const char *path = JS_ToCString(ctx, argv[0]); if (!path) return JS_EXCEPTION; int const ok = nnbjs_mkdir(path) == 0 || errno == EEXIST; JS_FreeCString(ctx, path); return ok ? JS_UNDEFINED : JS_ThrowReferenceError(ctx, "fs.mkdirSync: cannot create directory");
+    if (!argc) return JS_ThrowTypeError(ctx, "fs.mkdirSync(path[, options])");
+    std::string path;
+    if (!js_string(ctx, argv[0], path)) return JS_EXCEPTION;
+    return realm(ctx).files.mkdir(path) ? JS_UNDEFINED : fsFailure(ctx, "mkdir");
 }
-static JSValue js_fs_stat_isFile(JSContext *ctx, JSValueConst this_val, int, JSValueConst *) { JSValue mode = JS_GetPropertyStr(ctx, this_val, "_mode"); int32_t value = 0; JS_ToInt32(ctx, &value, mode); JS_FreeValue(ctx, mode); return JS_NewBool(ctx, S_ISREG(value)); }
-static JSValue js_fs_stat_isDirectory(JSContext *ctx, JSValueConst this_val, int, JSValueConst *) { JSValue mode = JS_GetPropertyStr(ctx, this_val, "_mode"); int32_t value = 0; JS_ToInt32(ctx, &value, mode); JS_FreeValue(ctx, mode); return JS_NewBool(ctx, S_ISDIR(value)); }
+
 static JSValue js_fs_readdirSync(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
-    if (!argc) return JS_ThrowTypeError(ctx, "fs.readdirSync(path[, options])"); const char *path = JS_ToCString(ctx, argv[0]); if (!path) return JS_EXCEPTION; DIR *dir = opendir(path); JS_FreeCString(ctx, path); if (!dir) return JS_ThrowReferenceError(ctx, "fs.readdirSync: cannot open directory"); JSValue entries = JS_NewArray(ctx); uint32_t index = 0; while (dirent *entry = readdir(dir)) if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..")) JS_SetPropertyUint32(ctx, entries, index++, JS_NewString(ctx, entry->d_name)); closedir(dir); return entries;
+    if (!argc) return JS_ThrowTypeError(ctx, "fs.readdirSync(path[, options])");
+    std::string path;
+    std::vector<std::string> entries;
+    if (!js_string(ctx, argv[0], path)) return JS_EXCEPTION;
+    if (!realm(ctx).files.list(path, entries)) return fsFailure(ctx, "readdir");
+    JSValue result = JS_NewArray(ctx);
+    uint32_t i = 0;
+    for (auto const &name : entries)
+        JS_SetPropertyUint32(ctx, result, i++, JS_NewString(ctx, name.c_str()));
+    return result;
 }
+
+static JSValue js_fs_statType(JSContext *ctx, JSValueConst, int, JSValueConst *, int value)
+{
+    return JS_NewBool(ctx, value);
+}
+
 static JSValue js_fs_statSync(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
-    if (!argc) return JS_ThrowTypeError(ctx, "fs.statSync(path[, options])"); const char *path = JS_ToCString(ctx, argv[0]); if (!path) return JS_EXCEPTION; struct stat info {}; int const ok = stat(path, &info) == 0; JS_FreeCString(ctx, path); if (!ok) return JS_ThrowReferenceError(ctx, "fs.statSync: cannot stat path"); JSValue result = JS_NewObject(ctx); JS_SetPropertyStr(ctx, result, "size", JS_NewFloat64(ctx, (double)info.st_size)); JS_SetPropertyStr(ctx, result, "isFile", JS_NewCFunction(ctx, js_fs_stat_isFile, "isFile", 0)); JS_SetPropertyStr(ctx, result, "isDirectory", JS_NewCFunction(ctx, js_fs_stat_isDirectory, "isDirectory", 0)); JS_SetPropertyStr(ctx, result, "_mode", JS_NewInt32(ctx, (int)info.st_mode)); return result;
+    if (!argc) return JS_ThrowTypeError(ctx, "fs.statSync(path[, options])");
+    std::string path;
+    nnbjs::Info info;
+    if (!js_string(ctx, argv[0], path)) return JS_EXCEPTION;
+    if (!realm(ctx).files.info(path, info)) return fsFailure(ctx, "stat");
+    JSValue result = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, result, "size", JS_NewFloat64(ctx, double(info.size)));
+    JS_SetPropertyStr(ctx, result, "isFile", JS_NewCFunctionMagic(ctx, js_fs_statType, "isFile", 0, JS_CFUNC_generic_magic, !info.directory));
+    JS_SetPropertyStr(ctx, result, "isDirectory", JS_NewCFunctionMagic(ctx, js_fs_statType, "isDirectory", 0, JS_CFUNC_generic_magic, info.directory));
+    return result;
 }
 
 // Callback APIs are queued to the next engine tick. The file operation itself
@@ -991,10 +1341,11 @@ static JSValue js_fs_callback_call(JSContext *ctx, int argc, JSValueConst *argv,
 {
     if (argc < 2 || !JS_IsFunction(ctx, argv[argc - 1]))
         return JS_EXCEPTION;
+    if (realm(ctx).fsCallbacks.size() >= 1024) return JS_ThrowRangeError(ctx, "Too many pending file callbacks");
     JSValue result = function(ctx, JS_UNDEFINED, argc - 1, argv);
     int const error = JS_IsException(result);
     JSValue value = error ? JS_GetException(ctx) : result;
-    s_fsCallbacks.push_back({ JS_DupValue(ctx, argv[argc - 1]), value, error, existsStyle });
+    realm(ctx).fsCallbacks.push_back({ JS_DupValue(ctx, argv[argc - 1]), value, error, existsStyle });
     return JS_UNDEFINED;
 }
 
@@ -1070,20 +1421,24 @@ static JSValue js_nnb_on(JSContext *ctx, JSValueConst, int argc, JSValueConst *a
     // actually reachable.
     int const conEv = nnbjs_game::eventNum(ev);
     const char *eventKey = conEv >= 0 ? nnbjs_game::eventName(conEv) : ev;
-    JSValue arr = JS_GetPropertyStr(ctx, s_events, eventKey);
+    JSValue arr = JS_GetPropertyStr(ctx, realm(ctx).events, eventKey);
     if (!JS_IsArray(arr))
     {
         JS_FreeValue(ctx, arr);
         arr = JS_NewArray(ctx);
-        JS_SetPropertyStr(ctx, s_events, eventKey, JS_DupValue(ctx, arr));
+        JS_SetPropertyStr(ctx, realm(ctx).events, eventKey, JS_DupValue(ctx, arr));
     }
     JSValue lenv = JS_GetPropertyStr(ctx, arr, "length");
     uint32_t len = 0; JS_ToUint32(ctx, &len, lenv); JS_FreeValue(ctx, lenv);
     JS_SetPropertyUint32(ctx, arr, len, JS_DupValue(ctx, argv[1]));
     JS_FreeValue(ctx, arr);
     // If this is a CON event name, mark it so the CON dispatch hook fires it.
-    if (conEv >= 0 && conEv < NNBJS_MAXCONEVENTS) s_conEventListened[conEv] = 1;
-    if (!strcmp(eventKey, "frame")) s_frameEventListened = 1;
+    if (conEv >= 0 && conEv < NNBJS_MAXCONEVENTS)
+    {
+        realm(ctx).conEvents.insert(conEv);
+        s_conEventListened[conEv] = 1;
+    }
+    if (!strcmp(eventKey, "frame")) realm(ctx).frameEventListened = 1;
     JS_FreeCString(ctx, ev);
     return JS_UNDEFINED;
 }
@@ -1096,26 +1451,28 @@ static JSValue js_nnb_off(JSContext *ctx, JSValueConst, int argc, JSValueConst *
     {
         int const conEv = nnbjs_game::eventNum(ev);
         const char *eventKey = conEv >= 0 ? nnbjs_game::eventName(conEv) : ev;
-        JS_SetPropertyStr(ctx, s_events, eventKey, JS_NewArray(ctx));
+        JS_SetPropertyStr(ctx, realm(ctx).events, eventKey, JS_NewArray(ctx));
         if (conEv >= 0 && conEv < NNBJS_MAXCONEVENTS)
-            s_conEventListened[conEv] = 0;
-        if (!strcmp(eventKey, "frame")) s_frameEventListened = 0;
+        {
+            realm(ctx).conEvents.erase(conEv);
+            nnbjs_update_con_flag(conEv);
+        }
+        if (!strcmp(eventKey, "frame")) realm(ctx).frameEventListened = 0;
         JS_FreeCString(ctx, ev);
     }
     return JS_UNDEFINED;
 }
 
 // Fire an event to every registered handler with the given args.
-static void nnbjs_fire(const char *event, int argc, JSValueConst *argv)
+static void nnbjs_fire(JSContext *ctx, const char *event, int argc, JSValueConst *argv)
 {
-    if (!s_ctx || s_devtoolsPaused) return;
-    JSContext *ctx = s_ctx;
-    JSValue arr = JS_GetPropertyStr(ctx, s_events, event);
+    if (realm(ctx).disabled || s_devtoolsPaused) return;
+    JSValue arr = JS_GetPropertyStr(ctx, realm(ctx).events, event);
     if (JS_IsArray(arr))
     {
         JSValue lenv = JS_GetPropertyStr(ctx, arr, "length");
         uint32_t len = 0; JS_ToUint32(ctx, &len, lenv); JS_FreeValue(ctx, lenv);
-        for (uint32_t i = 0; i < len; i++)
+        for (uint32_t i = 0; !realm(ctx).disabled && i < len; i++)
         {
             JSValue fn = JS_GetPropertyUint32(ctx, arr, i);
             if (!JS_IsFunction(ctx, fn))
@@ -1154,7 +1511,7 @@ static JSValue js_nnb_drawText(JSContext *ctx, JSValueConst, int argc, JSValueCo
     if (!str) return JS_EXCEPTION;
 
     nnbjs_text_t *slot = nullptr, *freeSlot = nullptr;
-    for (auto &t : s_text)
+    for (auto &t : realm(ctx).text)
     {
         if (t.used && t.id == id) { slot = &t; break; }
         if (!t.used && !freeSlot) freeSlot = &t;
@@ -1173,7 +1530,7 @@ static JSValue js_nnb_clearText(JSContext *ctx, JSValueConst, int argc, JSValueC
 {
     int32_t id = 0; int all = (argc < 1);
     if (!all) JS_ToInt32(ctx, &id, argv[0]);
-    for (auto &t : s_text) if (all || (t.used && t.id == id)) t.used = 0;
+    for (auto &t : realm(ctx).text) if (all || (t.used && t.id == id)) t.used = 0;
     return JS_UNDEFINED;
 }
 
@@ -1182,11 +1539,9 @@ static JSValue js_nnb_clearText(JSContext *ctx, JSValueConst, int argc, JSValueC
 // boundary and the ImGui inspector can examine globals/current event and resume it.
 static JSValue js_nnb_breakpoint(JSContext *ctx, JSValueConst, int, JSValueConst *)
 {
-    if (s_devtools)
+    if (s_devtools && ctx == s_debugContext)
     {
         snprintf(s_devtoolsCurrentEvent, sizeof(s_devtoolsCurrentEvent), "nnb.breakpoint()");
-        JS_FreeValue(ctx, s_devtoolsEvent);
-        s_devtoolsEvent = JS_UNDEFINED;
         s_devtoolsPaused = 1;
     }
     return JS_UNDEFINED;
@@ -1226,6 +1581,7 @@ static JSValue js_nnb_A_InsertSprite(JSContext *ctx, JSValueConst, int argc, JSV
 
 static JSValue js_nnb_sendMessage(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
+    if (!realm(ctx).files.allows(nnbjs::Chat)) return denied(ctx, "chat");
     if (argc < 1) return JS_UNDEFINED;
     auto const *sv = nnbjs_services();
     if (!sv || !sv->sendChat)
@@ -1252,6 +1608,7 @@ static std::string commandName(char const *text)
 
 static JSValue js_nnb_registerCommand(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
+    if (!realm(ctx).files.allows(nnbjs::Server)) return denied(ctx, "--server-js");
     if (argc < 2 || !JS_IsFunction(ctx, argv[1]))
         return JS_ThrowTypeError(ctx, "nnb.registerCommand(name, handler)");
     if (!nnbjs_is_server())
@@ -1265,7 +1622,7 @@ static JSValue js_nnb_registerCommand(JSContext *ctx, JSValueConst, int argc, JS
     if (name.empty())
         return JS_ThrowTypeError(ctx, "Invalid server command name");
 
-    if (JS_SetPropertyStr(ctx, s_serverCommands, name.c_str(), JS_DupValue(ctx, argv[1])) < 0)
+    if (JS_SetPropertyStr(ctx, realm(ctx).serverCommands, name.c_str(), JS_DupValue(ctx, argv[1])) < 0)
         return JS_EXCEPTION;
     return JS_UNDEFINED;
 }
@@ -1300,6 +1657,7 @@ static void nnbjs_send_private(int player, uint32_t connection, const char *text
 static JSValue js_server_reply(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv,
                                int, JSValueConst *data)
 {
+    if (!realm(ctx).files.allows(nnbjs::Server)) return denied(ctx, "--server-js");
     if (argc < 1)
         return JS_UNDEFINED;
     int32_t player;
@@ -1316,7 +1674,7 @@ static JSValue js_server_reply(JSContext *ctx, JSValueConst, int argc, JSValueCo
 
 static void nnbjs_bind_reply(JSContext *ctx, JSValueConst target, int player)
 {
-    if (!nnbjs_is_server()) return;
+    if (!realm(ctx).files.allows(nnbjs::Server) || !nnbjs_is_server()) return;
     uint32_t const connection = nnbjs_player_connection(player);
     if (!connection) return;
     // A delayed private message belongs to this connection, even if the
@@ -1369,6 +1727,7 @@ static bool nnbjs_run_command(const char *cmd)
 // cvar.run("map E1L3") — execute any OSD console command / cvar assignment.
 static JSValue js_cvar_run(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
+    if (!realm(ctx).files.allows(nnbjs::Console)) return denied(ctx, "console");
     if (argc < 1) return JS_ThrowTypeError(ctx, "cvar.run(command)");
     const char *cmd = JS_ToCString(ctx, argv[0]);
     if (!cmd) return JS_EXCEPTION;
@@ -1381,6 +1740,7 @@ static JSValue js_cvar_run(JSContext *ctx, JSValueConst, int argc, JSValueConst 
 // cvar.set("r_maxfps", 60) — convenience: run "name value".
 static JSValue js_cvar_set(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
+    if (!realm(ctx).files.allows(nnbjs::Console)) return denied(ctx, "console");
     if (argc < 2) return JS_ThrowTypeError(ctx, "cvar.set(name, value)");
     const char *name = JS_ToCString(ctx, argv[0]);
     const char *val  = JS_ToCString(ctx, argv[1]);
@@ -1535,11 +1895,13 @@ static JSValue js_nnb_session(JSContext *ctx, JSValueConst, int, JSValueConst *)
 static JSValue js_nnb_setMenuText(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
     if (argc < 2) return JS_ThrowTypeError(ctx, "nnb.setMenuText(original, replacement)");
-    const char *original = JS_ToCString(ctx, argv[0]);
-    const char *replacement = JS_ToCString(ctx, argv[1]);
-    if (!original || !replacement) { if (original) JS_FreeCString(ctx, original); if (replacement) JS_FreeCString(ctx, replacement); return JS_EXCEPTION; }
-    s_menuTextOverrides[original] = replacement;
-    JS_FreeCString(ctx, original); JS_FreeCString(ctx, replacement);
+    std::string original, replacement;
+    if (!js_string(ctx, argv[0], original) || !js_string(ctx, argv[1], replacement)) return JS_EXCEPTION;
+    auto &labels = realm(ctx).menuText;
+    if (original.size() > 1024 || replacement.size() > 1024 ||
+        (labels.size() >= NNBJS_MAX_MENU_CHANGES && !labels.count(original)))
+        return JS_ThrowRangeError(ctx, "Menu text limit exceeded");
+    labels[original] = std::move(replacement);
     return JS_UNDEFINED;
 }
 
@@ -1548,7 +1910,7 @@ static JSValue js_nnb_setMenuBackground(JSContext *ctx, JSValueConst, int argc, 
     int32_t tile = -1;
     if (argc > 0 && !JS_IsNull(argv[0]) && !JS_IsUndefined(argv[0]) && JS_ToInt32(ctx, &tile, argv[0]))
         return JS_EXCEPTION;
-    nnbjs_game::setMenuBackground(tile);
+    realm(ctx).menuBackground = nnbjs_game::validMenuTile(tile) ? tile : -1;
     return JS_UNDEFINED;
 }
 
@@ -1571,13 +1933,16 @@ static JSValue js_nnb_setMenuRoute(JSContext *ctx, JSValueConst, int argc, JSVal
     int32_t menu = 0, item = 0, destination = 0;
     if (argc < 3 || JS_ToInt32(ctx, &menu, argv[0]) || JS_ToInt32(ctx, &item, argv[1]))
         return JS_ThrowTypeError(ctx, "nnb.setMenuRoute(menuId, itemIndex, destination | null)");
+    auto &routes = realm(ctx).menuRoutes;
     uint64_t const key = nnbjs_menu_route_key(menu, item);
     if (JS_IsNull(argv[2]) || JS_IsUndefined(argv[2]))
-        s_menuRoutes.erase(key);
+        routes.erase(key);
     else
     {
         if (JS_ToInt32(ctx, &destination, argv[2])) return JS_EXCEPTION;
-        s_menuRoutes[key] = destination;
+        if (routes.size() >= NNBJS_MAX_MENU_CHANGES && !routes.count(key))
+            return JS_ThrowRangeError(ctx, "Menu route limit exceeded");
+        routes[key] = destination;
     }
     return JS_UNDEFINED;
 }
@@ -1650,12 +2015,13 @@ static void nnbjs_setup_components(JSContext *ctx)
         "})(nnb)";
     JSValue value = JS_Eval(ctx, source, strlen(source), "<nnb-components>", JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(value)) { nnbjs_dump_error(ctx); return; }
-    s_componentExports = value;
+    realm(ctx).componentExports = value;
 }
 
 // Attach every nnb function to the given object (used for both the module and the global).
 static void nnbjs_define_vb(JSContext *ctx, JSValue target)
 {
+    JS_SetPropertyStr(ctx, target, "requestPermission", JS_NewCFunction(ctx, js_nnb_requestPermission, "requestPermission", 1));
     JS_SetPropertyStr(ctx, target, "on",          JS_NewCFunction(ctx, js_nnb_on,          "on", 2));
     JS_SetPropertyStr(ctx, target, "off",         JS_NewCFunction(ctx, js_nnb_off,         "off", 1));
     JS_SetPropertyStr(ctx, target, "log",         JS_NewCFunction(ctx, js_console_log,    "log", 1));
@@ -1698,17 +2064,15 @@ static void nnbjs_define_vb(JSContext *ctx, JSValue target)
         JS_SetPropertyStr(ctx, target, a.get, JS_NewCFunctionMagic(ctx, js_con_get, a.get, 2, JS_CFUNC_generic_magic, a.kind));
         JS_SetPropertyStr(ctx, target, a.set, JS_NewCFunctionMagic(ctx, js_con_set, a.set, 3, JS_CFUNC_generic_magic, a.kind));
     }
-    if (JS_IsObject(s_componentExports))
+    if (JS_IsObject(realm(ctx).componentExports))
     {
         static const char *names[] = { "NNBComponent", "NNBNode", "NNBPrefab", "attach", "detach", "getComponent", "getComponents", "setComponentEnabled", "createNode", "destroyNode", "createPrefab", "spawnPrefab" };
-        for (auto name : names) JS_SetPropertyStr(ctx, target, name, JS_GetPropertyStr(ctx, s_componentExports, name));
+        for (auto name : names) JS_SetPropertyStr(ctx, target, name, JS_GetPropertyStr(ctx, realm(ctx).componentExports, name));
     }
 
     // The other games share the JS host/debugger and the services they
     // register (session, sendMessage, run, registerCommand: see nnbjs.h), but
-    // not Duke's game-state bindings.  Convert accidental Duke calls into a
-    // normal JS exception, which produces the in-game, copyable error dialog
-    // instead of a crash.
+    // not Duke's game-state bindings. Report unsupported calls to the mod.
     if (s_genericMode)
     {
         static const char *unsupported[] = {
@@ -1773,7 +2137,7 @@ static void nnbjs_define_net(JSContext *ctx, JSValue target)
 
 // ES-module init for `import ... from 'nnb'` / 'fs' (default + named exports).
 static const char *k_nnb_exports[] = {
-    "on","off","log","drawText","clearText","breakpoint","spawn","A_Spawn","A_InsertSprite","sendMessage","registerCommand","getGamevar","setGamevar","player","session","setMenuText","setMenuBackground","currentMenu","openMenu","setMenuRoute","menuSelection","setMenuSelection","run","define",
+    "requestPermission","on","off","log","drawText","clearText","breakpoint","spawn","A_Spawn","A_InsertSprite","sendMessage","registerCommand","getGamevar","setGamevar","player","session","setMenuText","setMenuBackground","currentMenu","openMenu","setMenuRoute","menuSelection","setMenuSelection","run","define",
     "sound","shoot","addAmmo","addWeapon",
     "getActor","setActor","getPlayer","setPlayer","getInput","setInput","getSector","setSector","getWall","setWall",
     "getProjectile","setProjectile","getActiveProjectile","setActiveProjectile","getTileData","setTileData","getUserdef","setUserdef",
@@ -1832,13 +2196,19 @@ static int cvar_module_init(JSContext *ctx, JSModuleDef *m)
 
 // ------------------------------------------------------- CommonJS require() ---
 
-static JSValue s_requireCache;  // { resolvedPath: moduleExports }
 
 static JSValue js_require(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
+    if (!nnbjs_check_budget(ctx)) return JS_EXCEPTION;
     if (argc < 1) return JS_ThrowTypeError(ctx, "require(path)");
-    const char *name = JS_ToCString(ctx, argv[0]);
+    size_t nameSize;
+    const char *name = JS_ToCStringLen(ctx, &nameSize, argv[0]);
     if (!name) return JS_EXCEPTION;
+    if (strlen(name) != nameSize)
+    {
+        JS_FreeCString(ctx, name);
+        return denied(ctx, "invalid module name");
+    }
 
     // Builtins are also require-able.
     if (!strcmp(name, "nnb") || !strcmp(name, "fs") || !strcmp(name, "node:fs") || !strcmp(name, "fs/promises") || !strcmp(name, "node:fs/promises") || !strcmp(name, "dgram") || !strcmp(name, "node:dgram") || !strcmp(name, "net") || !strcmp(name, "node:net") || !strcmp(name, "cvar"))
@@ -1854,22 +2224,23 @@ static JSValue js_require(JSContext *ctx, JSValueConst, int argc, JSValueConst *
         return o;
     }
 
-    char path[1024]; nnbjs_resolve(name, path, sizeof(path));
+    auto const caller = JS_GetScriptOrModuleName(ctx, 1);
+    auto base = caller == JS_ATOM_NULL ? nullptr : JS_AtomToCString(ctx, caller);
+    auto const resolved = realm(ctx).files.resolve(base ? base : "", name);
+    if (base) JS_FreeCString(ctx, base);
+    JS_FreeAtom(ctx, caller);
     JS_FreeCString(ctx, name);
-
-    JSValue cached = JS_GetPropertyStr(ctx, s_requireCache, path);
+    if (resolved.empty()) return denied(ctx, "module outside script source tree");
+    auto const path = resolved.c_str();
+    JSValue cached = JS_GetPropertyStr(ctx, realm(ctx).requireCache, path);
     if (!JS_IsUndefined(cached)) return cached;
     JS_FreeValue(ctx, cached);
 
-    size_t len = 0; char *src = nnbjs_load_source(path, &len);
-    if (!src) return JS_ThrowReferenceError(ctx, "require: cannot find module '%s'", path);
-
-    // CommonJS wrapper: (function(exports, module, require){ <src> }); return module.exports
-    char *wrap = (char *)malloc(len + 96);
-    int wlen = snprintf(wrap, len + 96, "(function(exports, module, require){%s\n});", src);
-    free(src);
-    JSValue fn = JS_Eval(ctx, wrap, (size_t)wlen, path, JS_EVAL_TYPE_GLOBAL);
-    free(wrap);
+    std::string source;
+    if (!nnbjs_load_source(realm(ctx).files, resolved, source))
+        return JS_ThrowReferenceError(ctx, "require: cannot load module '%s'", path);
+    auto const wrap = "(function(exports, module, require){" + source + "\n});";
+    JSValue fn = JS_Eval(ctx, wrap.c_str(), wrap.size(), path, JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(fn)) return fn;
 
     JSValue module  = JS_NewObject(ctx);
@@ -1885,7 +2256,7 @@ static JSValue js_require(JSContext *ctx, JSValueConst, int argc, JSValueConst *
     JSValue result = JS_GetPropertyStr(ctx, module, "exports");  // module.exports may have been replaced
     JS_FreeValue(ctx, exports);
     JS_FreeValue(ctx, module);
-    JS_SetPropertyStr(ctx, s_requireCache, path, JS_DupValue(ctx, result));
+    JS_SetPropertyStr(ctx, realm(ctx).requireCache, path, JS_DupValue(ctx, result));
     return result;
 }
 
@@ -1895,38 +2266,25 @@ static char *nnbjs_normalize(JSContext *ctx, const char *base, const char *name,
 {
     if (!strcmp(name, "nnb") || !strcmp(name, "fs") || !strcmp(name, "node:fs") || !strcmp(name, "fs/promises") || !strcmp(name, "node:fs/promises") || !strcmp(name, "dgram") || !strcmp(name, "node:dgram") || !strcmp(name, "net") || !strcmp(name, "node:net") || !strcmp(name, "cvar"))
         return js_strdup(ctx, name);
-    // Files imported by components are shared within a level and reloaded on the next playtest.
-    std::string importName(name);
-    std::string baseName = base ? base : "";
-    auto const epoch = baseName.find(componentSuffix);
-    if (epoch != std::string::npos)
+    auto const path = realm(ctx).files.resolve(base ? base : "", name);
+    if (path.empty())
     {
-        if (importName.find(componentSuffix) == std::string::npos)
-            importName += baseName.substr(epoch);
-        baseName.resize(epoch);
-        name = importName.c_str();
+        denied(ctx, "module outside script source tree");
+        return nullptr;
     }
-    // Relative to the importing module's directory when possible, else the script dir.
-    if (name[0] == '/' || (name[0] && name[1] == ':'))
-        return js_strdup(ctx, name);
-    auto const slash = baseName.rfind('/');
-    if (slash != std::string::npos)
-        return js_strdup(ctx, (baseName.substr(0, slash + 1) + name).c_str());
-    char resolved[1024];
-    nnbjs_resolve(name, resolved, sizeof(resolved));
-    return js_strdup(ctx, resolved);
+    return js_strdup(ctx, path.c_str());
 }
 
 static JSModuleDef *nnbjs_module_loader(JSContext *ctx, const char *module_name, void *)
 {
-    std::string path(module_name);
-    auto const epoch = path.find(componentSuffix);
-    if (epoch != std::string::npos)
-        path.resize(epoch);
-    size_t len = 0; char *buf = nnbjs_load_source(path.c_str(), &len);
-    if (!buf) { JS_ThrowReferenceError(ctx, "could not load module '%s'", module_name); return nullptr; }
-    JSValue fv = JS_Eval(ctx, buf, len, module_name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
-    free(buf);
+    std::string source;
+    if (!nnbjs_check_budget(ctx)) return nullptr;
+    if (!nnbjs_load_source(realm(ctx).files, module_name, source))
+    {
+        JS_ThrowReferenceError(ctx, "could not load module '%s'", module_name);
+        return nullptr;
+    }
+    JSValue fv = JS_Eval(ctx, source.c_str(), source.size(), module_name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
     if (JS_IsException(fv)) return nullptr;
     JSModuleDef *m = (JSModuleDef *)JS_VALUE_GET_PTR(fv);
     JS_FreeValue(ctx, fv);
@@ -1937,32 +2295,34 @@ static JSModuleDef *nnbjs_module_loader(JSContext *ctx, const char *module_name,
 
 static void nnbjs_setup_context(JSContext *ctx)
 {
-    s_events       = JS_NewObjectProto(ctx, JS_NULL);
-    s_requireCache = JS_NewObjectProto(ctx, JS_NULL);
-    s_serverCommands = JS_NewObjectProto(ctx, JS_NULL);
+    realm(ctx).events       = JS_NewObjectProto(ctx, JS_NULL);
+    realm(ctx).requireCache = JS_NewObjectProto(ctx, JS_NULL);
+    realm(ctx).serverCommands = JS_NewObjectProto(ctx, JS_NULL);
 
-    JS_NewClassID(s_rt, &s_dgramSocketClass);
+    JS_NewClassID(realm(ctx).rt, &realm(ctx).dgramSocketClass);
     JSClassDef dgramSocketClass {};
     dgramSocketClass.class_name = "Socket";
     dgramSocketClass.finalizer = js_dgram_socket_finalizer;
-    JS_NewClass(s_rt, s_dgramSocketClass, &dgramSocketClass);
+    dgramSocketClass.gc_mark = socket_mark;
+    JS_NewClass(realm(ctx).rt, realm(ctx).dgramSocketClass, &dgramSocketClass);
     JSValue dgramPrototype = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, dgramPrototype, "on", JS_NewCFunction(ctx, js_dgram_on, "on", 2));
     JS_SetPropertyStr(ctx, dgramPrototype, "bind", JS_NewCFunction(ctx, js_dgram_bind, "bind", 3));
     JS_SetPropertyStr(ctx, dgramPrototype, "send", JS_NewCFunction(ctx, js_dgram_send, "send", 4));
     JS_SetPropertyStr(ctx, dgramPrototype, "close", JS_NewCFunction(ctx, js_dgram_close, "close", 1));
     JS_SetPropertyStr(ctx, dgramPrototype, "address", JS_NewCFunction(ctx, js_dgram_address, "address", 0));
-    JS_SetClassProto(ctx, s_dgramSocketClass, dgramPrototype);
-    JS_NewClassID(s_rt, &s_netSocketClass);
+    JS_SetClassProto(ctx, realm(ctx).dgramSocketClass, dgramPrototype);
+    JS_NewClassID(realm(ctx).rt, &realm(ctx).netSocketClass);
     JSClassDef netSocketClass {}; netSocketClass.class_name = "Socket"; netSocketClass.finalizer = js_net_socket_finalizer;
-    JS_NewClass(s_rt, s_netSocketClass, &netSocketClass);
+    netSocketClass.gc_mark = socket_mark;
+    JS_NewClass(realm(ctx).rt, realm(ctx).netSocketClass, &netSocketClass);
     JSValue netPrototype = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, netPrototype, "on", JS_NewCFunction(ctx, js_net_on, "on", 2));
     JS_SetPropertyStr(ctx, netPrototype, "write", JS_NewCFunction(ctx, js_net_write, "write", 2));
     JS_SetPropertyStr(ctx, netPrototype, "end", JS_NewCFunction(ctx, js_net_end, "end", 2));
     JS_SetPropertyStr(ctx, netPrototype, "destroy", JS_NewCFunction(ctx, js_net_destroy, "destroy", 0));
     JS_SetPropertyStr(ctx, netPrototype, "setNoDelay", JS_NewCFunction(ctx, js_net_setNoDelay, "setNoDelay", 1));
-    JS_SetClassProto(ctx, s_netSocketClass, netPrototype);
+    JS_SetClassProto(ctx, realm(ctx).netSocketClass, netPrototype);
 
     JSValue g = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, g, "fetch", JS_NewCFunction(ctx, js_fetch, "fetch", 2));
@@ -1997,7 +2357,7 @@ static void nnbjs_setup_context(JSContext *ctx)
     JS_FreeValue(ctx, g);
 
     // native ES modules
-    JS_SetModuleLoaderFunc(s_rt, nnbjs_normalize, nnbjs_module_loader, nullptr);
+    JS_SetModuleLoaderFunc(realm(ctx).rt, nnbjs_normalize, nnbjs_module_loader, nullptr);
     JSModuleDef *mnnb = JS_NewCModule(ctx, "nnb", nnb_module_init);
     for (auto n : k_nnb_exports) JS_AddModuleExport(ctx, mnnb, n);
     JS_AddModuleExport(ctx, mnnb, "default");
@@ -2080,14 +2440,37 @@ void NNBJS_SetGenericMode(int enabled) { s_genericMode = enabled != 0; }
 void NNBJS_SetServices(const nnbjs_services_t *services) { s_services = services; }
 const nnbjs_services_t *NNBJS_Services(void) { return nnbjs_services(); }
 
-void NNBJS_SetScriptPath(const char *path)
+static std::string nnbjs_launch_path(const char *path)
 {
-    std::string source = path;
+    std::string source = path ? path : "";
     std::replace(source.begin(), source.end(), '\\', '/');
     if (!source.empty() && source[0] != '/' && (source.size() < 2 || source[1] != ':') && s_launchDir[0])
         source = std::string(s_launchDir) + "/" + source;
-    std::replace(source.begin(), source.end(), '\\', '/');
-    nnbjs_add_script(source.c_str());
+    return source;
+}
+
+void NNBJS_SetScriptPath(const char *path)
+{
+    nnbjs_add_script(nnbjs_launch_path(path).c_str(), ScriptSource::Legacy);
+}
+
+int NNBJS_AddLocalScript(const char *path, const char *permissions, int server)
+{
+    unsigned grants = 0;
+#ifdef __EMSCRIPTEN__
+    if (permissions || server)
+    {
+        LOG_F(ERROR, "The web build does not accept privileged scripts.");
+        return 0;
+    }
+#endif
+    if (permissions && !nnbjs::parsePermissions(permissions, grants))
+    {
+        LOG_F(ERROR, "--js-allow requires a comma-separated list of fs-read, fs, network, console or chat.");
+        return 0;
+    }
+    if (server) grants |= nnbjs::Server | nnbjs::Chat;
+    return nnbjs_add_script(nnbjs_launch_path(path).c_str(), ScriptSource::LocalArgument, grants);
 }
 
 void NNBJS_SetDevtools(int enabled) { s_devtools = enabled != 0; if (s_devtools) s_debug = 1; }
@@ -2098,8 +2481,8 @@ void NNBJS_SetDebugPort(int port) { if (port > 0 && port <= 65535) s_debugPort =
 int NNBJS_DebugPort(void) { return s_debugPort; }
 void NNBJS_DevtoolsPump(void)
 {
-    if (!s_ctx || !s_debuggerWorkPending.exchange(false, std::memory_order_acq_rel)) return;
-    js_debugger_cooperate(s_ctx);
+    if (!s_debugContext || !s_debuggerWorkPending.exchange(false, std::memory_order_acq_rel)) return;
+    js_debugger_cooperate(s_debugContext);
     // QuickJS processes one protocol message per cooperate call. Keep the
     // existing pacing when a client queued multiple requests, but stay idle
     // on the common no-debugger path.
@@ -2145,28 +2528,40 @@ int NNBJS_DevtoolsEvaluate(const char *expression, char *out, int outSize)
 {
     if (!out || outSize <= 0) return -1;
     out[0] = 0;
-    if (!s_ctx || !expression || !expression[0]) return -1;
+    if (!s_debugContext || realm(s_debugContext).disabled || !expression || !expression[0]) return -1;
+    ScriptCall scope(realm(s_debugContext));
     JSValue value;
-    if (!strcmp(expression, "$event")) value = JS_DupValue(s_ctx, s_devtoolsEvent);
-    else value = JS_Eval(s_ctx, expression, strlen(expression), "<devtools>", JS_EVAL_TYPE_GLOBAL);
-    if (JS_IsException(value)) { nnbjs_dump_error(s_ctx); snprintf(out, (size_t)outSize, "<exception>"); return -1; }
-    JSValue json = JS_JSONStringify(s_ctx, value, JS_NULL, JS_UNDEFINED);
-    const char *text = JS_IsException(json) || JS_IsUndefined(json) ? JS_ToCString(s_ctx, value) : JS_ToCString(s_ctx, json);
+    if (!strcmp(expression, "$event")) value = JS_UNDEFINED;
+    else value = JS_Eval(s_debugContext, expression, strlen(expression), "<devtools>", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(value)) { nnbjs_dump_error(s_debugContext); snprintf(out, (size_t)outSize, "<exception>"); return -1; }
+    JSValue json = JS_JSONStringify(s_debugContext, value, JS_NULL, JS_UNDEFINED);
+    const char *text = JS_IsException(json) || JS_IsUndefined(json) ? JS_ToCString(s_debugContext, value) : JS_ToCString(s_debugContext, json);
     snprintf(out, (size_t)outSize, "%s", text ? text : "undefined");
-    if (text) JS_FreeCString(s_ctx, text);
-    JS_FreeValue(s_ctx, json);
-    JS_FreeValue(s_ctx, value);
+    if (text) JS_FreeCString(s_debugContext, text);
+    JS_FreeValue(s_debugContext, json);
+    JS_FreeValue(s_debugContext, value);
     return 0;
 }
 
-int NNBJS_DevtoolsSourceCount(void) { return s_scriptCount; }
-const char *NNBJS_DevtoolsSourcePath(int index) { return (unsigned)index < (unsigned)s_scriptCount ? s_scripts[index].path : nullptr; }
+int NNBJS_DevtoolsSourceCount(void)
+{
+    return int(std::count_if(s_scripts, s_scripts + s_scriptCount, [](auto const &s) { return !s.grants; }));
+}
+const char *NNBJS_DevtoolsSourcePath(int index)
+{
+    if (index >= 0)
+        for (int i = 0; i < s_scriptCount; ++i)
+            if (!s_scripts[i].grants && !index--) return s_scripts[i].path.c_str();
+    return nullptr;
+}
 int NNBJS_DevtoolsReadSource(int index, char *out, int outSize)
 {
-    if (!out || outSize < 1 || (unsigned)index >= (unsigned)s_scriptCount) return 0;
-    size_t length = 0; char *source = nnbjs_load_source(s_scripts[index].path, &length);
-    if (!source) { out[0] = 0; return 0; }
-    snprintf(out, outSize, "%s", source); free(source); return 1;
+    auto const path = NNBJS_DevtoolsSourcePath(index);
+    if (!out || outSize < 1 || !path) return 0;
+    std::string source;
+    if (!nnbjs_load_source(nnbjs::Sandbox({}, path, false, 0), path, source)) { out[0] = 0; return 0; }
+    snprintf(out, outSize, "%s", source.c_str());
+    return 1;
 }
 
 int NNBJS_GenerateProject(const char *requestedName, int typescript)
@@ -2317,6 +2712,7 @@ int NNBJS_GenerateProject(const char *requestedName, int typescript)
         "declare interface NNB {\n"
         "  on<K extends NNBEventName>(name: K, handler: (event: NNBEventMap[K]) => void): void;\n"
         "  /** Supports engine/plugin events that are not part of the built-in event list. */\n"
+        "  requestPermission(name: 'fs-read' | 'fs' | 'network' | 'chat' | 'console'): boolean;\n"
         "  on(name: string, handler: (event?: unknown) => void): void;\n"
         "  off<K extends NNBEventName>(name?: K): void;\n"
         "  off(name?: string): void;\n"
@@ -2346,7 +2742,7 @@ int NNBJS_GenerateProject(const char *requestedName, int typescript)
         "declare interface Net { createConnection(port: number, callback?: () => void): NetSocket; createConnection(port: number, host: string, callback?: () => void): NetSocket; connect: Net['createConnection']; }\n"
         "declare function require(name: 'nnb'): NNB; declare function require(name: 'fs'): FS; declare function require(name: 'dgram'): Dgram; declare function require(name: 'net'): Net; declare function require(name: 'cvar'): CVar; declare function require(name: string): unknown;\n"
         "declare module 'nnb' { export { NNBComponent, NNBNode, NNBPrefab }; export type { ActorEvent, ChatEvent, ConEvent, ConEventName, ConEventShortName, ConValue, Player, NNBComponentConstructor, NNBEventMap, NNBEventName, NNBLifecycleEventName, NNBConsole, NNBTransform, NNBVector3 }; const api: NNB; export default api; export const on: NNB['on']; export const off: NNB['off']; export const log: NNB['log']; export const drawText: NNB['drawText']; export const clearText: NNB['clearText']; export const breakpoint: NNB['breakpoint']; export const spawn: NNB['spawn']; export const A_Spawn: NNB['A_Spawn']; export const A_InsertSprite: NNB['A_InsertSprite']; export const attach: NNB['attach']; export const detach: NNB['detach']; export const getComponent: NNB['getComponent']; export const getComponents: NNB['getComponents']; export const setComponentEnabled: NNB['setComponentEnabled']; export const createNode: NNB['createNode']; export const destroyNode: NNB['destroyNode']; export const createPrefab: NNB['createPrefab']; export const spawnPrefab: NNB['spawnPrefab']; export const sendMessage: NNB['sendMessage']; export const player: NNB['player']; export const getGamevar: NNB['getGamevar']; export const setGamevar: NNB['setGamevar']; export const run: NNB['run']; export const define: NNB['define']; export const sound: NNB['sound']; export const shoot: NNB['shoot']; export const addAmmo: NNB['addAmmo']; export const addWeapon: NNB['addWeapon']; export const getActor: NNB['getActor']; export const setActor: NNB['setActor']; export const getPlayer: NNB['getPlayer']; export const setPlayer: NNB['setPlayer']; export const getInput: NNB['getInput']; export const setInput: NNB['setInput']; export const getSector: NNB['getSector']; export const setSector: NNB['setSector']; export const getWall: NNB['getWall']; export const setWall: NNB['setWall']; export const getProjectile: NNB['getProjectile']; export const setProjectile: NNB['setProjectile']; export const getActiveProjectile: NNB['getActiveProjectile']; export const setActiveProjectile: NNB['setActiveProjectile']; export const getTileData: NNB['getTileData']; export const setTileData: NNB['setTileData']; export const getUserdef: NNB['getUserdef']; export const setUserdef: NNB['setUserdef']; }\n"
-        "declare module 'nnb' { export type { SessionPlayer, GameSession, MenuEvent }; export const session: NNB['session']; export const setMenuText: NNB['setMenuText']; export const setMenuBackground: NNB['setMenuBackground']; export const currentMenu: NNB['currentMenu']; export const openMenu: NNB['openMenu']; export const setMenuRoute: NNB['setMenuRoute']; export const menuSelection: NNB['menuSelection']; export const setMenuSelection: NNB['setMenuSelection']; }\n"
+        "declare module 'nnb' { export const requestPermission: NNB['requestPermission']; export type { SessionPlayer, GameSession, MenuEvent }; export const session: NNB['session']; export const setMenuText: NNB['setMenuText']; export const setMenuBackground: NNB['setMenuBackground']; export const currentMenu: NNB['currentMenu']; export const openMenu: NNB['openMenu']; export const setMenuRoute: NNB['setMenuRoute']; export const menuSelection: NNB['menuSelection']; export const setMenuSelection: NNB['setMenuSelection']; }\n"
         "declare module 'fs' { export type { FSPromises }; const api: FS; export default api; export const readFile: FS['readFile']; export const writeFile: FS['writeFile']; export const appendFile: FS['appendFile']; export const exists: FS['exists']; export const readFileSync: FS['readFileSync']; export const writeFileSync: FS['writeFileSync']; export const appendFileSync: FS['appendFileSync']; export const existsSync: FS['existsSync']; export const promises: FS['promises']; }\n"
         "declare module 'node:fs' { export * from 'fs'; import api from 'fs'; export default api; }\n"
         "declare module 'fs/promises' { import api from 'fs'; const promises: FSPromises; export default promises; export const readFile: FSPromises['readFile']; export const writeFile: FSPromises['writeFile']; export const appendFile: FSPromises['appendFile']; export const exists: FSPromises['exists']; export const unlink: FSPromises['unlink']; export const rename: FSPromises['rename']; }\n"
@@ -2398,112 +2794,132 @@ int NNBJS_GenerateProject(const char *requestedName, int typescript)
     return 0;
 }
 
-// Scan <base>/autojs/<name>/index.{ts,js} — exactly one folder deep — and queue each
-// (full paths, since the game's CWD is elsewhere).
-static void nnbjs_scan_autojs_in(const char *base)
-{
-    if (!base || !base[0]) return;
-    char adir[1024]; snprintf(adir, sizeof(adir), "%s/autojs", base);
-    DIR *d = opendir(adir);
-    if (!d) return;
-    struct dirent *e;
-    while ((e = readdir(d)) != nullptr)
-    {
-        if (e->d_name[0] == '.') continue;
-        char sub[1200]; snprintf(sub, sizeof(sub), "%s/%s", adir, e->d_name);
-        struct stat st;
-        if (stat(sub, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
-        char ts[1300], js[1300]; struct stat s2;
-        snprintf(ts, sizeof(ts), "%s/index.ts", sub);
-        snprintf(js, sizeof(js), "%s/index.js", sub);
-        if      (stat(ts, &s2) == 0) nnbjs_add_script(ts);   // TypeScript preferred
-        else if (stat(js, &s2) == 0) nnbjs_add_script(js);
-    }
-    closedir(d);
-}
-
 static void nnbjs_scan_autojs(void)
 {
-    nnbjs_scan_autojs_in(s_launchDir);   // the game's data/launch dir (holds autojs/)
-    char cwd[1024];
-    if (DukeEditor::ProjectAllowsAutoScripts() && getcwd(cwd, sizeof(cwd)) && strcmp(cwd, s_launchDir))
-        nnbjs_scan_autojs_in(cwd);
+    for (auto const &path : nnbjs::autoEntries(s_launchDir))
+        nnbjs_add_script(path.c_str(), ScriptSource::Automatic);
+
+    // Standalone projects switch to their asset folder before game start.
+    // A ZIP needs explicit opt-in and a stable identity across extractions.
+    auto const cwd = nnbjs::canonicalPath(".");
+    if (!DukeEditor::ProjectAllowsAutoScripts() || cwd.empty() || cwd == nnbjs::canonicalPath(s_launchDir))
+        return;
+    auto const &archive = DukeEditor::LaunchProjectArchive();
+    for (auto const &path : nnbjs::autoEntries(cwd))
+    {
+        std::string identity;
+        if (!archive.empty() && cwd == nnbjs::canonicalPath(DukeEditor::LaunchProjectFolder()))
+            identity = archive + path.substr(cwd.size());
+        nnbjs_add_script(path.c_str(), ScriptSource::Automatic, 0, identity);
+    }
 }
 
-static bool nnbjs_create_context()
+static ScriptRealm *nnbjs_create_context(std::string const &path, unsigned grants,
+                                         bool project = false, std::string const &identity = {})
 {
-    s_fetchShuttingDown = false;
-    s_rt = JS_NewRuntime();
-    if (!s_rt) { nnbjs_log("[js] failed to create runtime"); return false; }
-    JS_SetHostPromiseRejectionTracker(s_rt, nnbjs_promise_rejection_tracker, nullptr);
-    s_ctx = JS_NewContext(s_rt);
-    if (!s_ctx) { JS_FreeRuntime(s_rt); s_rt = nullptr; nnbjs_log("[js] failed to create context"); return false; }
+#ifdef __EMSCRIPTEN__
+    std::string const home = s_launchDir; // Build247 mounts each game at a distinct IDBFS path.
+#else
+    char *dir = Bgethomedir();
+    std::string const home = dir ? dir : "";
+    if (dir) Xfree(dir);
+#endif
+    auto instance = std::make_unique<ScriptRealm>(home, path, project, grants, identity);
+    ScriptRealm &r = *instance;
+    if (r.files.root().empty() || r.files.grants != grants) return nullptr;
+    r.rt = JS_NewRuntime();
+    if (!r.rt) { nnbjs_log("Failed to create script runtime"); return nullptr; }
+    JS_SetRuntimeOpaque(r.rt, &r);
+    JS_SetMemoryLimit(r.rt, 64 * 1024 * 1024);
+    JS_SetInterruptHandler(r.rt, nnbjs_interrupt, &r);
+    JS_SetHostPromiseRejectionTracker(r.rt, nnbjs_promise_rejection_tracker, nullptr);
+    r.ctx = JS_NewContext(r.rt);
+    if (!r.ctx) { JS_FreeRuntime(r.rt); nnbjs_log("Failed to create script context"); return nullptr; }
+    JS_SetContextOpaque(r.ctx, &r);
+    nnbjs_setup_context(r.ctx);
 
-    nnbjs_setup_context(s_ctx);
-    // -dbg exposes the localhost attach endpoint. -dt implies it and also
-    // opens the visual inspector; ordinary mods incur no debugger overhead.
-    if (s_debug)
+    // The debugger can evaluate arbitrary expressions. Do not expose a
+    // privileged entry or an operator script through the debug bridge.
+    if (s_debug && !grants && !s_debugContext)
     {
+        s_debugContext = r.ctx;
         pthread_mutex_lock(&s_debugTransport.mutex);
-        s_debugTransport.closed = 0; s_debugTransport.inbound.clear(); s_debugTransport.outbound[0].clear(); s_debugTransport.outbound[1].clear();
+        s_debugTransport.closed = 0;
+        s_debugTransport.inbound.clear();
+        s_debugTransport.outbound[0].clear();
+        s_debugTransport.outbound[1].clear();
         pthread_mutex_unlock(&s_debugTransport.mutex);
         s_debuggerWorkPending.store(false, std::memory_order_release);
-        js_debugger_attach(s_ctx, nnbjs_debug_read, nnbjs_debug_write, nnbjs_debug_peek, nnbjs_debug_close, &s_debugTransport);
+        js_debugger_attach(r.ctx, nnbjs_debug_read, nnbjs_debug_write, nnbjs_debug_peek, nnbjs_debug_close, &s_debugTransport);
         NNBJS_DevtoolsStartDebuggerBridge();
     }
-    // VS Code has to attach and submit breakpoints after the runtime starts.
-    // Hold both top-level module evaluation and the one-shot `start` callback
-    // until then, so breakpoints work everywhere in a freshly launched mod.
-    s_scriptsLoaded = 0;
-    s_frameEventListened = 0;
-    s_observedMenuOpen = -1;
-    s_observedMenuId = -1;
-    s_menuTextOverrides.clear();
-    s_menuRoutes.clear();
-    s_startPending = 1;
-    s_startWaitFrames = 0;
-    return true;
+    if (s_realms.empty())
+    {
+        s_scriptsLoaded = 0;
+        s_observedMenuOpen = s_observedMenuId = -1;
+        s_startPending = 1;
+        s_startWaitFrames = 0;
+    }
+    s_realms.emplace_back(std::move(instance));
+    return &r;
+}
+
+static void nnbjs_free_context(ScriptRealm &r)
+{
+    auto ctx = r.ctx;
+    if (s_debugContext == ctx) s_debugContext = nullptr;
+    while (!r.timers.empty()) nnbjs_clear_timer(ctx, r.timers.begin()->first);
+    for (auto &call : r.fsCallbacks) { JS_FreeValue(ctx, call.callback); JS_FreeValue(ctx, call.value); }
+    for (auto &call : r.fetches) { JS_FreeValue(ctx, call.resolve); JS_FreeValue(ctx, call.reject); }
+    for (auto promise : r.rejections) JS_FreeValue(ctx, promise);
+    JS_FreeValue(ctx, r.serverCommands);
+    JS_FreeValue(ctx, r.events);
+    JS_FreeValue(ctx, r.requireCache);
+    JS_FreeValue(ctx, r.componentExports);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(r.rt);
 }
 
 void NNBJS_Init(void)
 {
-    if (s_ctx || s_initTried) return;
+    if (s_initTried) return;
     s_initTried = 1;
     NNB_RegisterServerConsole();
     nnbjs_scan_autojs();
-    if (s_scriptCount == 0)
-        return;
-    // Scripts are evaluated from NNBJS_RunFrame once a debugger (if any) has
-    // had the chance to install its breakpoints; see s_startPending.
-    nnbjs_create_context();
+    for (int i = 0; i < s_scriptCount; ++i)
+        nnbjs_create_context(s_scripts[i].path, s_scripts[i].grants, false, s_scripts[i].identity);
 }
 
 static void nnbjs_load_scripts(void)
 {
-    for (int i = 0; i < s_scriptCount; i++)
+    for (auto const &instance : s_realms)
     {
-        const char *path = s_scripts[i].path;
-        // require() resolves relative to the script currently being loaded.
-        snprintf(s_scriptDir, sizeof(s_scriptDir), "%s", path);
-        char *slash = strrchr(s_scriptDir, '/');
-        if (slash) *slash = 0; else s_scriptDir[0] = 0;
-
-        size_t len = 0; char *src = nnbjs_load_source(path, &len);
-        if (!src) { char m[1100]; snprintf(m, sizeof(m), "could not read %s", path); nnbjs_log(m); continue; }
-
-        JSValue r = JS_Eval(s_ctx, src, len, path, JS_EVAL_TYPE_MODULE);   // module so import/export work
-        free(src);
-        if (JS_IsException(r))
+        auto &r = *instance;
+        if (r.project || r.disabled) continue;
+        if (r.files.allows(nnbjs::Server) && !nnbjs_is_server())
         {
-            char context[1200];
-            snprintf(context, sizeof(context), "failed to load %s", path);
-            nnbjs_dump_error(s_ctx, context);
+            nnbjs_log("Skipping --server-js outside a multiplayer host");
+            r.disabled = true;
+            continue;
+        }
+        std::string source;
+        if (!nnbjs_load_source(r.files, r.path, source))
+        {
+            nnbjs_log(("Could not load script " + r.path).c_str());
+            r.disabled = true;
+            continue;
+        }
+        ScriptCall scope(r);
+        JSValue result = JS_Eval(r.ctx, source.c_str(), source.size(), r.path.c_str(), JS_EVAL_TYPE_MODULE);
+        if (JS_IsException(result) || JS_PromiseState(r.ctx, result) == JS_PROMISE_REJECTED)
+        {
+            if (!JS_IsException(result)) JS_Throw(r.ctx, JS_PromiseResult(r.ctx, result));
+            nnbjs_dump_error(r.ctx, "failed to load script");
         }
         else
-        {
-            char m[1100]; snprintf(m, sizeof(m), "loaded %s", path); nnbjs_log(m);
-        }
-        JS_FreeValue(s_ctx, r);
+            nnbjs_log(("loaded " + r.path + (r.files.allows(nnbjs::Server) ? " (server administration)" :
+                r.files.grants ? " (local grants)" : " (sandbox)")).c_str());
+        JS_FreeValue(r.ctx, result);
     }
     s_scriptsLoaded = 1;
     s_enabled = 1;
@@ -2517,16 +2933,17 @@ void NNBJS_BeginLevelAttachments(void)
 
 void NNBJS_EndLevelAttachments(void) { s_loadingLevel = false; }
 
-static JSValue componentFunction(JSValueConst module, const char *name)
+static JSValue componentFunction(JSContext *ctx, JSValueConst module, const char *name)
 {
-    auto const fn = JS_GetPropertyStr(s_ctx, module, name);
-    if (JS_IsFunction(s_ctx, fn))
+    auto const fn = JS_GetPropertyStr(ctx, module, name);
+    if (JS_IsFunction(ctx, fn))
         return fn;
-    JS_FreeValue(s_ctx, fn);
+    JS_FreeValue(ctx, fn);
     return JS_UNDEFINED;
 }
 
-void NNBJS_ActivateAttachment(const char *script, const char *map, const char *kind, int index)
+void NNBJS_ActivateAttachment(const char *folder, const char *identity, const char *script,
+                              const char *map, const char *kind, int index)
 {
     auto const spriteIndex = strcmp(kind, "sprite") == 0 ? index : -1;
     if (spriteIndex >= 0 && s_deletedDuringLoad.count(spriteIndex))
@@ -2534,92 +2951,103 @@ void NNBJS_ActivateAttachment(const char *script, const char *map, const char *k
         nnbjs_game::log(("Component skipped for a sprite removed during map setup: " + std::to_string(index)).c_str());
         return;
     }
-    if (!s_ctx)
-    {
-        if (!nnbjs_create_context())
-            return;
-        s_initTried = s_enabled = 1;
-    }
+    if (!s_initTried) NNBJS_Init();
+    auto const root = nnbjs::canonicalPath(folder);
+    if (root.empty() || nnbjs::isReserved(root)) return;
+    ScriptRealm *project = nullptr;
+    for (auto const &r : s_realms)
+        if (r->project && r->path == root) { project = r.get(); break; }
+    if (!project) project = nnbjs_create_context(root, 0, true, identity ? identity : "");
+    if (!project || project->disabled) return;
+    // Components share one project realm for the level, never the realm
+    // of a command-line script, even if they refer to the very same file.
+    auto const path = project->files.resolve({}, script);
+    if (path.empty()) { nnbjs_log("Refused project script outside its source tree"); return; }
+    s_enabled = 1;
+    auto ctx = project->ctx;
+    ScriptCall scope(*project);
     auto const json = sjson_create_context(0, 0, nullptr);
-    auto const path = std::string(script) + componentSuffix + std::to_string(s_componentEpoch);
     auto const quoted = sjson_stringify(json, sjson_mkstring(json, path.c_str()), nullptr);
     auto const body = std::string("export * as component from ") + quoted + ";";
     sjson_free_string(json, quoted);
     sjson_destroy_context(json);
     static unsigned sequence;
     auto const name = "<map-object-" + std::to_string(++sequence) + ">";
-    auto const compiled = JS_Eval(s_ctx, body.c_str(), body.size(), name.c_str(), JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    auto const compiled = JS_Eval(ctx, body.c_str(), body.size(), name.c_str(), JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
     if (JS_IsException(compiled))
     {
-        nnbjs_dump_error(s_ctx);
+        nnbjs_dump_error(ctx);
         return;
     }
     auto const module = static_cast<JSModuleDef *>(JS_VALUE_GET_PTR(compiled));
-    auto const result = JS_EvalFunction(s_ctx, compiled);
-    if (JS_IsException(result) || JS_PromiseState(s_ctx, result) == JS_PROMISE_REJECTED)
+    auto const result = JS_EvalFunction(ctx, compiled);
+    if (JS_IsException(result) || JS_PromiseState(ctx, result) == JS_PROMISE_REJECTED)
     {
         if (!JS_IsException(result))
-            JS_Throw(s_ctx, JS_PromiseResult(s_ctx, result));
-        nnbjs_dump_error(s_ctx);
-        JS_FreeValue(s_ctx, result);
+            JS_Throw(ctx, JS_PromiseResult(ctx, result));
+        nnbjs_dump_error(ctx);
+        JS_FreeValue(ctx, result);
         return;
     }
-    if (JS_PromiseState(s_ctx, result) != JS_PROMISE_FULFILLED)
+    if (JS_PromiseState(ctx, result) != JS_PROMISE_FULFILLED)
     {
         nnbjs_game::log((std::string("Component module must initialize synchronously: ") + script).c_str());
-        JS_FreeValue(s_ctx, result);
+        JS_FreeValue(ctx, result);
         return;
     }
-    auto const exports = JS_GetModuleNamespace(s_ctx, module);
-    JS_FreeValue(s_ctx, result);
-    auto const component = JS_GetPropertyStr(s_ctx, exports, "component");
-    JS_FreeValue(s_ctx, exports);
+    auto const exports = JS_GetModuleNamespace(ctx, module);
+    JS_FreeValue(ctx, result);
+    auto const component = JS_GetPropertyStr(ctx, exports, "component");
+    JS_FreeValue(ctx, exports);
 
     ScriptComponent instance;
+    instance.ctx = ctx;
     instance.sprite = spriteIndex;
-    instance.context = JS_NewObject(s_ctx);
-    JS_SetPropertyStr(s_ctx, instance.context, "kind", JS_NewString(s_ctx, kind));
-    JS_SetPropertyStr(s_ctx, instance.context, "index", JS_NewInt32(s_ctx, index));
-    JS_SetPropertyStr(s_ctx, instance.context, "map", JS_NewString(s_ctx, map));
-    JS_SetPropertyStr(s_ctx, instance.context, "state", JS_NewObject(s_ctx));
-    auto const attach = componentFunction(component, "onAttach");
+    instance.context = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, instance.context, "kind", JS_NewString(ctx, kind));
+    JS_SetPropertyStr(ctx, instance.context, "index", JS_NewInt32(ctx, index));
+    JS_SetPropertyStr(ctx, instance.context, "map", JS_NewString(ctx, map));
+    JS_SetPropertyStr(ctx, instance.context, "state", JS_NewObject(ctx));
+    auto const attach = componentFunction(ctx, component, "onAttach");
     if (!JS_IsUndefined(attach))
     {
-        auto const cleanup = JS_Call(s_ctx, attach, JS_UNDEFINED, 1, &instance.context);
-        JS_FreeValue(s_ctx, attach);
+        auto const cleanup = JS_Call(ctx, attach, JS_UNDEFINED, 1, &instance.context);
+        JS_FreeValue(ctx, attach);
         if (JS_IsException(cleanup))
         {
-            nnbjs_dump_error(s_ctx);
-            JS_FreeValue(s_ctx, instance.context);
-            JS_FreeValue(s_ctx, component);
+            nnbjs_dump_error(ctx);
+            JS_FreeValue(ctx, instance.context);
+            JS_FreeValue(ctx, component);
             return;
         }
-        if (JS_IsFunction(s_ctx, cleanup))
+        if (JS_IsFunction(ctx, cleanup))
             instance.dispose = cleanup;
         else
-            JS_FreeValue(s_ctx, cleanup);
+            JS_FreeValue(ctx, cleanup);
     }
-    instance.update = componentFunction(component, "onUpdate");
-    instance.fixedUpdate = componentFunction(component, "onFixedUpdate");
-    instance.detach = componentFunction(component, "onDetach");
-    JS_FreeValue(s_ctx, component);
+    instance.update = componentFunction(ctx, component, "onUpdate");
+    instance.fixedUpdate = componentFunction(ctx, component, "onFixedUpdate");
+    instance.detach = componentFunction(ctx, component, "onDetach");
+    JS_FreeValue(ctx, component);
     s_components.push_back(instance);
 }
 
 static void disposeComponent(ScriptComponent &instance)
 {
-    auto call = [](JSValueConst fn, int argc, JSValueConst *args) {
-        if (JS_IsUndefined(fn))
+    auto ctx = instance.ctx;
+    ScriptCall scope(realm(ctx));
+    auto call = [ctx](JSValueConst fn, int argc, JSValueConst *args) {
+        if (realm(ctx).disabled || JS_IsUndefined(fn))
             return;
-        auto const result = JS_Call(s_ctx, fn, JS_UNDEFINED, argc, args);
+        auto const result = JS_Call(ctx, fn, JS_UNDEFINED, argc, args);
         if (JS_IsException(result))
-            nnbjs_dump_error(s_ctx);
-        JS_FreeValue(s_ctx, result);
+            nnbjs_dump_error(ctx);
+        JS_FreeValue(ctx, result);
     };
     call(instance.dispose, 0, nullptr);
     call(instance.detach, 1, &instance.context);
     for (auto const value : {instance.context, instance.update, instance.fixedUpdate, instance.detach, instance.dispose})
-        JS_FreeValue(s_ctx, value);
+        JS_FreeValue(ctx, value);
 }
 
 void NNBJS_ClearAttachments(void)
@@ -2631,7 +3059,16 @@ void NNBJS_ClearAttachments(void)
     s_deletedDuringLoad.clear();
     s_loadingLevel = false;
     s_lastComponentFrame = {};
-    ++s_componentEpoch;
+    // Clearing a project also cancels all of its outstanding timers, event
+    // listeners and module state, including on an editor playtest restart.
+    for (auto it = s_realms.begin(); it != s_realms.end();)
+    {
+        if (!(*it)->project) { ++it; continue; }
+        auto const events = std::move((*it)->conEvents);
+        nnbjs_free_context(**it);
+        it = s_realms.erase(it);
+        for (auto const ev : events) nnbjs_update_con_flag(ev);
+    }
 }
 
 void NNBJS_NotifySpriteDeleted(int spriteNum)
@@ -2645,23 +3082,23 @@ void NNBJS_NotifySpriteDeleted(int spriteNum)
 
 static void updateComponents(JSValue ScriptComponent::*hook, double deltaSeconds)
 {
-    auto const delta = JS_NewFloat64(s_ctx, deltaSeconds);
     for (auto &instance : s_components)
     {
         auto &fn = instance.*hook;
-        if (instance.removed || JS_IsUndefined(fn))
+        auto ctx = instance.ctx;
+        if (instance.removed || realm(ctx).disabled || JS_IsUndefined(fn))
             continue;
-        JSValueConst args[] = {instance.context, delta};
-        auto const result = JS_Call(s_ctx, fn, JS_UNDEFINED, 2, args);
+        ScriptCall scope(realm(ctx));
+        JSValueConst args[] = {instance.context, JS_NewFloat64(ctx, deltaSeconds)};
+        auto const result = JS_Call(ctx, fn, JS_UNDEFINED, 2, args);
         if (JS_IsException(result))
         {
-            nnbjs_dump_error(s_ctx);
-            JS_FreeValue(s_ctx, fn);
+            nnbjs_dump_error(ctx);
+            JS_FreeValue(ctx, fn);
             fn = JS_UNDEFINED;
         }
-        JS_FreeValue(s_ctx, result);
+        JS_FreeValue(ctx, result);
     }
-    JS_FreeValue(s_ctx, delta);
     auto const removed = std::remove_if(s_components.begin(), s_components.end(), [](ScriptComponent &instance) {
         if (!instance.removed) return false;
         disposeComponent(instance);
@@ -2678,31 +3115,20 @@ void NNBJS_RunFixedUpdate(double deltaSeconds)
 
 void NNBJS_Shutdown(void)
 {
-    if (!s_ctx) return;
-    NNBJS_ClearAttachments();
+    if (s_realms.empty()) return;
     NNBJS_FireSimple("shutdown");
-    while (!s_timers.empty())
-        nnbjs_clear_timer(s_ctx, s_timers.begin()->first);
-    JS_FreeValue(s_ctx, s_serverCommands);
+    NNBJS_ClearAttachments();
 #ifdef __APPLE__
     extern void NNBJS_CocoaDevtoolsShutdown(void);
     NNBJS_CocoaDevtoolsShutdown();
 #endif
     NNBJS_DevtoolsShutdownWindow();
-    // Detached libcurl workers must never publish JSValue handles after this
-    // runtime has been destroyed. libcurl stays globally initialized until
-    // process exit, which is required while those workers unwind.
-    s_fetchShuttingDown = true;
-    nnbjs_fetch_drain(s_ctx);
-    for (auto &call : s_fsCallbacks) { JS_FreeValue(s_ctx, call.callback); JS_FreeValue(s_ctx, call.value); }
-    s_fsCallbacks.clear();
-    JS_FreeValue(s_ctx, s_events);
-    JS_FreeValue(s_ctx, s_requireCache);
-    JS_FreeValue(s_ctx, s_componentExports); s_componentExports = JS_UNDEFINED;
-    JS_FreeValue(s_ctx, s_devtoolsEvent); s_devtoolsEvent = JS_UNDEFINED;
-    JS_FreeContext(s_ctx); JS_FreeRuntime(s_rt);
-    s_ctx = nullptr; s_rt = nullptr; s_enabled = 0; s_scriptsLoaded = 0; s_startPending = 0; s_frameEventListened = 0; s_gameStartedPending = 0; s_gameSessionActive = 0;
-    s_menuTextOverrides.clear(); s_menuRoutes.clear(); s_observedMenuOpen = -1; s_observedMenuId = -1;
+    for (auto &r : s_realms) nnbjs_free_context(*r);
+    s_realms.clear();
+    memset(g_nnbjsConEventListened, 0, sizeof(g_nnbjsConEventListened));
+    s_enabled = s_scriptsLoaded = s_startPending = s_gameStartedPending = s_gameSessionActive = 0;
+    s_scriptCommands.clear();
+    s_observedMenuOpen = -1; s_observedMenuId = -1;
     s_serverCommandQueue.clear(); s_slotsObserved = false;
 }
 
@@ -2715,7 +3141,10 @@ int NNBJS_IsServerCommandText(const char *text)
 
 int NNBJS_QueueServerCommand(int player, const char *text)
 {
-    if (!s_ctx || !nnbjs_is_server() || !NNBJS_IsServerCommandText(text))
+    if (!nnbjs_is_server() || !NNBJS_IsServerCommandText(text) ||
+        std::none_of(s_realms.begin(), s_realms.end(), [](auto const &r) {
+            return !r->disabled && r->files.allows(nnbjs::Server);
+        }))
         return 0;
     size_t const length = strlen(text);
     uint32_t const connection = nnbjs_player_connection(player);
@@ -2741,14 +3170,20 @@ static void nnbjs_run_queued_server_commands(void)
 
 static void nnbjs_fire_player(bool joined, int player, const char *name)
 {
-    if (!s_ctx || !s_scriptsLoaded) return;
-    JSValue o = JS_NewObject(s_ctx);
-    JS_SetPropertyStr(s_ctx, o, "player", JS_NewInt32(s_ctx, player));
-    JS_SetPropertyStr(s_ctx, o, "name", JS_NewString(s_ctx, name ? name : ""));
-    if (joined) nnbjs_bind_reply(s_ctx, o, player);
-    JSValueConst args[1] = { o };
-    nnbjs_fire(joined ? "playerJoined" : "playerLeft", 1, args);
-    JS_FreeValue(s_ctx, o);
+    if (!s_scriptsLoaded) return;
+    for (auto const &r : s_realms)
+    {
+        if (r->disabled) continue;
+        ScriptCall scope(*r);
+        auto ctx = r->ctx;
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "player", JS_NewInt32(ctx, player));
+        JS_SetPropertyStr(ctx, o, "name", JS_NewString(ctx, name ? name : ""));
+        if (joined) nnbjs_bind_reply(ctx, o, player);
+        JSValueConst args[1] = { o };
+        nnbjs_fire(ctx, joined ? "playerJoined" : "playerLeft", 1, args);
+        JS_FreeValue(ctx, o);
+    }
 }
 
 // Looks at the player list once a frame: counts each slot's arrivals (the
@@ -2801,11 +3236,11 @@ void NNBJS_DispatchCommands(void)
 
 void NNBJS_RunFrame(int activeLevel)
 {
-    if (!s_ctx)
+    if (s_realms.empty())
     {
         if (s_initTried) return;
         NNBJS_Init();          // lazy: first frame is a safe point (game/engine are up)
-        if (!s_ctx) return;   // no scripts, or init failed; NNBJS_Init set s_initTried so we won't retry
+        if (s_realms.empty()) return;   // no scripts, or init failed; NNBJS_Init set s_initTried so we won't retry
     }
     NNBJS_DevtoolsPump();
     if (s_startPending)
@@ -2813,14 +3248,13 @@ void NNBJS_RunFrame(int activeLevel)
         // A VS Code client installs source breakpoints before sending
         // configurationDone.  In -dbg/-dt mode, do not race that handshake:
         // top-level statements and one-shot `start` handlers must remain
-        // breakable even on a slow editor/task startup.  Non-debug launches
-        // retain the short bounded wait used for ordinary auto-loaded mods.
-        if (!js_debugger_configuration_done(s_ctx))
+        // breakable even on a slow editor/task startup.
+        if (s_debugContext && !js_debugger_configuration_done(s_debugContext))
         {
             // With a debugger enabled, wait for VS Code once it has shown up;
             // if it never does (a plain --debug or --devtools launch), start
             // the scripts after a few seconds anyway.
-            int const limit = !s_debug ? 30 : s_debugClientSeen.load(std::memory_order_acquire) ? INT32_MAX : 300;
+            int const limit = s_debugClientSeen.load(std::memory_order_acquire) ? INT32_MAX : 300;
             if (s_startWaitFrames < limit) { ++s_startWaitFrames; return; }
         }
         s_startPending = 0;
@@ -2832,14 +3266,23 @@ void NNBJS_RunFrame(int activeLevel)
         if (s_gameStartedPending)
         {
             s_gameStartedPending = 0;
-            NNBJS_FireSimple("gameStarted");
+            for (auto const &r : s_realms)
+            {
+                ScriptCall scope(*r);
+                nnbjs_fire(r->ctx, "gameStarted", 0, nullptr);
+            }
         }
     }
     // Network events remain live while the visual debugger is paused, just as
     // they do in Node while a debugger is attached.
-    nnbjs_dgram_poll(s_ctx);
-    nnbjs_net_poll(s_ctx);
-    nnbjs_fetch_drain(s_ctx);
+    for (auto const &r : s_realms)
+    {
+        if (r->disabled || !r->files.allows(nnbjs::Network)) continue;
+        ScriptCall scope(*r);
+        nnbjs_dgram_poll(r->ctx);
+        nnbjs_net_poll(r->ctx);
+        nnbjs_fetch_drain(r->ctx);
+    }
     if (!activeLevel || s_devtoolsPaused)
         s_lastComponentFrame = {};
     if (s_devtoolsPaused) return;
@@ -2861,27 +3304,53 @@ void NNBJS_RunFrame(int activeLevel)
         s_observedMenuOpen = menuOpen;
         s_observedMenuId = nnbjs_game::currentMenu();
     }
-    for (auto &call : s_fsCallbacks)
+    for (auto const &r : s_realms)
     {
-        JSValue args[2]; int argc = 0;
-        if (call.existsStyle) args[argc++] = call.value;
-        else { args[argc++] = call.error ? call.value : JS_NULL; if (!call.error) args[argc++] = call.value; }
-        JSValue result = JS_Call(s_ctx, call.callback, JS_UNDEFINED, argc, args);
-        if (JS_IsException(result)) nnbjs_dump_error(s_ctx, "uncaught exception in fs callback");
-        JS_FreeValue(s_ctx, result); JS_FreeValue(s_ctx, call.callback); JS_FreeValue(s_ctx, call.value);
-    }
-    s_fsCallbacks.clear();
-    if (s_frameEventListened) NNBJS_FireSimple("frame");
-    nnbjs_pump_timers(s_ctx);
-    // Promise jobs are uncommon in an idle mod.  JS_ExecutePendingJob() also
-    // performs this empty-queue test internally, but avoiding that heavier
-    // call on every rendered frame keeps the no-work scripting path minimal.
-    if (JS_IsJobPending(s_rt))
-    {
-        JSContext *c = nullptr;
-        int result = 0;
-        while ((result = JS_ExecutePendingJob(s_rt, &c)) > 0) {}
-        if (result < 0) nnbjs_dump_error(c ? c : s_ctx, "unhandled promise rejection");
+        if (r->disabled) continue;
+        auto ctx = r->ctx;
+        ScriptCall scope(*r);
+        // Callbacks registered by a callback are for the next frame.
+        std::vector<nnbjs_fs_callback_t> calls;
+        calls.swap(r->fsCallbacks);
+        for (auto &call : calls)
+        {
+            if (!r->disabled)
+            {
+                JSValue args[2];
+                int argc = 0;
+                if (call.existsStyle) args[argc++] = call.value;
+                else
+                {
+                    args[argc++] = call.error ? call.value : JS_NULL;
+                    if (!call.error) args[argc++] = call.value;
+                }
+                JSValue result = JS_Call(ctx, call.callback, JS_UNDEFINED, argc, args);
+                if (JS_IsException(result)) nnbjs_dump_error(ctx, "uncaught exception in fs callback");
+                JS_FreeValue(ctx, result);
+            }
+            JS_FreeValue(ctx, call.callback);
+            JS_FreeValue(ctx, call.value);
+        }
+        if (r->frameEventListened) nnbjs_fire(ctx, "frame", 0, nullptr);
+        if (!r->disabled) nnbjs_pump_timers(ctx);
+        while (!r->disabled && JS_IsJobPending(r->rt))
+        {
+            JSContext *c = nullptr;
+            int result = JS_ExecutePendingJob(r->rt, &c);
+            if (result < 0) nnbjs_dump_error(c ? c : ctx, "promise job");
+            if (result <= 0) break;
+            if (nnbjs_interrupt(r->rt, r.get()))
+            {
+                JS_ThrowInternalError(ctx, "promise job time limit exceeded");
+                nnbjs_dump_error(ctx);
+                break;
+            }
+        }
+        if (!r->disabled && !r->rejections.empty())
+        {
+            JS_Throw(ctx, JS_PromiseResult(ctx, r->rejections.front()));
+            nnbjs_dump_error(ctx, "unhandled promise rejection");
+        }
     }
 }
 
@@ -2894,101 +3363,140 @@ void NNBJS_FireSimple(const char *event)
     }
     else if (event && !strcmp(event, "leftGame"))
         s_gameSessionActive = 0;
-    if (!s_ctx)
+    if (s_realms.empty() || !s_scriptsLoaded)
     {
         if (event && !strcmp(event, "gameStarted")) s_gameStartedPending = 1;
+        if (event && !strcmp(event, "leftGame")) s_gameStartedPending = 0;
         return;
     }
-    nnbjs_fire(event, 0, nullptr);
+    for (auto const &r : s_realms)
+    {
+        ScriptCall scope(*r);
+        nnbjs_fire(r->ctx, event, 0, nullptr);
+    }
 }
 
 void NNBJS_FireMenu(const char *event, int menu, int previousMenu)
 {
-    if (!s_ctx) return;
-    JSValue value = JS_NewObject(s_ctx);
-    JS_SetPropertyStr(s_ctx, value, "menu", JS_NewInt32(s_ctx, menu));
-    JS_SetPropertyStr(s_ctx, value, "previousMenu", previousMenu >= 0 ? JS_NewInt32(s_ctx, previousMenu) : JS_UNDEFINED);
-    JSValueConst args[1] = { value };
-    nnbjs_fire(event, 1, args);
-    JS_FreeValue(s_ctx, value);
+    for (auto const &r : s_realms)
+    {
+        if (r->disabled) continue;
+        ScriptCall scope(*r);
+        auto ctx = r->ctx;
+        JSValue value = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, value, "menu", JS_NewInt32(ctx, menu));
+        JS_SetPropertyStr(ctx, value, "previousMenu", previousMenu >= 0 ? JS_NewInt32(ctx, previousMenu) : JS_UNDEFINED);
+        JSValueConst args[1] = { value };
+        nnbjs_fire(ctx, event, 1, args);
+        JS_FreeValue(ctx, value);
+    }
 }
 
 void NNBJS_FireActor(const char *event, int spriteNum, int owner, int tile)
 {
-    if (!s_ctx) return;
-    JSValue o = JS_NewObject(s_ctx);
-    JS_SetPropertyStr(s_ctx, o, "sprite", JS_NewInt32(s_ctx, spriteNum));
-    JS_SetPropertyStr(s_ctx, o, "owner",  JS_NewInt32(s_ctx, owner));
-    JS_SetPropertyStr(s_ctx, o, "tile",   JS_NewInt32(s_ctx, tile));   // picnum, for filtering
-    JSValueConst args[1] = { o };
-    nnbjs_fire(event, 1, args);
-    JS_FreeValue(s_ctx, o);
+    for (auto const &r : s_realms)
+    {
+        if (r->disabled) continue;
+        ScriptCall scope(*r);
+        auto ctx = r->ctx;
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "sprite", JS_NewInt32(ctx, spriteNum));
+        JS_SetPropertyStr(ctx, o, "owner",  JS_NewInt32(ctx, owner));
+        JS_SetPropertyStr(ctx, o, "tile",   JS_NewInt32(ctx, tile));   // picnum, for filtering
+        JSValueConst args[1] = { o };
+        nnbjs_fire(ctx, event, 1, args);
+        JS_FreeValue(ctx, o);
+    }
 }
 
 void NNBJS_FireChat(const char *event, int playerNum, const char *text)
 {
-    if (!s_ctx) return;
-    JSValue o = JS_NewObject(s_ctx);
-    JS_SetPropertyStr(s_ctx, o, "player", JS_NewInt32(s_ctx, playerNum));
-    JS_SetPropertyStr(s_ctx, o, "text",   JS_NewString(s_ctx, text ? text : ""));
-    JSValueConst args[1] = { o };
-    nnbjs_fire(event, 1, args);
-    JS_FreeValue(s_ctx, o);
+    for (auto const &r : s_realms)
+    {
+        if (r->disabled) continue;
+        ScriptCall scope(*r);
+        auto ctx = r->ctx;
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "player", JS_NewInt32(ctx, playerNum));
+        JS_SetPropertyStr(ctx, o, "text",   JS_NewString(ctx, text ? text : ""));
+        JSValueConst args[1] = { o };
+        nnbjs_fire(ctx, event, 1, args);
+        JS_FreeValue(ctx, o);
+    }
 }
 
 int NNBJS_RunServerCommand(int player, uint32_t connection, const char *text)
 {
-    if (!s_ctx || !nnbjs_is_server())
+    if (!nnbjs_is_server())
         return 0;
 
     auto const length = strcspn(text, " \t");
     auto const name = commandName(std::string(text, length).c_str());
     if (name.empty())
         return 0;
-    JSValue handler = JS_GetPropertyStr(s_ctx, s_serverCommands, name.c_str());
-    if (!JS_IsFunction(s_ctx, handler))
+    for (auto const &r : s_realms)
     {
-        JS_FreeValue(s_ctx, handler);
-        return 0;
-    }
+        if (r->disabled || !r->files.allows(nnbjs::Server)) continue;
+        ScriptCall scope(*r);
+        auto ctx = r->ctx;
+        JSValue handler = JS_GetPropertyStr(ctx, r->serverCommands, name.c_str());
+        if (!JS_IsFunction(ctx, handler))
+        {
+            JS_FreeValue(ctx, handler);
+            continue;
+        }
 
-    char const *args = text + length;
-    args += strspn(args, " \t");
-    JSValue binding[] = {JS_NewInt32(s_ctx, player), JS_NewUint32(s_ctx, connection)};
-    JSValue request = JS_NewObject(s_ctx);
-    JS_SetPropertyStr(s_ctx, request, "player", binding[0]);
-    JS_SetPropertyStr(s_ctx, request, "command", JS_NewString(s_ctx, name.c_str()));
-    JS_SetPropertyStr(s_ctx, request, "args", JS_NewString(s_ctx, args));
-    JS_SetPropertyStr(s_ctx, request, "reply", JS_NewCFunctionData(s_ctx, js_server_reply, 1, 0, 2, binding));
-    JSValue result = JS_Call(s_ctx, handler, JS_UNDEFINED, 1, &request);
-    if (JS_IsException(result))
-        nnbjs_dump_error(s_ctx);
-    else if (JS_IsString(result))
-        js_server_reply(s_ctx, JS_UNDEFINED, 1, &result, 0, binding);
-    JS_FreeValue(s_ctx, result);
-    JS_FreeValue(s_ctx, request);
-    JS_FreeValue(s_ctx, handler);
-    return 1;
+        char const *args = text + length;
+        args += strspn(args, " \t");
+        JSValue binding[] = {JS_NewInt32(ctx, player), JS_NewUint32(ctx, connection)};
+        JSValue request = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, request, "player", binding[0]);
+        JS_SetPropertyStr(ctx, request, "command", JS_NewString(ctx, name.c_str()));
+        JS_SetPropertyStr(ctx, request, "args", JS_NewString(ctx, args));
+        JS_SetPropertyStr(ctx, request, "reply", JS_NewCFunctionData(ctx, js_server_reply, 1, 0, 2, binding));
+        JSValue result = JS_Call(ctx, handler, JS_UNDEFINED, 1, &request);
+        if (JS_IsException(result))
+            nnbjs_dump_error(ctx);
+        else if (JS_IsString(result))
+            js_server_reply(ctx, JS_UNDEFINED, 1, &result, 0, binding);
+        JS_FreeValue(ctx, result);
+        JS_FreeValue(ctx, request);
+        JS_FreeValue(ctx, handler);
+        return 1;
+    }
+    return 0;
 }
 
 void NNBJS_FireConEvent(int eventNum, int spriteNum, int playerNum, int dist)
 {
-    if (!s_ctx || (unsigned)eventNum >= NNBJS_MAXCONEVENTS || !s_conEventListened[eventNum]) return;
+    if ((unsigned)eventNum >= NNBJS_MAXCONEVENTS || !s_conEventListened[eventNum]) return;
     const char *name = nnbjs_game::eventName(eventNum);
     if (!name) return;
-    JSValue o = JS_NewObject(s_ctx);
-    JS_SetPropertyStr(s_ctx, o, "sprite", JS_NewInt32(s_ctx, spriteNum));
-    JS_SetPropertyStr(s_ctx, o, "player", JS_NewInt32(s_ctx, playerNum));
-    JS_SetPropertyStr(s_ctx, o, "dist",   JS_NewInt32(s_ctx, dist));
-    JSValueConst args[1] = { o };
-    nnbjs_fire(name, 1, args);
-    JS_FreeValue(s_ctx, o);
+    for (auto const &r : s_realms)
+    {
+        if (r->disabled || !r->conEvents.count(eventNum)) continue;
+        ScriptCall scope(*r);
+        auto ctx = r->ctx;
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "sprite", JS_NewInt32(ctx, spriteNum));
+        JS_SetPropertyStr(ctx, o, "player", JS_NewInt32(ctx, playerNum));
+        JS_SetPropertyStr(ctx, o, "dist",   JS_NewInt32(ctx, dist));
+        JSValueConst args[1] = { o };
+        nnbjs_fire(ctx, name, 1, args);
+        JS_FreeValue(ctx, o);
+    }
 }
 
 // NNBJS_DrawHUD() and the nnbjs_game::* bindings are implemented in nnbjs_duke.cpp
 // (they need the Duke game headers, which conflict with quickjs.h in one TU).
 
 // Expose the HUD text store to the game-side draw code.
-nnbjs_text_t *NNBJS_TextSlots(int *count) { if (count) *count = NNBJS_MAX_TEXT; return s_text; }
+const nnbjs_text_t *NNBJS_TextSlots(unsigned entry, int *count)
+{
+    if (entry >= s_realms.size()) return nullptr;
+    auto const &r = *s_realms[entry];
+    *count = r.disabled ? 0 : NNBJS_MAX_TEXT;
+    return r.text;
+}
 
 } // extern "C"

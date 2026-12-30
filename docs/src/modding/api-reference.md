@@ -25,15 +25,19 @@ The module exports functions and three classes. It exports no constants. Use [`d
 
 ## Availability
 
-Functions marked **Duke** work only in the Duke runtime games: Duke Nukem 3D, World Tour, Ion Fury, NAM, NAPALM and WWII GI. In Shadow Warrior these functions exist but throw `ReferenceError: This nnb API is not supported by the active game`.
+Functions marked **Duke** work only in the Duke runtime games: Duke Nukem 3D, World Tour, Ion Fury, NAM, NAPALM and WWII GI. In Shadow Warrior, Blood, Redneck Rampage and PowerSlave these functions exist but throw `ReferenceError: This nnb API is not supported by the active game`.
 
-Only `on`, `off`, `log` and `breakpoint` work in every game that runs scripts.
+The shared native API includes events, logging, `requestPermission`, `session`, storage, timers, networking, chat and server commands. The permissions below apply in every game.
+
+## Permissions
+
+`requestPermission(name)` returns `true` if this entry has the requested permission for this launch. It accepts `fs-read`, `fs`, `network`, `chat` or `console` and returns `false` for unknown names. See [Script permissions](permissions.md) for private data paths and how to opt in.
 
 ## General rules
 
 - **Numbers are integers.** Every numeric argument is converted to a 32-bit integer. Fractions are cut off. A value that is not a number becomes `0`.
 - **Unknown names give `undefined`.** A getter returns `undefined` when the member, gamevar or constant name does not exist. A setter with an unknown name does nothing.
-- **Indices are not checked.** `getActor`, `getSector`, `getWall`, `getPlayer` and the other struct functions pass your index straight to the engine. An index that is out of range, such as `-1`, reads or writes memory that does not belong to the object. The game can crash. Check an index before you use it.
+- **Check object indices.** The bindings reject invalid object and array indices. A rejected struct read returns `undefined` and a rejected write has no effect. Structural links such as a sector’s wall range and a player’s sprite identity are read-only.
 - **Too few arguments throw.** Most functions throw a `TypeError` when a required argument is missing.
 - **Changes are local.** A script changes the game only on the computer it runs on. See [Keeping the game in sync](server-scripts.md#keeping-the-game-in-sync).
 
@@ -53,14 +57,14 @@ Only `on`, `off`, `log` and `breakpoint` work in every game that runs scripts.
 | Function | Returns | Description |
 | --- | --- | --- |
 | `on(name, handler)` | `undefined` | Calls `handler` every time the event `name` fires. |
-| `off(name)` | `undefined` | Removes **all** handlers of the event `name`. |
+| `off(name)` | `undefined` | Removes this entry’s handlers for the event `name`. |
 
 - `name` is a string. The event names are listed in [Events](events.md).
 - `handler` is a function. Most events pass one event object. Some pass nothing.
 - You can register several handlers for one event. They run in the order you registered them.
 - For CON events the `EVENT_` prefix is optional and the name is not case-sensitive. `on('jump', …)` and `on('EVENT_JUMP', …)` are the same.
 - `on` throws a `TypeError` if `handler` is not a function.
-- `off` cannot remove a single handler. It also removes handlers that other mods and the [component system](components.md) registered for that event. Avoid `off('frame')` and `off('actorDestroyed')` if you use components.
+- `off` affects all handlers for that event within the calling entry, including its [component system](components.md). Other entries keep their handlers.
 
 ```ts
 import { on, log } from 'nnb';
@@ -77,7 +81,7 @@ on('actorSpawned', (e) => {
 | Function | Returns | Description |
 | --- | --- | --- |
 | `drawText(id, x, y, text, pal?, shade?)` | `undefined` | Shows a line of text on the screen, or replaces the line with the same `id`. |
-| `clearText(id?)` | `undefined` | Removes the line with this `id`. Without an argument it removes all lines. |
+| `clearText(id?)` | `undefined` | Removes the line with this `id`. Without an argument it removes all lines owned by this entry. |
 
 - `id`: any integer you choose. It names the line. Calling `drawText` again with the same `id` replaces the text.
 - `x`, `y`: position of the text in a 320 × 200 screen. `0, 0` is the top-left corner.
@@ -87,7 +91,7 @@ on('actorSpawned', (e) => {
 
 A line stays on screen until you clear or replace it. You do not need to draw it again every frame. Lines are shown during play and on the title and menu screens.
 
-There are 64 lines in total, shared by all loaded scripts. When all 64 are in use, a new `id` is ignored. Pick ids that other mods are unlikely to use.
+Each entry has 64 lines. When all 64 are in use, a new `id` is ignored. Other mods may use the same ids independently. A disabled or unloaded entry loses its HUD lines.
 
 ## Spawning and actors
 
@@ -124,7 +128,7 @@ These are the engine's own functions with their original names and argument orde
 
 - `A_Spawn(spriteNum, tileNum)`: when `spriteNum` is `-1`, the second argument is not a tile. It is the index of an existing sprite that is then set up as an actor.
 - `A_InsertSprite` arguments, in order: sector, x, y, z, tile, shade, x-repeat, y-repeat, angle, velocity, z-velocity, owner sprite, status list number. All 13 are required.
-- If the map has no free sprite left, the game exits.
+- A request to insert a sprite when no slot is free returns `-1`. Invalid sector, tile, owner or status indices also return `-1`.
 
 ### Actor members
 
@@ -151,7 +155,7 @@ Tile data members: `xsize`, `ysize`, `animframes`, `xoffset`, `yoffset`, `animsp
 | `addWeapon(player, weapon, switchTo?)` | `undefined` | Gives the weapon. `switchTo` defaults to `1`: the player switches to it. Pass `0` to keep the current weapon. |
 
 - `player` is the player index. In a single-player game it is `0`.
-- `addAmmo` and `addWeapon` do nothing when the player index is invalid. They do not check the weapon number.
+- `addAmmo` and `addWeapon` ignore invalid player and weapon indices.
 - Common player members: `posx`, `posy`, `posz`, `ang`, `cursectnum`, `i` (the player's sprite index), `curr_weapon`, `ammo_amount` (needs `parm2` = weapon number), `gotweapon` (needs `parm2` = weapon number), `on_ground`, `dead_flag`, `max_player_health`, `timebeforeexit`.
 - Input members: `avel`, `q16avel`, `horz`, `q16horz`, `fvel`, `svel`, `bits`, `extbits`.
 
@@ -236,7 +240,7 @@ Sound numbers are the ones the game's CON files define. If the CON files give a 
 | `setMenuSelection(index)` | `undefined` | Highlights the menu item with this index. |
 
 - Menu ids are the game's internal page numbers. Page `0` is the main menu.
-- `setMenuText` affects text drawn with the game's large menu font. Replacements stay until the game exits.
+- `setMenuText` affects text drawn with the game's large menu font. Each entry can override 512 strings and 512 routes. Each string is limited to 1,024 UTF-8 bytes. Overrides disappear when the entry is disabled or unloaded.
 - `setMenuBackground` ignores tiles that do not exist. A CON handler for `EVENT_GETMENUTILE` can still override your tile.
 - `setMenuRoute(menuId, itemIndex, destination)`: when the player is on page `menuId`, has item `itemIndex` highlighted, and the game changes page, the game goes to `destination` instead.
   - `itemIndex` `-1` matches every item of that page that has no route of its own.
@@ -283,7 +287,7 @@ Each entry of `players`:
 | `sprite` | number | The player's sprite index, or `-1`. Duke Nukem 3D only. |
 | `isLocal` | boolean | `true` for the player on this computer. |
 | `isHost` | boolean | `true` for the hosting player. |
-| `reply` | optional function | On the host, `reply(text)` sends a private server message to this connection. |
+| `reply` | optional function | In a `--server-js` entry on the host, `reply(text)` sends a private server message to this connection. |
 | `connected` | boolean | Always `true`: the list holds the players who are in the match. |
 
 In Shadow Warrior and Exhumed `episode` is always 1 and `level` is the
@@ -293,8 +297,8 @@ level number. In Exhumed `index` is the player's network slot.
 
 | Function | Returns | Description |
 | --- | --- | --- |
-| `sendMessage(text)` | `undefined` | Sends a chat message. All games. |
-| `registerCommand(name, handler)` | `undefined` | **Server only.** Registers a `!name` chat command. All games. |
+| `sendMessage(text)` | `undefined` | Sends a chat message. Requires `chat` or `--server-js`. |
+| `registerCommand(name, handler)` | `undefined` | Requires `--server-js`. Registers a `!name` chat command in any game. |
 
 ### `sendMessage`
 
@@ -308,7 +312,7 @@ level number. In Exhumed `index` is the player's network slot.
 
 - It throws a `TypeError` unless this computer is hosting a multiplayer game in master/slave mode. It throws in single-player games and on clients.
 - `name` may start with `!`. It may contain only letters, digits, `_` and `-`, at most 32 characters. It is not case-sensitive.
-- Registering the same name again replaces the earlier handler.
+- Registering the same name again in one entry replaces its earlier handler. When multiple administration scripts register the same name, the first active entry handles it.
 - When a player types `!name some text` in chat, the handler receives one object. `nnb.d.ts` calls its type `CommandRequest`:
 
 | Field | Type | Meaning |
@@ -326,7 +330,7 @@ See [Server scripts](server-scripts.md) for details and a complete example.
 
 | Function | Returns | Description |
 | --- | --- | --- |
-| `run(command)` | `undefined` | **Duke.** Runs a console command, for example `run('map e1l2')`. |
+| `run(command)` | `undefined` | Requires `console`. Runs a console command, for example `run('map e1l2')`. |
 
 - A leading `/` is allowed and ignored.
 - The command does not run immediately. It is put in a queue and runs after your code returns, the next time the game loop passes. This works during play and at the title menu.
@@ -364,4 +368,4 @@ See [Debugging with VS Code](debugging-vscode.md#the-breakpoint-function).
 
 All 58 exports:
 
-`A_InsertSprite`, `A_Spawn`, `addAmmo`, `addWeapon`, `attach`, `breakpoint`, `clearText`, `createNode`, `createPrefab`, `currentMenu`, `define`, `destroyNode`, `detach`, `drawText`, `getActiveProjectile`, `getActor`, `getComponent`, `getComponents`, `getGamevar`, `getInput`, `getPlayer`, `getProjectile`, `getSector`, `getTileData`, `getUserdef`, `getWall`, `log`, `menuSelection`, `off`, `on`, `openMenu`, `player`, `registerCommand`, `run`, `sendMessage`, `session`, `setActiveProjectile`, `setActor`, `setComponentEnabled`, `setGamevar`, `setInput`, `setMenuBackground`, `setMenuRoute`, `setMenuSelection`, `setMenuText`, `setPlayer`, `setProjectile`, `setSector`, `setTileData`, `setUserdef`, `setWall`, `shoot`, `sound`, `spawn`, `spawnPrefab`, `NNBComponent`, `NNBNode`, `NNBPrefab`
+`A_InsertSprite`, `A_Spawn`, `addAmmo`, `addWeapon`, `attach`, `breakpoint`, `clearText`, `createNode`, `createPrefab`, `currentMenu`, `define`, `destroyNode`, `detach`, `drawText`, `getActiveProjectile`, `getActor`, `getComponent`, `getComponents`, `getGamevar`, `getInput`, `getPlayer`, `getProjectile`, `getSector`, `getTileData`, `getUserdef`, `getWall`, `log`, `menuSelection`, `off`, `on`, `openMenu`, `player`, `registerCommand`, `requestPermission`, `run`, `sendMessage`, `session`, `setActiveProjectile`, `setActor`, `setComponentEnabled`, `setGamevar`, `setInput`, `setMenuBackground`, `setMenuRoute`, `setMenuSelection`, `setMenuText`, `setPlayer`, `setProjectile`, `setSector`, `setTileData`, `setUserdef`, `setWall`, `shoot`, `sound`, `spawn`, `spawnPrefab`, `NNBComponent`, `NNBNode`, `NNBPrefab`

@@ -139,7 +139,7 @@ Rules:
 
 - The module must finish loading immediately. Do not use `await` at the top level of the file. A module that does is skipped with a log message.
 - Use `import`, not `require`, for your own files. See [`require`](project-layout.md#require).
-- An error that a hook does not catch closes the game and shows the error.
+- An uncaught hook error disables the project’s script runtime for this level and writes the error to the log.
 
 ## Reloading during a playtest
 
@@ -187,7 +187,7 @@ Components of an exported project **ZIP** do not run unless the player allows sc
 ./nnbuild --allow-project-scripts --project "/path/to/Ashline Relay.zip"
 ```
 
-Without the option the level loads, but no component is attached. Only allow scripts from projects you trust.
+Without the option the level loads, but no component is attached. The opt-in enables sandboxed scripts only. See [Script permissions](permissions.md) for storage, permissions and downloaded archives.
 
 ## Example: Ashline Relay
 
@@ -414,4 +414,4 @@ The `kind` check matters. `component.index` is a sector number only when the scr
 
 - Components run on the computer that plays the level. They are not synchronized between players. See [Keeping the game in sync](server-scripts.md#keeping-the-game-in-sync).
 - The struct functions do not check indices. Use `component.index` only with the function that matches `component.kind`.
-- HUD text ids are shared with all other scripts. Pick ids that are unlikely to collide.
+- Components in one project share HUD text IDs. Other mods have their own IDs.

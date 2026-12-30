@@ -48,6 +48,7 @@
 
 - [Overview](modding/overview.md)
 - [Quick start](modding/quick-start.md)
+- [Script permissions](modding/permissions.md)
 - [Project layout](modding/project-layout.md)
 - [API reference](modding/api-reference.md)
 - [Events](modding/events.md)

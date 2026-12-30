@@ -6,6 +6,16 @@ not needed when the game runs.
 
 For restart-level engineering context, see `../../NNBUILD_HANDOFF.md`.
 
+## Script isolation
+
+Each entry gets a separate QuickJS runtime. `fs` paths are private by default.
+Use `data:` for private paths that must work with explicit host grants as well.
+`nnb.requestPermission(name)` checks the launch grants. Native launches can
+grant `fs-read`, `fs`, `network`, `chat` or `console` using `--js-allow`
+immediately after the trusted local entry. For administration use
+`--server-js admin/server.ts` on the host, outside `autojs` and shared packs.
+See [Script permissions](../../docs/src/modding/permissions.md).
+
 ## Create and run a project
 
 Use `--long-name` for a long option and `-short-name` for its short option.
@@ -99,9 +109,7 @@ subset: module imports, `on`, `off`, `log`, `breakpoint`, standard modules,
 with its own services: `session()`, `sendMessage`, `run`/`cvar.run`,
 `registerCommand` with its `reply`, `chatMessage`, `playerJoined` and
 `playerLeft`. Duke-only game-state APIs deliberately throw a JavaScript
-exception there rather than dereferencing Duke state. An uncaught script
-error is logged, displayed in a selectable/copyable in-game dialog, and closes
-the game rather than continuing with a broken mod.
+exception there. An uncaught error is logged and disables only that entry.
 
 ## Components and nodes
 
@@ -131,7 +139,8 @@ Supported lifecycle methods are `awake`, `start`, `onSpawn`, `fixedUpdate`,
 
 ## Built-in modules
 
-The API intentionally resembles Node where it is implemented:
+The file example uses private storage. The socket and fetch calls require a
+trusted entry with `--js-allow network`.
 
 ```ts
 import fs from 'fs';
@@ -191,8 +200,8 @@ mod:
 ```
 
 `nnbd.params` applies only to debug/devtools launches. Put it at the top of
-`index.ts` or `index.js`. The launcher parses quoted paths and the normal option
-spellings.
+`index.ts` or `index.js`. The launcher permits game, group, map, level and display options.
+The debug bridge attaches to the first unprivileged entry.
 
 `--devtools`/`-dt` opens the separate DevTools window; `--debug`/`-dbg`,
 `--devtools`/`-dt` imply `--skip-menu`/`-sm`. `--skip-menu`/`-sm` skips the

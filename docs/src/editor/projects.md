@@ -381,7 +381,10 @@ Scripts inside a project ZIP do not run unless the player allows them:
 ```
 
 Without the option, the project still starts, but its script components stay
-off. A project that is run from a folder does not need the option.
+off. A project that is run from a folder does not need the option. Components
+share a sandbox for the level and have private project storage. The ZIP opt-in
+does not confer permissions or activate scripts in the multiplayer cache.
+See [Script permissions](../modding/permissions.md).
 
 ## Stand-alone games
 

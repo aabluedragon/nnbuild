@@ -85,6 +85,7 @@ bool ProjectStandalone();
 bool ProjectAllowsAutoScripts();
 bool ValidateProjectGame();
 std::string const &LaunchProjectFolder();
+std::string const &LaunchProjectArchive();
 void ActivateProjectScripts(std::string const &folder, std::string const &map, MapSettings const &settings);
 void ActivateLaunchProjectScripts();
 

@@ -1,6 +1,6 @@
 # Server scripts
 
-A server script is a normal script mod that runs on the computer hosting a multiplayer game. It can run on a player's own machine when that player hosts, or on a dedicated server without a screen.
+A server script is a private administration entry on the computer hosting a multiplayer game. It can run on a player's own machine when that player hosts, or on a dedicated server without a screen.
 
 On a server a script can do things that make no sense elsewhere: answer `!commands` that players type into chat, make announcements, and change maps on a schedule.
 
@@ -13,22 +13,22 @@ built-in modules), not Duke's game-state functions. See
 
 ## Starting a server with a script
 
-Give the script on the command line, like any other script:
+Keep your entry and its dependencies in a private folder outside `autojs` and shared packs. Start it with `--server-js`.
 
 ```sh
-./nnbuild --headless --startnow --js ./server.ts -net /p23513 /n0:8
+./nnbuild --headless --startnow --server-js ./server.ts -net /p23513 /n0:8
 ```
 
 - `--headless` starts a dedicated server with no window, graphics or sound.
 - `--startnow` begins the match immediately and keeps the other slots open.
-- `--js ./server.ts` loads the script. A bare path (`./server.ts`) also works if it comes before `-net`.
+- `--server-js ./server.ts` grants server chat, private replies and command registration to that entry. A bare path or `--js` launches a gameplay mod without those privileges.
 - `-net /p23513 /n0:8` hosts on port 23513 in master/slave mode with 8 slots.
 
-A script in `autojs/<name>/` is loaded as well. See [Dedicated server](../multiplayer/dedicated-server.md) for the server options and [Project layout](project-layout.md#how-a-script-gets-loaded) for the ways to load scripts.
+An `autojs` mod runs separately, with its own sandbox. For a trusted map-voting script that needs to read a map list and issue console commands, use `--server-js admin/server.ts --js-allow fs-read,console`. Store private data with the `data:` prefix. See [Script permissions](permissions.md) and [Dedicated server](../multiplayer/dedicated-server.md).
 
 ## What is different on a headless server
 
-- The script runtime runs normally. The `frame` event, timers, `fs`, `dgram`, `net`, `fetch` and promises all work.
+- The script runtime runs normally. The `frame` event, timers, private storage and promises work. `dgram`, `net` and `fetch` require the `network` grant.
 - Nothing is drawn. `drawText` and the menu functions have no visible effect.
 - `sound` plays nothing.
 - `log` writes to the server's log.
@@ -74,7 +74,7 @@ Rules and limits:
 
 ### `registerCommand` only works on the server
 
-`registerCommand` throws an error when the computer is not hosting a multiplayer game in master/slave mode. An error that nothing catches closes the game. If your script may also be loaded in single-player, on a client, or in a peer-to-peer game, catch the error:
+`registerCommand` requires `--server-js` on a multiplayer host. A gameplay entry receives a permission error. Handle expected errors locally.
 
 ```ts
 import { registerCommand, log } from 'nnb';
@@ -143,7 +143,7 @@ See [Timers](modules.md#timers).
 
 ## Console commands from a script
 
-`run(command)` runs a line as if the server operator had typed it into the console. `cvar.run` is the same function.
+Give only trusted administration code `--js-allow console`. `run(command)` runs a line as if the server operator had typed it into the console. `cvar.run` is the same function.
 
 ```ts
 import { run } from 'nnb';
@@ -172,11 +172,11 @@ How each game is hosted and how a script changes the level there:
 
 | Game | A headless server | Change the level with `run(...)` | Notes |
 | --- | --- | --- | --- |
-| Duke Nukem 3D | `--headless --startnow --js server.ts -net /p23513 /n0:8` | `changelevel <episode> <level>`, `changelevel <level>` with shareware data, `map E1L3`, `nextmap` | everything on this page |
-| Shadow Warrior | `--game sw --headless --startnow -autonet <rules> --js server.ts -net /p23513 /n0:8` | `changelevel <level>`: level 1 to 28, 1 to 4 in the shareware episode, without an episode | the shareware episode allows 4 players: `/n0:4`. `session().episode` is always 1 and `level` is the level number. |
-| Blood | `--game blood --headless --startnow -server 8 -port 23513 -pname spectator -mp_spectating --js server.ts` | `changelevel <episode> <level>` | at most 8 players |
-| Redneck Rampage | `--game rr --headless --latejoin -port 23513 --volume 1 --level 1 --js server.ts` | `changelevel <episode> <level>`, `changelevel <level>` with the demo | the demo of 1997 holds only its first map, so it has no level to change to |
-| Exhumed (Powerslave) | `--game exhumed --headless --startnow --nplayers 2 --latejoin --js server.ts -net /p23513 /n0:8` | `changelevel <level>`, without an episode | the match and the script start once `--nplayers` players are there, so those first players are not greeted |
+| Duke Nukem 3D | `--headless --startnow --server-js server.ts --js-allow console -net /p23513 /n0:8` | `changelevel <episode> <level>`, `changelevel <level>` with shareware data, `map E1L3`, `nextmap` | everything on this page |
+| Shadow Warrior | `--game sw --headless --startnow -autonet <rules> --server-js server.ts --js-allow console -net /p23513 /n0:8` | `changelevel <level>`: level 1 to 28, 1 to 4 in the shareware episode, without an episode | the shareware episode allows 4 players: `/n0:4`. `session().episode` is always 1 and `level` is the level number. |
+| Blood | `--game blood --headless --startnow -server 8 -port 23513 -pname spectator -mp_spectating --server-js server.ts --js-allow console` | `changelevel <episode> <level>` | at most 8 players |
+| Redneck Rampage | `--game rr --headless --latejoin -port 23513 --volume 1 --level 1 --server-js server.ts --js-allow console` | `changelevel <episode> <level>`, `changelevel <level>` with the demo | the demo of 1997 holds only its first map, so it has no level to change to |
+| Exhumed (Powerslave) | `--game exhumed --headless --startnow --nplayers 2 --latejoin --server-js server.ts --js-allow console -net /p23513 /n0:8` | `changelevel <level>`, without an episode | the match and the script start once `--nplayers` players are there, so those first players are not greeted |
 
 In every game the level change runs on the host and reaches all players: the
 host tells every computer, and all of them start the level at the same moment
@@ -218,13 +218,13 @@ The `spawn` console command takes a tile number or a tile name from the game's C
 
 A script that changes the world is still possible in multiplayer if **every** computer loads the same script and the script makes the same changes at the same moment on all of them, for example from a CON event. That is a mod that all players install, not a server script.
 
-## Errors stop the server
+## Handling errors
 
-An error that your script does not catch closes the game. On a server that ends the match for everyone. Keep these habits:
+An uncaught error disables the affected script. The server keeps running. Check the log for the script name and error.
 
-- Wrap code that can fail in `try`/`catch`: file access, parsing player input, network replies.
+- Use `try`/`catch` for file access, parsing player input and network replies.
 - Put a `try`/`catch` inside every `async` function. See [Promises and errors](modules.md#promises-and-errors).
-- Treat `args` as untrusted text. Players can type anything.
+- Treat player names and `args` as untrusted text. Validate commands against a fixed list and never execute arbitrary player input.
 
 ## Restarts
 
@@ -234,13 +234,13 @@ When the server changes to a different content pack, the server program restarts
 
 ```ts
 // server.ts
-// ./nnbuild --headless --startnow --js ./server.ts -net /p23513 /n0:8
+// ./nnbuild --headless --startnow --server-js ./server.ts --js-allow console -net /p23513 /n0:8
 import { log, run, sendMessage, registerCommand, session } from 'nnb';
 import fs from 'fs';
 
 const MINUTE = 60_000;
 const ATOMIC_HEALTH = 100; // Duke Nukem 3D tile number
-const NOTES_FILE = 'server-notes.txt';
+const NOTES_FILE = 'data:server-notes.txt';
 
 function playerName(index: number): string {
   const found = session().players.find((p) => p.index === index);

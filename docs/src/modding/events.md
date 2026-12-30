@@ -14,7 +14,7 @@ on('actorSpawned', (e) => {
 });
 ```
 
-`on(name, handler)` adds a handler. `off(name)` removes all handlers of that event. Both are described in the [API reference](api-reference.md#events).
+`on(name, handler)` adds a handler. `off(name)` removes that entry’s handlers for the event. Both are described in the [API reference](api-reference.md#events).
 
 All events on this page except `start`, `frame`, `shutdown`, `chatMessage`, `playerJoined` and `playerLeft` exist only in the **Duke runtime** games. Shadow Warrior, Blood, Redneck Rampage and Exhumed fire those six; their `chatMessage` fires only for a server message that arrives on a player's computer.
 
@@ -22,7 +22,7 @@ All events on this page except `start`, `frame`, `shutdown`, `chatMessage`, `pla
 
 - Handlers run on the game's main thread. While a handler runs, the game waits. Keep handlers short, especially `frame` handlers.
 - Handlers of one event run in the order they were registered.
-- If a handler throws an error that it does not catch, the game shows the error and closes. See [how errors are reported](debugging-vscode.md#how-errors-are-reported).
+- If a handler throws an error that it does not catch, the game logs the error and disables that entry. See [how errors are reported](debugging-vscode.md#how-errors-are-reported).
 - Events that fire before your script has been loaded are not repeated later. Scripts are loaded a moment after the game starts. See [Events you can miss](#events-you-can-miss).
 
 ## Lifecycle events

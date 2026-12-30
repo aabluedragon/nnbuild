@@ -8,7 +8,7 @@
 #   game: duke | ionfury | sw | blood | rr | exhumed
 #
 # What happens (as build247's vienna/scripts/test/run-local.sh for Duke):
-#   1. A host starts like the Vienna server: --headless --startnow --js server.ts.
+#   1. A host starts like the Vienna server: --headless --startnow --server-js server.ts --js-allow fs-read,console.
 #   2. ALICE joins alone and types !help, !about, !levels and !map 3: the
 #      level changes at once.
 #   3. BOB joins (ALICE is greeted first, then BOB), asks for !map 2: a vote,
@@ -112,7 +112,7 @@ headless="env -u DISPLAY -u WAYLAND_DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVE
 # The host: as on the Vienna server.
 mkfifo "$W/host/in"; ( timeout 120 tail -f /dev/null > "$W/host/in" & )
 ( cd "$W/host" && HOME="$W/host/home" $headless timeout 115 "$B" -usecwd $gameopt \
-    --headless --startnow $hostopt ${HOSTOPT:-} --js "$S" $(hostnet) < "$W/host/in" > out.txt 2>&1 & )
+    --headless --startnow $hostopt ${HOSTOPT:-} --server-js "$S" --js-allow fs-read,console $(hostnet) < "$W/host/in" > out.txt 2>&1 & )
 sleep 4
 
 player() {   # folder, name, keys, seconds
