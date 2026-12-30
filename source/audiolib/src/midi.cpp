@@ -51,6 +51,15 @@ int MIDI_GetDevice()
 
 static const int _MIDI_CommandLengths[NUM_MIDI_CHANNELS] = { 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 1, 1, 2, 0 };
 
+// Some legacy files (including BEB's Cosmic Duel) use these eight-bit
+// controller values as markers. Consume their normal two data bytes and
+// timing, but keep them out of EMIDI card selection and the MIDI driver.
+static bool MIDI_IsLegacyControlMarker(uint8_t controller, uint8_t value)
+{
+    return (value == 0x80 && (controller == 109 || controller == EMIDI_EXCLUDE_TRACK))
+        || (value == 0xff && controller == EMIDI_INCLUDE_TRACK);
+}
+
 static track * _MIDI_TrackPtr;
 static int _MIDI_TrackMemSize;
 static int _MIDI_NumTracks;
@@ -250,6 +259,9 @@ static void _MIDI_MetaEvent(track *Track)
 
 static int _MIDI_InterpretControllerInfo(track *Track, int TimeSet, int channel, int c1, int c2)
 {
+    if (MIDI_IsLegacyControlMarker(c1, c2))
+        return TimeSet;
+
     track *trackptr;
     int tracknum;
     int loopcount;
@@ -778,6 +790,11 @@ bool MIDI_ValidateSong(char const *song, int size)
                 ++length;
             if (length > limit-p)
                 return false;
+            if (command == MIDI_CONTROL_CHANGE && MIDI_IsLegacyControlMarker(p[0], p[1]))
+            {
+                p += length;
+                continue;
+            }
             while (length--)
                 if (*p++ & 128) return false;
         }
@@ -1128,7 +1145,7 @@ static void _MIDI_InitEMIDI(void)
             int const command = GET_MIDI_COMMAND(event);
             int length = _MIDI_CommandLengths[command];
 
-            if (command == MIDI_CONTROL_CHANGE)
+            if (command == MIDI_CONTROL_CHANGE && !MIDI_IsLegacyControlMarker(Track->pos[0], Track->pos[1]))
             {
                 if (*Track->pos == MIDI_MONO_MODE_ON)
                     length++;

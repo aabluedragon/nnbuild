@@ -2073,6 +2073,20 @@ void G_DrawTXDigiNumZ(int starttile, int x,int y,int n,int s,int pal,int cs,int 
 #define COLOR_WHITE 31
 #define LOW_FPS 30
 
+// numplayers includes bots and the empty places on a listen server. Only a
+// live remote connection supplies packets for the FPS display's lag meter.
+static bool G_HasNetworkPeer()
+{
+    if (numplayers < 2 || nnbots::local || g_networkBroadcastMode == NETMODE_OFFLINE)
+        return false;
+
+    for (int i = 0; i < numplayers; ++i)
+        if (i != myconnectindex && mmulti_slotconnected(i) && !mmulti_slotgone(i))
+            return true;
+
+    return false;
+}
+
 static void G_PrintFPS(void)
 {
     static int32_t frameCount;
@@ -2096,12 +2110,11 @@ static void G_PrintFPS(void)
             printext256(windowxy2.x-(chars<<(3-x)),windowxy1.y+1,
                         (lastFPS < LOW_FPS) ? COLOR_RED : COLOR_WHITE,-1,tempbuf,x);
 
-            // lag meter
-            if (numplayers > 1 && (totalclock - lastpackettime) > 1)
-            {
-                for (frameDelay = ((int32_t)totalclock - lastpackettime); frameDelay > 0 && frameDelay<(xdim>>2); frameDelay--)
-                    printext256(4L*frameDelay,0,COLOR_WHITE,-1,".",0);
-            }
+            // Leave room for the rest of the HUD even on a stalled connection.
+            int const quietTicks = (int32_t)totalclock - lastpackettime;
+            if (quietTicks > 1 && G_HasNetworkPeer())
+                for (int dot = min(quietTicks, xdim / 16); dot > 0; --dot)
+                    printext256(4 * dot, 0, COLOR_WHITE, -1, ".", 0);
         }
 
         if (cumulativeFrameDelay >= 1000.0)

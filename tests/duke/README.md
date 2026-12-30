@@ -121,3 +121,21 @@ bits look like an opening brace. The compiler must keep the branch and
 locate the following HUD event correctly. This reproduces both Duke64
 problems without requiring the mod. Use `NNB_BIN` to select the client and
 `--host /path/to/nnbuild` to check against a compatible older server.
+
+## Local multiplayer and map music
+
+```sh
+NNB_DUKE=/path/to/shareware python3 tests/duke/local-match.py
+NNB_DUKE_FULL=/path/to/atomic python3 tests/duke/local-match.py --atomic --meter
+```
+
+The test starts fresh bot matches on a generated map. Its silent MIDI
+companions exercise ordinary controllers, Cosmic Duel's legacy markers,
+running status and malformed tracks. No mod files are needed.
+
+Use `--meter` with either edition to check the rendered FPS display.
+It requires Xvfb, xauth, xdotool and Python Xlib. The test checks for
+zero lag dots with only bots, briefly suspends a local dedicated server
+to check the meter's upper bound, then verifies recovery. The server and
+client use UDP ports 39438 and 39439 by default. Use `--port` to change
+the first port.

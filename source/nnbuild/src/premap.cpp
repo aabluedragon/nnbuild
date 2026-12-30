@@ -2147,6 +2147,7 @@ void P_SpawnLateJoiner(int snum)
 void G_ResetTimers(void)
 {
     totalclock = cloudtotalclock = ototalclock = lockclock = 0;
+    lastpackettime = 0;
     ready2send = 1;
     g_levelTextTime = 85;
     g_moveThingsCount = 0;
