@@ -30,8 +30,16 @@ if ! command -v arm-linux-gnueabihf-g++ >/dev/null 2>&1; then
             echo "deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports $suite main universe"
         done > /etc/apt/sources.list.d/armhf.list
     fi
-    apt-get update
-    apt-get install -y --no-install-recommends \
+    if [ -n "${NNB_UBUNTU_SNAPSHOT:-}" ]; then
+        # A snapshot can return 503 for just one architecture's index.
+        # Retry its stable dated paths as well as by-hash URLs. Both
+        # are checked against the same signed Release files by apt.
+        apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update ||
+            apt-get -o Acquire::Retries=5 -o APT::Update::Error-Mode=any -o Acquire::By-Hash=false update
+    else
+        apt-get update
+    fi
+    apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         make git ca-certificates pkg-config g++-arm-linux-gnueabihf qemu-user \
         libsdl2-dev:armhf libflac-dev:armhf libogg-dev:armhf libvpx-dev:armhf \
         libcurl4-openssl-dev:armhf libgl1-mesa-dev:armhf libglu1-mesa-dev:armhf libasound2-dev:armhf
