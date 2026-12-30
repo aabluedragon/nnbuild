@@ -2208,7 +2208,7 @@ static char const * const *gs_demoArgs(int argc, char const * const *argv, int *
 {
     std::string path;
     std::vector<std::string> args;
-    bool haveGame = false, net = false, multiplayer = false, serverView = false;
+    bool haveGame = false, net = false, multiplayer = false, serverClient = false;
     for (int i = 0; i < argc; ++i)
     {
         char const *inlineValue = NULL;
@@ -2221,9 +2221,9 @@ static char const * const *gs_demoArgs(int argc, char const * const *argv, int *
             net = true;                // (what follows it is the network code's)
         if (gs_option(argv[i], "--update", "-update", NULL, NULL))
             continue;                  // (has been done: gs_updateArgs)
-        if (gs_option(argv[i], "--server-view", nullptr, nullptr, nullptr))
+        if (gs_option(argv[i], "--server-client", "--server-view", nullptr, nullptr))
         {
-            serverView = true;
+            serverClient = true;
             continue;
         }
         multiplayer |= gs_option(argv[i], "--connect", "-connect", nullptr, &inlineValue) ||
@@ -2236,9 +2236,12 @@ static char const * const *gs_demoArgs(int argc, char const * const *argv, int *
         haveGame |= gs_gameOption(argv[i], &inlineValue) != 0;
         args.push_back(argv[i]);
     }
+    if (serverClient && (net || multiplayer))
+        g_nnbServerClient = NNB_LocalClient::Player;
     if (NNB_SpectatorPending())
     {
-        g_nnbServerViewer = serverView;
+        if (serverClient)
+            g_nnbServerClient = NNB_LocalClient::Spectator;
         if (net || multiplayer || !path.empty())
         {
             LOG_F(ERROR, "Use --spectator host:port on its own, without a player connection or demo.");
@@ -2430,15 +2433,16 @@ const char *G_DemoAsk(const char *name)
 }
 
 #ifndef __EMSCRIPTEN__
-// A local spectator is an ordinary read-only network peer. Keep the host
-// running in its terminal while the other process owns video and input.
-static intptr_t gs_viewerProcess = -1;
+// The server keeps its console. The separate client owns video and input
+// and joins over the normal player or spectator protocol.
+static intptr_t gs_clientProcess = -1;
+static NNB_LocalClient gs_clientRole;
 
-static void gs_pollViewer()
+static void gs_pollLocalClient()
 {
     bool failed;
 #ifdef _WIN32
-    HANDLE const child = reinterpret_cast<HANDLE>(gs_viewerProcess);
+    HANDLE const child = reinterpret_cast<HANDLE>(gs_clientProcess);
     if (WaitForSingleObject(child, 0) == WAIT_TIMEOUT)
         return;
     DWORD code;
@@ -2446,28 +2450,32 @@ static void gs_pollViewer()
     CloseHandle(child);
 #else
     int status;
-    pid_t const done = waitpid(gs_viewerProcess, &status, WNOHANG);
+    pid_t const done = waitpid(gs_clientProcess, &status, WNOHANG);
     if (!done || (done < 0 && errno == EINTR))
         return;
     failed = done < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0;
 #endif
-    gs_viewerProcess = -1;
-    g_nnbPollViewer = nullptr;
+    gs_clientProcess = -1;
+    g_nnbPollLocalClient = nullptr;
+    char const *kind = gs_clientRole == NNB_LocalClient::Player ? "Player" : "Spectator";
     if (failed)
-        LOG_F(WARNING, "Spectator exited with an error. Check nnbuild-spectator.log.");
+        LOG_F(WARNING, "%s exited with an error. Check %s.", kind, NNB_LocalClientLog(gs_clientRole));
     else
-        LOG_F(INFO, "Spectator window closed. The server is still running.");
+        LOG_F(INFO, "%s window closed. The server is still running.", kind);
 }
 
-static const char *gs_openViewer(int port)
+static const char *gs_openLocalClient(int port, NNB_LocalClient role)
 {
-    if (g_nnbPollViewer)
-        gs_pollViewer();
-    if (gs_viewerProcess != -1)
-        return "a spectator window is already open";
+    if (g_nnbPollLocalClient)
+        gs_pollLocalClient();
+    if (gs_clientProcess != -1)
+        return gs_clientRole == NNB_LocalClient::Player ? "a player window is already open"
+                                                       : "a spectator window is already open";
+    bool const play = role == NNB_LocalClient::Player;
 #ifdef __linux__
     if (!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY") && !getenv("SDL_VIDEODRIVER"))
-        return "no display is available here. Run nnbuild --spectator host:port on a desktop";
+        return play ? "no display is available here. Join from a desktop using the multiplayer menu"
+                    : "no display is available here. Run nnbuild --spectator host:port on a desktop";
 #endif
 
     char const *const exe = Net_ProcessExecutable();
@@ -2475,7 +2483,7 @@ static const char *gs_openViewer(int port)
         return "cannot locate the NNBuild executable";
     std::string const address = "127.0.0.1:" + std::to_string(port);
     std::vector<std::string> args = {exe, "--game", G_DemoGameId(), "--window", "-noinstancechecking",
-                                     "--server-view", "--spectator", address};
+                                     "--server-client"};
     // Pass only game content and its search paths. In particular do not
     // replay --cmd, the server script, credentials, or the host's network flags.
     char const *const pack = Net_ServerPackOverride();
@@ -2509,18 +2517,32 @@ static const char *gs_openViewer(int port)
         if (*pack)
             args.insert(args.end(), {"-g", pack});
     }
+    if (!play)
+        args.insert(args.end(), {"--spectator", address});
+    else
+    {
+        // The three network backends have different join syntax. Everything
+        // following -net belongs to mmulti, so append the connection last.
+        args.insert(args.end(), {"--skip-menu", "--skip-cinema"});
+        if (g_activeGame == GS_GAME_BLOOD)
+            args.insert(args.end(), {"-quick", "-client", "127.0.0.1", "-port", std::to_string(port)});
+        else if (g_activeGame == GS_GAME_RR)
+            args.insert(args.end(), {"-connect", address});
+        else
+            args.insert(args.end(), {"-net", "/p" + std::to_string(NNB_JOIN_PORT), "/n0", address});
+    }
     std::vector<char const *> out;
     for (auto const &arg : args)
         out.push_back(arg.c_str());
     out.push_back(nullptr);
 #ifdef _WIN32
-    gs_viewerProcess = Net_StartContentProcess(out.data(), gs_startDir.c_str(), false);
+    gs_clientProcess = Net_StartContentProcess(out.data(), gs_startDir.c_str(), false);
 #else
     // No inherited console, pipes or listening sockets. Closing the window
     // must not signal the server or keep its UDP port occupied at shutdown.
     long const limit = sysconf(_SC_OPEN_MAX);
-    gs_viewerProcess = fork();
-    if (!gs_viewerProcess)
+    gs_clientProcess = fork();
+    if (!gs_clientProcess)
     {
         int const fd = open("/dev/null", O_RDWR);
         if (fd < 0 || setsid() < 0 || chdir(gs_startDir.c_str()) != 0)
@@ -2537,10 +2559,11 @@ static const char *gs_openViewer(int port)
         _exit(127);
     }
 #endif
-    if (gs_viewerProcess == -1)
+    if (gs_clientProcess == -1)
         return "could not start a separate NNBuild process";
-    g_nnbPollViewer = gs_pollViewer;
-    LOG_F(INFO, "Opening spectator window for %s on %s.", gs_gameName(g_activeGame), address.c_str());
+    gs_clientRole = role;
+    g_nnbPollLocalClient = gs_pollLocalClient;
+    LOG_F(INFO, "Opening %s window for %s on %s.", play ? "player" : "spectator", gs_gameName(g_activeGame), address.c_str());
     return nullptr;
 }
 #endif
@@ -2720,7 +2743,7 @@ int app_main(int32_t argc, char const * const * argv)
     Net_StoreProcessArgs(argc, argv);
 #ifndef __EMSCRIPTEN__
     if (g_forceHeadless)
-        g_nnbOpenViewer = gs_openViewer;
+        g_nnbOpenLocalClient = gs_openLocalClient;
 #endif
 
     // Skin tools work without a game install, profile, or graphics context.

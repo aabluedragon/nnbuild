@@ -4,6 +4,7 @@
 #include "build.h"
 #include "player.h"
 #include "sync.h"
+#include "../../glue/nnbdefaults.h"
 
 #ifdef OLDNET_CPP_
 #define OLDNET_EXTERN
@@ -206,7 +207,7 @@ extern int32_t g_netHostPort;
 // The UDP port a player's game uses after joining from the menu: distinct from
 // the usual host port, so a host and a player can share one machine. The JOIN
 // GAME screen asks the server from this same port before the match starts.
-#define NET_JOIN_PORT 23530
+#define NET_JOIN_PORT NNB_JOIN_PORT
 uint16_t Net_ConnectedMask(void);
 void Net_ApplyConnectedMask(uint16_t mask);
 void Net_RebuildConnectList(void);

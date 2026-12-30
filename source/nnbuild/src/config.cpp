@@ -1093,7 +1093,7 @@ void CONFIG_WriteSettings(void) // save binds and aliases to <cfgname>_settings.
 
 void CONFIG_WriteSetup(uint32_t flags)
 {
-    if (g_nnbServerViewer)
+    if (g_nnbServerClient != NNB_LocalClient::Inactive)
         return;
     int32_t dummy;
     char tempbuf[1024];

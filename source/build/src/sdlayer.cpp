@@ -50,6 +50,7 @@
 
 #include "vfs.h"
 #include "nnbimport.h"
+#include "nnbspectator.h"
 #include "communityapi.h"
 #ifdef NNBJS
 # include "nnbjs.h"
@@ -1064,6 +1065,9 @@ int32_t initsystem(void)
         return -1;
 
     int32_t err = 0;
+#ifndef SDL_HINT_VIDEODRIVER
+    char *savedVideoDriver = nullptr;
+#endif
 
     if (g_forceHeadless)
     {
@@ -1073,10 +1077,12 @@ int32_t initsystem(void)
         // software path since the dummy driver has no OpenGL, and skip all
         // drawing in the game loop. The net effect is a terminal-only server.
         LOG_F(INFO, "Headless mode: no window or graphics (dedicated console server).");
-        // Do not export the dummy driver to the spectator process.
+        // A player or spectator launched from the console needs real video.
 #ifdef SDL_HINT_VIDEODRIVER
         SDL_SetHintWithPriority(SDL_HINT_VIDEODRIVER, "dummy", SDL_HINT_OVERRIDE);
 #else
+        if (char const *driver = SDL_getenv("SDL_VIDEODRIVER"))
+            savedVideoDriver = Xstrdup(driver);
         SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
 #endif
         if (SDL_WasInit(SDL_INIT_VIDEO) == SDL_INIT_VIDEO)   // with another driver, by something before this
@@ -1088,6 +1094,25 @@ int32_t initsystem(void)
 
     if (SDL_WasInit(SDL_INIT_VIDEO) != SDL_INIT_VIDEO)
         err = SDL_InitSubSystem(SDL_INIT_VIDEO);
+
+#ifndef SDL_HINT_VIDEODRIVER
+    // Older SDL releases select a driver through the process environment.
+    // Restore it once the server's own video subsystem has started.
+    if (g_forceHeadless)
+    {
+        if (savedVideoDriver)
+        {
+            SDL_setenv("SDL_VIDEODRIVER", savedVideoDriver, 1);
+            Xfree(savedVideoDriver);
+        }
+        else
+# ifdef _WIN32
+            SetEnvironmentVariableA("SDL_VIDEODRIVER", nullptr);
+# else
+            unsetenv("SDL_VIDEODRIVER");
+# endif
+    }
+#endif
 
     if (err)
     {
@@ -3288,6 +3313,13 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
             break;
 
         case SDL_QUIT:
+            // Some games treat the window close button as Escape. A local
+            // player should leave the match and release the slot instead.
+            if (g_nnbServerClient == NNB_LocalClient::Player && sdl_window)
+            {
+                OSD_Dispatch("quit");
+                return 0;
+            }
             quitevent = 1;
             return -1;
     }

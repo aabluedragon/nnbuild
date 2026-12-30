@@ -19,7 +19,9 @@ From a folder containing Duke Nukem 3D game data, run
 nnbuild --dedicated
 ```
 
-The server starts on the default map and accepts commands even when empty.
+The server starts on E1L1 (Hollywood Holocaust) and accepts commands even
+when empty. If you specify a starting level, map or map-cycle entry, it
+uses your choice.
 Once you see `Server console ready`, type `levels` to see the installed
 levels and their names. Type `map E1L2` and press Enter to start Red Light
 District. The first player will join that map. You can also use
@@ -121,11 +123,32 @@ messages, so keep secrets out of chat.
 A command line can be up to 4096 bytes long. The commands are described
 in [Administering a server](server-admin.md).
 
+### Play on your own server
+
+Type `play` in the dedicated terminal to join as a player. You can be the
+first player. For example, after starting a Duke server, type these commands
+one at a time.
+
+```text
+levels
+map E1L2
+play
+```
+
+NNBuild opens a separate game window and connects to the server's own port
+with the same game and mods. You take a normal player slot. You can still
+type commands in the terminal while playing. Close the game window to leave
+the match and keep the server running. The player log is `nnbuild-player.log`.
+
+Both `play` and `spectate` work in all games. They need a desktop on the
+server computer. Close the local window before switching roles. If you run
+the server over SSH, use the multiplayer menu on your own computer to join.
+
 ### Watch the match from the server
 
 Type `spectate` with no arguments in the dedicated terminal. NNBuild starts
 a separate window on this computer and connects to the server's own port
-as a spectator. This works in all games. The terminal stays interactive.
+as a spectator. The terminal stays interactive.
 Use the arrow keys to change players and Esc to close the viewer. You can
 also close its window and run `spectate` again. The server keeps running.
 The viewer writes its own `nnbuild-spectator.log`.

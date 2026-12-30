@@ -789,11 +789,19 @@ bool Net_ApplyServerLaunchLevel(void)
         ud.m_level_number = ud.level_number = level;
         ud.warp_on = 1;
     }
-    // A dedicated host can wait for its slots without --startnow. Once
-    // they're filled nobody can start the match from the title menu.
-    if ((g_netStartNow || (g_netServerConsole && networkmode >= 0 && !ud.warp_on)) &&
-        myconnectindex == connecthead)
-        ud.warp_on = 1;
+    if (myconnectindex == connecthead)
+    {
+        // A dedicated host has no title menu. Start at E1L1 unless an
+        // episode, level, map, cycle entry or saved game chose the start.
+        if (g_netServerConsole && networkmode >= 0 && !ud.warp_on && !target && !boardfilename[0])
+        {
+            ud.m_volume_number = ud.volume_number = 0;
+            ud.m_level_number = ud.level_number = 0;
+            ud.warp_on = 1;
+        }
+        else if (g_netStartNow)
+            ud.warp_on = 1;
+    }
     return true;
 }
 

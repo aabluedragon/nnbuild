@@ -729,18 +729,19 @@ void NNB_DemoTestCommands(void)
 
 static int files_cmdSpectate(osdcmdptr_t parm)
 {
-    if (parm->numparms != (g_forceHeadless ? 0 : 1))
+    if (parm->numparms != 1)
         return OSDCMD_SHOWHELP;
-    if (const char *why = g_forceHeadless ? NNB_SpectatorOpenLocal() : NNB_SpectatorRequest(parm->parms[0]))
+    if (const char *why = NNB_SpectatorRequest(parm->parms[0]))
         OSD_Printf("Cannot spectate: %s.\n", why);
     return OSDCMD_OK;
 }
 
 void NNB_DemoCommands(void)
 {
-    OSD_RegisterFunction("spectate", g_forceHeadless
-        ? "spectate: open this server in a separate spectator window"
-        : "spectate <host:port>: watch a match without joining as a player", files_cmdSpectate);
+    if (g_forceHeadless)
+        NNB_RegisterLocalClientCommands();
+    else
+        OSD_RegisterFunction("spectate", "spectate <host:port>: watch a match without joining as a player", files_cmdSpectate);
     OSD_RegisterFunction("record", "record [file]: records every match from now on as a demo (.dmo)", files_cmdRecord);
     OSD_RegisterFunction("stoprecord", "stoprecord: ends the recording", files_cmdStopRecord);
     OSD_RegisterFunction("demos", "demos: lists the demos in the game's folder", files_cmdDemos);

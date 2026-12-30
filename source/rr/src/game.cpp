@@ -420,7 +420,7 @@ void G_GameExit(const char *msg)
 
     RR_DemoStop();
 
-    if (!g_quickExit && !g_forceHeadless)
+    if (!g_quickExit && !g_forceHeadless && g_nnbServerClient != NNB_LocalClient::Player)
     {
         if (g_mostConcurrentPlayers > 1 && g_player[myconnectindex].ps->gm&MODE_GAME && GTFLAGS(GAMETYPE_SCORESHEET) && *msg == ' ')
         {

@@ -5,6 +5,7 @@
 #include "baselayer.h"
 #include "log.h"
 #include "mmulti.h"
+#include "osd.h"
 #include "timer.h"
 #include "enet.h"
 #include "enet_budget.h"
@@ -75,22 +76,45 @@ static bool deliver(Viewer &v, const void *bytes, size_t count)
 }
 }
 
-const char *(*g_nnbOpenViewer)(int port);
-void (*g_nnbPollViewer)();
-bool g_nnbServerViewer;
+const char *(*g_nnbOpenLocalClient)(int port, NNB_LocalClient role);
+void (*g_nnbPollLocalClient)();
+NNB_LocalClient g_nnbServerClient;
+
+const char *NNB_LocalClientLog(NNB_LocalClient role, const char *fallback)
+{
+    if (role == NNB_LocalClient::Player)
+        return "nnbuild-player.log";
+    if (role == NNB_LocalClient::Spectator)
+        return "nnbuild-spectator.log";
+    return fallback;
+}
 
 void NNB_SpectatorListen(ENetHost const *host)
 {
     serverPort = host->address.port;
 }
 
-const char *NNB_SpectatorOpenLocal()
+static int openLocalClient(osdcmdptr_t cmd)
 {
-    if (!g_forceHeadless || !g_nnbOpenViewer)
-        return "use this command on a native dedicated server";
-    if (!serverPort)
-        return "the server is not listening yet";
-    return g_nnbOpenViewer(serverPort);
+    if (cmd->numparms)
+        return OSDCMD_SHOWHELP;
+    auto const role = !Bstrcasecmp(cmd->name, "play") ? NNB_LocalClient::Player : NNB_LocalClient::Spectator;
+    const char *why = nullptr;
+    if (!g_forceHeadless || !g_nnbOpenLocalClient)
+        why = "use this command on a native dedicated server";
+    else if (!serverPort)
+        why = "the server is not listening yet";
+    else
+        why = g_nnbOpenLocalClient(serverPort, role);
+    if (why)
+        OSD_Printf("Cannot %s: %s.\n", cmd->name, why);
+    return OSDCMD_OK;
+}
+
+void NNB_RegisterLocalClientCommands()
+{
+    OSD_RegisterFunction("play", "play: join this server as a player in a separate window", openLocalClient);
+    OSD_RegisterFunction("spectate", "spectate: open this server in a separate spectator window", openLocalClient);
 }
 
 void NNB_SpectatorReset()

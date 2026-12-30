@@ -860,7 +860,7 @@ static void CONFIG_WriteCvars()
 
 void CONFIG_WriteSetup(void)
 {
-    if (g_nnbServerViewer)
+    if (g_nnbServerClient != NNB_LocalClient::Inactive)
         return;
     int32_t dummy;
     char buf[80];

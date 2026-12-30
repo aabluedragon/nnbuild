@@ -69,9 +69,18 @@ Multiplayer menu uses.
 | [`cl_joysmoothing`](#cl_joysmoothing) | Each player | Smooth the controller. |
 | [`cl_swapjoysticks`](#cl_swapjoysticks) | Each player | Swap the two controller sticks. |
 | [`wt_commentary`](#wt_commentary) | Each player | World Tour developer commentary. |
+| [`play`](#play-on-your-own-server) | Dedicated hosts in every game | Join your own server as a player. |
 | [`spectate`](#watch-a-server) | Anyone, in every game | Follow an active player on a live server. |
 | [`record`, `stoprecord`](#demos) | Anyone, in every game | Record the matches as demos. |
 | [`demos`, `playdemo`](#demos) | Anyone, in every game | List the demos, and watch one. |
+
+## Play on your own server
+
+Type `play` without an address in a dedicated server's terminal. It opens
+a separate window on the same computer and joins as a regular player.
+Closing the window frees your slot and leaves the server running.
+[Play on your own server](../multiplayer/dedicated-server.md#play-on-your-own-server)
+explains how to choose a level before joining.
 
 ## Watch a server
 

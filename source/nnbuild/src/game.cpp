@@ -2487,10 +2487,13 @@ void G_GameExit(const char *t)
 
     G_CloseDemoWrite();
 
+    // The local client must release its slot without waiting at the
+    // scoreboard or an extra screen for another key press.
+    bool const localPlayer = g_nnbServerClient == NNB_LocalClient::Player;
     if (numplayers > 1)
-        Net_Disconnect((*t == ' '));
+        Net_Disconnect(*t == ' ' && !localPlayer);
 
-    if (!quickExit && !g_forceHeadless)
+    if (!quickExit && !g_forceHeadless && !localPlayer)
     {
         if (*t != 0 && *(t+1) != 'V' && *(t+1) != 'Y')
             G_DisplayExtraScreens();
@@ -10787,7 +10790,7 @@ int Duke_app_main(int32_t argc, char const* const* argv)
     NNBJS_CaptureLaunchDir();
 
     bool const contentProbe = G_CheckCmdSwitch(argc, argv, "--content-probe");
-    engineSetLogFile(contentProbe ? "content-probe.log" : g_nnbServerViewer ? "nnbuild-spectator.log" : APPBASENAME ".log", LOG_GAME_MAX,
+    engineSetLogFile(contentProbe ? "content-probe.log" : NNB_LocalClientLog(g_nnbServerClient, APPBASENAME ".log"), LOG_GAME_MAX,
                      G_CheckCmdSwitch(argc, argv, "--server-resume") ||
                      G_CheckCmdSwitch(argc, argv, "--content-rejoin") ? loguru::Append : loguru::Truncate);
     engineSetLogVerbosityCallback(dukeVerbosityCallback);

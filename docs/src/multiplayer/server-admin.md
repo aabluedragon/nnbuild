@@ -534,6 +534,8 @@ the server changes to, becomes a demo of its own. See
 | Command | Purpose |
 | --- | --- |
 | `listplayers` | Show slots, names and addresses |
+| [`play`](dedicated-server.md#play-on-your-own-server) | Open a player window on the dedicated server computer |
+| [`spectate`](dedicated-server.md#watch-the-match-from-the-server) | Watch the match without taking a player slot |
 | `say <message>` | Send a server announcement to everyone |
 | `tell <slot or name> <message>`, `sayto` | Message one player from the dedicated console |
 | `kick <name or slot>` | Remove a player |

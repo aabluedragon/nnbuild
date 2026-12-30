@@ -934,8 +934,7 @@ void OSD_SetLogFile(const char *fn)
     if (!fn)
         return;
 
-    if (g_nnbServerViewer)
-        fn = "nnbuild-spectator.log";
+    fn = NNB_LocalClientLog(g_nnbServerClient, fn);
     loguru::add_file(fn, loguru::Truncate, loguru::Verbosity_INFO);
 
     if (!osd)
@@ -2124,8 +2123,8 @@ static int OSD_WaitingForMatch(osdcmdptr_t cmd)
 
 void OSD_PollStdin(bool waitingForPlayers)
 {
-    if (g_nnbPollViewer)
-        g_nnbPollViewer();
+    if (g_nnbPollLocalClient)
+        g_nnbPollLocalClient();
 #if !defined __EMSCRIPTEN__ && !defined GEKKO
     static bool listening, waiting;
     bool const showHints = !listening || (waiting && !waitingForPlayers);
@@ -2137,19 +2136,21 @@ void OSD_PollStdin(bool waitingForPlayers)
         {
             // Some games don't install their player commands until after
             // the initial handshake. Registration then replaces these hints.
-            for (char const *name : { "listplayers", "say", "tell", "sayto", "spectate" })
+            if (!osd || !osd_findexactsymbol("play"))
+                NNB_RegisterLocalClientCommands();
+            for (char const *name : { "listplayers", "say", "tell", "sayto" })
                 if (!osd || !osd_findexactsymbol(name))
                     OSD_RegisterFunction(name, "Available when the match starts.", OSD_WaitingForMatch);
-            LOG_F(INFO, "Server console ready. Waiting for players. Type quit to stop the server.");
+            LOG_F(INFO, "Server console ready. Waiting for players. Type play to join or quit to stop the server.");
         }
         else
-            LOG_F(INFO, "Server console ready. Try listplayers, say, tell, spectate or quit.");
+            LOG_F(INFO, "Server console ready. Try play, spectate, listplayers, say, tell or quit.");
         waiting = waitingForPlayers;
         listening = true;
     }
     if (waiting && !waitingForPlayers)
     {
-        LOG_F(INFO, "Match started. Try listplayers, say, tell, spectate or quit.");
+        LOG_F(INFO, "Match started. Try play, spectate, listplayers, say, tell or quit.");
         waiting = false;
     }
     if (showHints && osd)

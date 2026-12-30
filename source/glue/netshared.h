@@ -85,10 +85,6 @@ struct nnb_msjoin_t
     char    chosen[128];
 };
 
-// The UDP port a player's game uses after joining from a server list; the list
-// screen asks the server from the same port first. Matches Duke's NET_JOIN_PORT.
-#define NNB_JOIN_PORT 23530
-
 // FNV-1a over the file bytes; must match Duke's masterserver/file-transfer CRC.
 static inline uint32_t NNB_FileCrc(const char *data, int len)
 {

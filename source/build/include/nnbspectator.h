@@ -30,12 +30,15 @@ void NNB_SpectatorInputs(nnb_spec_bytes const &inputs, uint32_t check);
 // Start in the same game, using the player's own local files.
 const char *NNB_SpectatorRequest(const char *endpoint, bool fromStartup = false);
 bool NNB_SpectatorPending();
-// The desktop launcher owns the viewer process. The transport supplies the
-// actual bound port, irrespective of how a particular game parsed its flags.
-extern const char *(*g_nnbOpenViewer)(int port);
-extern void (*g_nnbPollViewer)();
-extern bool g_nnbServerViewer;  // read-only viewer launched by a dedicated server
-const char *NNB_SpectatorOpenLocal();
+// A dedicated server can open a separate desktop client on its bound port.
+// The child reads the user's settings but must not overwrite the host's
+// configuration or its log when it exits.
+enum class NNB_LocalClient { Inactive, Spectator, Player };
+extern const char *(*g_nnbOpenLocalClient)(int port, NNB_LocalClient role);
+extern void (*g_nnbPollLocalClient)();
+extern NNB_LocalClient g_nnbServerClient;
+const char *NNB_LocalClientLog(NNB_LocalClient role, const char *fallback = nullptr);
+void NNB_RegisterLocalClientCommands();
 extern char g_spectatorLabel[24];
 bool NNB_SpectatorSelected();
 void NNB_ToggleSpectator();

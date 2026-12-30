@@ -600,6 +600,7 @@ python3 tests/statestream/server-console.py duke sw blood rr exhumed
 python3 tests/statestream/server-console.py --startup wait duke sw blood rr exhumed
 python3 tests/statestream/server-console.py --startup default duke sw blood rr exhumed
 python3 tests/statestream/server-console.py --startup bare duke atomic sw blood rr exhumed
+python3 tests/statestream/server-console.py --startup play duke atomic sw blood rr exhumed
 ```
 
 Each match runs without scripts. The test reads stdout separately from
@@ -612,8 +613,12 @@ The other startup variants use a single guest in slot 1. `wait` fills the
 lobby with that guest and checks that commands become available in the
 match. `default` launches a fresh profile with `--dedicated` and no network
 parameters. `bare` runs only `nnbuild --dedicated`, selects a level through
-stdin and checks that the first player joins that level. Run these last
-two variants with UDP ports 23513 and 23514 free.
+stdin and checks that the first player joins that level. The Linux `play`
+variant starts a private Xvfb display and uses the dedicated console to
+open a real player window. It verifies the level and a private message,
+closes the window and checks the host still accepts commands. It needs
+Xvfb and python-xlib. Keep UDP ports 23513 and 23514 free for `default`
+and `bare`, and 23513 and 23530 for `play`.
 
 ## Built-in player skins
 
