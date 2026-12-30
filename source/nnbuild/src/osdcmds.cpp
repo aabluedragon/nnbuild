@@ -1507,11 +1507,12 @@ int registerosdcommands(void)
     }
 
     if (VOLUMEONE)
-        OSD_RegisterFunction("changelevel","changelevel <level>: warps to the given level", osdcmd_changelevel);
+        OSD_RegisterFunction("changelevel","changelevel [1] <level>: warps to the given level", osdcmd_changelevel);
     else
         OSD_RegisterFunction("changelevel","changelevel <volume> <level>: warps to the given level", osdcmd_changelevel);
     // Shareware has them too, for the levels of the game named with
     // --game.levels (osdcmd_map refuses other map files there).
+    OSD_RegisterFunction("levels", "levels: list installed levels and their map codes", Net_LevelsCommand);
     OSD_RegisterFunction("map","map <E#L#|map path> [pack|base]", osdcmd_map);
     OSD_RegisterFunction("changemap","changemap <E#L#|map path> [pack|base]", osdcmd_map);
 

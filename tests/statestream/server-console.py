@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,8 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bots"))
 import run as match
 
 
-def wait(folder, processes, pattern):
-    deadline = time.monotonic() + 25
+def wait(folder, processes, pattern, timeout=25):
+    deadline = time.monotonic() + timeout
     while True:
         log = (folder / "out.txt").read_text(errors="replace")
         if re.search(pattern, log, re.I | re.M):
@@ -29,13 +30,48 @@ def send(server, command):
     server.stdin.flush()
 
 
+def choose_level(game, host, procs):
+    admin = procs[0]
+    if game in ("sw", "exhumed"):
+        send(admin, "changelevel 2")
+        wait(host, procs, r"Loading level \$dozer\.map" if game == "sw" else
+             "Starting on level 2 when players join", timeout=6)
+        return r"Loading level \$dozer\.map" if game == "sw" else "starting level 2"
+    if game == "blood":
+        send(admin, "changelevel 1 2")
+        wait(host, procs, "level e1m2 started")
+        return "level e1m2"
+    if game == "rr":
+        # The demo only ships E1L1. Selecting it must not close the lobby.
+        send(admin, "changelevel 1 1")
+        wait(host, procs, "Map selected. Waiting for players")
+        return "E1L1: TAYLORTOWN"
+
+    send(admin, "levels")
+    send(admin, "echo listed")
+    log = wait(host, procs, r"\| listed$")
+    assert re.search(r"\| +E1L2  \S", log)
+    if game == "duke":
+        assert not re.search(r"\| +E[2-9]L\d+  ", log)
+    send(admin, "changelevel 1 2" if game == "duke" else "map E1L2")
+    wait(host, procs, r"\| E1L2: ")
+    return "Joined E1L2: "
+
+
 def check(game, folder, port, startup):
     host, guest = folder / "host", folder / "guest"
     server = match.prepare(game, host) + ["--dedicated"]
     client = match.prepare(game, guest)
     runtime = match.GAMES[game][0]
     slot = 1
-    if startup == "default":
+    if startup == "bare":
+        # Run the literal two-word command beside one game's data. No
+        # setup, game, network or level flags can mask a launcher bug.
+        program = host / match.BIN.name
+        shutil.copy2(match.BIN, program)
+        server = [str(program), "--dedicated"]
+        match.connect(runtime, [], client, 0, 23513)
+    elif startup == "default":
         server.remove("--skip-menu")
         server.remove("--skip-cinema")
         server += ["--noweb"]
@@ -63,8 +99,11 @@ def check(game, folder, port, startup):
             wait(host, procs, "tell is available when the match starts")
         send(admin, "echo console-online")
         wait(host, procs, r"\| console-online$")
+        level = choose_level(game, host, procs) if startup == "bare" else None
         match.launch(guest, client, procs)
         wait(host, procs, r"Guest Two gets the state of the match")
+        if level:
+            wait(guest, procs, level)
         send(admin, "listplayers")
         wait(host, procs, rf"\b{slot}: Guest Two\b")
         send(admin, "say hello everyone")
@@ -97,8 +136,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("games", nargs="+", choices=match.GAMES)
     parser.add_argument("--port", type=int, default=39480)
-    parser.add_argument("--startup", choices=("late", "wait", "default"), default="late",
-                        help="join a running game, start in a lobby, or use bare --dedicated on UDP 23513")
+    parser.add_argument("--startup", choices=("late", "wait", "default", "bare"), default="late",
+                        help="join a running game, fill a lobby, use default networking or start with only --dedicated")
     args = parser.parse_args()
     for i, game in enumerate(args.games):
         with tempfile.TemporaryDirectory(prefix=f"console-{game}-") as tmp:

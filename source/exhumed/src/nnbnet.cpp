@@ -5621,6 +5621,16 @@ void ExNet_Shutdown(void)
 }
 
 // ---------------------------------------------------------------------------
+static bool ExNet_HasLevel(int level)
+{
+    char filename[24];
+    Bsnprintf(filename, sizeof(filename), "lev%d.map", level);
+    auto const f = kopen4load(filename, 0);
+    if (f == buildvfs_kfd_invalid) return false;
+    kclose(f);
+    return true;
+}
+
 void ExNet_CheckRound()
 {
     if (!nnbround::options.enabled() || !s_enabled || s_broadcastMode || !ExNet_IsServer() ||
@@ -5637,23 +5647,15 @@ void ExNet_CheckRound()
     }
     if (!nnbround::update(timerGetTicks(), nnbround::options, board)) return;
 
-    auto const playable = [](int level) {
-        char filename[24];
-        Bsnprintf(filename, sizeof(filename), "lev%d.map", level);
-        auto const f = kopen4load(filename, 0);
-        if (f == buildvfs_kfd_invalid) return false;
-        kclose(f);
-        return true;
-    };
     int const last = ISDEMOVER ? (EXHUMED ? 3 : 4) : 32;
     auto const next = nnbround::nextMap(1, levelnum, gUserMapFilename, [&](nnbround::Map const &m) {
-        return m.episode == 1 && m.level <= last && playable(m.level);
+        return m.episode == 1 && m.level <= last && ExNet_HasLevel(m.level);
     });
     if (next.level) ExNet_ChangeLevel(next.level);
     else for (int step = 1; step <= last; ++step)
     {
         int const level = (max(1, (int)levelnum) - 1 + step) % last + 1;
-        if (playable(level))
+        if (ExNet_HasLevel(level))
         {
             ExNet_ChangeLevel(level);
             break;
@@ -5671,6 +5673,21 @@ void ExNet_CheckRound()
 // ---------------------------------------------------------------------------
 int ExNet_ChangeLevel(int level)
 {
+    // ExNet_Connect polls the terminal before it has a roster. The first
+    // join gets forcelevel, not the current single-player level number.
+    if (!s_enabled && g_forceHeadless && networkmode >= 0 && ExNet_IsServer())
+    {
+        if (!ExNet_HasLevel(level))
+        {
+            OSD_Printf("changelevel: level %d is unavailable\n", level);
+            return 1;
+        }
+        bUserMap = false;
+        gUserMapFilename[0] = 0;
+        forcelevel = (short)level;
+        OSD_Printf("Starting on level %d when players join.\n", level);
+        return 1;
+    }
     if (!s_enabled)
         return 0;
     if (!ExNet_IsServer())

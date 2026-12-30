@@ -22031,9 +22031,9 @@ StatScreen(PLAYERp mpp)
     COVER_SetReverb(0); // Reset reverb
     StopSound();
 
-    // The host and every player have already seen the round standings.
-    // Do not wait for Space (or a second ten-second timer) as well.
-    if (nnbround::result.count)
+    // Skip the second standings screen. An empty dedicated server has
+    // nobody to dismiss it and must keep servicing the operator's stdin.
+    if (nnbround::result.count || (g_forceHeadless && CommEnabled && CommPlayers == 1))
         return;
 
     if (FinishAnim)

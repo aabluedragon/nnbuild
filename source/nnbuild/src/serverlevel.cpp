@@ -109,20 +109,26 @@ bool parseEpisodeLevel(std::string const &name, int &volume, int &level)
     return true;
 }
 
+// A CON can name levels that aren't in the installed game data. Use the
+// same lookup when listing levels and when switching to one.
+bool hasGameLevel(int volume, int level)
+{
+    auto const &map = g_mapInfo[volume * MAXLEVELS + level];
+    if (volume >= g_numVolumes || !map.filename || !map.name)
+        return false;
+    auto const file = kopen4loadfrommod(map.filename, 0);
+    if (file == buildvfs_kfd_invalid)
+        return false;
+    kclose(file);
+    return true;
+}
+
 bool selectLevel(std::string const &name, int &volume, int &level, std::string &userMap)
 {
     if (parseEpisodeLevel(name, volume, level))
     {
-        auto const &map = g_mapInfo[volume * MAXLEVELS + level];
-        if (volume < g_numVolumes && map.filename && map.name)
-        {
-            auto const file = kopen4loadfrommod(map.filename, 0);
-            if (file != buildvfs_kfd_invalid)
-            {
-                kclose(file);
-                return true;
-            }
-        }
+        if (hasGameLevel(volume, level))
+            return true;
         LOG_F(ERROR, "%s is unavailable in the selected game data", name.c_str());
         return false;
     }
@@ -337,6 +343,19 @@ void levelChangeFailed(void)
 }
 
 } // namespace
+
+int Net_LevelsCommand(const osdfuncparm_t *parm)
+{
+    if (parm->numparms)
+        return OSDCMD_SHOWHELP;
+
+    OSD_Printf("Installed levels (use map E1L2 to select a level):\n");
+    for (int v = 0; v < g_numVolumes && v < MAXVOLUMES; ++v)
+        for (int l = 0; l < MAXLEVELS; ++l)
+            if (hasGameLevel(v, l))
+                OSD_Printf("  E%dL%d  %s\n", v + 1, l + 1, g_mapInfo[v * MAXLEVELS + l].name);
+    return OSDCMD_OK;
+}
 
 bool Net_QueueServerLevel(const char *pack, const char *level)
 {

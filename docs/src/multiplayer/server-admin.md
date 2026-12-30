@@ -144,6 +144,11 @@ restart.
 
 ## Change the level
 
+On a Duke-family server you can choose a map before the first player
+arrives. Type `levels` to list the built-in levels available with your
+game data and active mod. Use `map E1L2` to start the second level of
+the first episode. The command `maplist` shows the rotation instead.
+
 ### map and changemap
 
 ```text
@@ -199,14 +204,13 @@ The older command for built-in levels. Both values are numbers.
 changelevel 1 3
 ```
 
-With shareware data, which has one episode, it takes the level number only:
-`changelevel 3`.
+With Duke shareware data, `changelevel 3` is short for `changelevel 1 3`.
 
 When a player other than the host uses it, it starts a vote instead.
 
 The other games have `changelevel` too; on their host it takes every player
 to the level: Blood `changelevel <episode> <level>`, Redneck Rampage the
-same (`changelevel <level>` with the demo), Shadow Warrior and Exhumed
+same (the demo also accepts `changelevel <level>`), Shadow Warrior and Exhumed
 `changelevel <level>`. There only the host may use it.
 
 ### nextmap

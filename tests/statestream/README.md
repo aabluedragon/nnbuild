@@ -599,6 +599,7 @@ Run the console check with the same game folders and `NNB_BIN` as above.
 python3 tests/statestream/server-console.py duke sw blood rr exhumed
 python3 tests/statestream/server-console.py --startup wait duke sw blood rr exhumed
 python3 tests/statestream/server-console.py --startup default duke sw blood rr exhumed
+python3 tests/statestream/server-console.py --startup bare duke atomic sw blood rr exhumed
 ```
 
 Each match runs without scripts. The test reads stdout separately from
@@ -607,10 +608,12 @@ that broadcasts and private messages reach the intended slot exactly once.
 The guest occupies slot 2. A message to slot 1, the host, a partial name
 or a nonexistent player must never appear on that guest's screen.
 
-The two startup variants use a single guest in slot 1. `wait` fills the
+The other startup variants use a single guest in slot 1. `wait` fills the
 lobby with that guest and checks that commands become available in the
 match. `default` launches a fresh profile with `--dedicated` and no network
-parameters. Run it with UDP ports 23513 and 23514 free.
+parameters. `bare` runs only `nnbuild --dedicated`, selects a level through
+stdin and checks that the first player joins that level. Run these last
+two variants with UDP ports 23513 and 23514 free.
 
 ## Built-in player skins
 

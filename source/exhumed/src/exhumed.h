@@ -171,6 +171,7 @@ extern int flash;
 extern short bNoCreatures;
 extern short nLocalSpr;
 extern short levelnew;
+extern short forcelevel;
 extern short textpages;
 extern short nSnakeCam;
 extern short bHiRes;

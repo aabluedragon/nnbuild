@@ -13,8 +13,12 @@ before 1.0.0, and every later release contains everything they had.
   running the previous version.
 - Dedicated servers show events and player chat in the terminal and accept
   commands on standard input, including while waiting for players. Run
-  `nnbuild --game duke --dedicated` to host a four-player game on UDP port
-  23513. On Windows, launching a dedicated server opens a console if needed.
+  `nnbuild --dedicated` from your Duke folder to host four players on UDP
+  port 23513. On Windows, the server opens a console if needed.
+- In Duke, type `levels` to see the available maps and `map E1L2` to
+  start Red Light District before anyone joins. PowerSlave remembers your
+  lobby level choice and an empty Shadow Warrior server skips the score
+  screen when changing levels.
 - Use `listplayers` to see player slots, `say Hello everyone` to broadcast
   or `tell 1 Welcome` to message just one player. You can also use a name
   in quotes, as in `tell "Player Two" Welcome`. The alias `sayto` works too.

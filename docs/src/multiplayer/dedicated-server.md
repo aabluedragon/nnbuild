@@ -13,11 +13,21 @@ World Tour, NAM, NAPALM, World War II GI and Ion Fury). See
 
 ## What a dedicated server is
 
-To open a Duke server using the game data in the current folder, run
+From a folder containing Duke Nukem 3D game data, run
 
 ```sh
-nnbuild --game duke --dedicated
+nnbuild --dedicated
 ```
+
+The server starts on the default map and accepts commands even when empty.
+Once you see `Server console ready`, type `levels` to see the installed
+levels and their names. Type `map E1L2` and press Enter to start Red Light
+District. The first player will join that map. You can also use
+`changelevel 1 2` or load a file with `map maps/arena.map`.
+
+If you have more than one game installed, select one explicitly with
+`nnbuild --game duke --dedicated`. Use `help changelevel` to see the
+level syntax for the selected game.
 
 With no network arguments, `--dedicated` (short `-dd`) hosts on the default
 UDP port 23513. Duke, Shadow Warrior, Blood and PowerSlave use four playable
@@ -64,10 +74,11 @@ terminal and use that terminal. You do not need to press the in-game
 console key. Wait for `Server console ready`. Player chat, join and leave
 messages, and command results appear in the terminal.
 
-When the server is waiting for players you can already run `echo`, `help`
-or `quit`. The player list and messaging commands become available once
-the match starts. The server does not queue private messages for future
-players.
+In a lobby that waits for players you can already run `echo`, `help`
+or `quit`. In PowerSlave you can set the first level with `changelevel 2`
+while waiting. In Redneck Rampage, choosing a level in an empty lobby keeps
+it open for the first player. Messaging commands become available once the
+match starts. The server does not queue private messages for future players.
 
 If a launcher supplies a pipe for standard input, send one command per
 line through that pipe. Read standard output for live events and replies.

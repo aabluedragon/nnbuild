@@ -1696,7 +1696,7 @@ void Net_ListPlayers(void)
     OSD_Printf("Players:\n");
     for (int32_t i = 0; i < numplayers; i++)
     {
-        if (!g_player[i].connected)
+        if (!g_player[i].connected || (g_netServerDedicated && i == connecthead))
             continue;
         if (i == myconnectindex)
             Bstrcpy(ipstr, "(this machine)");

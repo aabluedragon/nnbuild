@@ -2128,6 +2128,7 @@ void OSD_PollStdin(bool waitingForPlayers)
         g_nnbPollViewer();
 #if !defined __EMSCRIPTEN__ && !defined GEKKO
     static bool listening, waiting;
+    bool const showHints = !listening || (waiting && !waitingForPlayers);
     if (!listening)
     {
         signal(SIGINT, OSD_StopServer);
@@ -2150,6 +2151,13 @@ void OSD_PollStdin(bool waitingForPlayers)
     {
         LOG_F(INFO, "Match started. Try listplayers, say, tell, spectate or quit.");
         waiting = false;
+    }
+    if (showHints && osd)
+    {
+        if (osd_findexactsymbol("levels"))
+            LOG_F(INFO, "Type levels to list installed maps, then map E1L2 to choose a level.");
+        else if (osd_findexactsymbol("changelevel"))
+            LOG_F(INFO, "Type help changelevel for this game's level command.");
     }
     if (serverStop)
     {

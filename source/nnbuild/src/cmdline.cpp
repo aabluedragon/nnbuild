@@ -318,6 +318,7 @@ static void G_ShowParameterHelp(void)
         NNB_ZEROPING_HELP
         "-dd, --dedicated\tRead server commands from stdin and send events to stdout.\n"
         "\t\tWithout --net or bots, host four players on UDP 23513.\n"
+        "\t\tType levels to list maps, then map E1L2 to choose a level.\n"
         "\t\tUse listplayers, say <text> or tell <slot or name> <text>.\n"
         "\t\tOther commands include map, mod, mapcycle, nextmap, kick and ban.\n"
         "-hl, --headless\tHost: dedicated server with no window, graphics or sound -\n"

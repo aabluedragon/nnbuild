@@ -5120,9 +5120,20 @@ void Net_SendServerText(int32_t dest, int32_t command, const char *text)
         enet_packet_destroy(enetPacket);
 }
 
-// NNBuild: the console's "changelevel" in a network game. As the end of a
-// passed map vote: the host sends the new game to every player, then starts
-// it itself; all enter the level together.
+static void Net_StartServerSelection()
+{
+    // Starting a closed match before the first player arrives would
+    // refuse every connection. Keep the lobby open until it can start.
+    if (g_forceHeadless && !g_netMatchRunning && !g_netLateJoin && numplayers < 2)
+    {
+        LOG_F(INFO, "Map selected. Waiting for players.");
+        return;
+    }
+    Net_FillNewGame(&pendingnewgame, 1);
+    Net_SendNewGame(1, NULL);
+    Net_StartNewGame();
+}
+
 void Net_ServerChangeUserMap(const char *filename)
 {
     if (!g_netServer)
@@ -5144,9 +5155,7 @@ void Net_ServerChangeUserMap(const char *filename)
     ud.m_volume_number = 0;
     ud.m_level_number = 7;
     LOG_F(INFO, "Changing map to %s", boardfilename);
-    Net_FillNewGame(&pendingnewgame, 1);
-    Net_SendNewGame(1, NULL);
-    Net_StartNewGame();
+    Net_StartServerSelection();
 }
 
 void Net_ListServerPlayers()
@@ -5183,9 +5192,7 @@ void Net_ServerChangeLevel(int32_t volume, int32_t level)
     ud.m_volume_number = volume;
     ud.m_level_number = level;
     LOG_F(INFO, "changelevel: the host starts E%dL%d for every player", volume + 1, level + 1);
-    Net_FillNewGame(&pendingnewgame, 1);
-    Net_SendNewGame(1, NULL);
-    Net_StartNewGame();
+    Net_StartServerSelection();
 }
 
 void Net_ReceiveMessage(uint8_t *pbuf, int32_t packbufleng)

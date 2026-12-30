@@ -1121,7 +1121,7 @@ int32_t registerosdcommands(void)
     }
 
     if (VOLUMEONE)
-        OSD_RegisterFunction("changelevel","changelevel <level>: warps to the given level", osdcmd_changelevel);
+        OSD_RegisterFunction("changelevel","changelevel [1] <level>: warps to the given level", osdcmd_changelevel);
     else
     {
         OSD_RegisterFunction("changelevel","changelevel <volume> <level>: warps to the given level", osdcmd_changelevel);

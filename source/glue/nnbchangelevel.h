@@ -6,12 +6,17 @@
 static inline bool NNB_ParseChangeLevel(osdcmdptr_t parm, bool singleVolume, int volumeCount,
                                         int &volume, int &level)
 {
-    if (parm->numparms != (singleVolume ? 1 : 2))
-        return false;
-
+    // Keep the shareware shorthand, but accept the same episode/level
+    // command an operator would use for that map in the registered game.
     char *end;
-    long const episode = singleVolume ? 1 : Bstrtol(parm->parms[0], &end, 10);
-    if ((!singleVolume && (*end || episode > volumeCount)) || episode < 1 || episode > MAXVOLUMES)
+    long episode = 1;
+    if (parm->numparms == 2)
+    {
+        episode = Bstrtol(parm->parms[0], &end, 10);
+        if (*end || episode < 1 || episode > MAXVOLUMES || episode > (singleVolume ? 1 : volumeCount))
+            return false;
+    }
+    else if (!singleVolume || parm->numparms != 1)
         return false;
     long const number = Bstrtol(parm->parms[parm->numparms - 1], &end, 10);
     if (*end || number < 1 || number > MAXLEVELS)

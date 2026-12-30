@@ -215,6 +215,12 @@ in use now".
 A level is written either as episode and level, such as `E1L3`, or as the path
 of a map file, such as `maps/arena.map`.
 
+### `levels`
+
+In the Duke family, `levels` lists the codes and names of built-in levels
+available in the mounted game data, including the active mod. You can use
+this command on an empty dedicated server and start a level with `map E1L2`.
+
 ### `map` and `changemap`
 
 ```text
