@@ -8,6 +8,22 @@ const part = (a, b) => page.slice(page.indexOf(a), page.indexOf(b, page.indexOf(
 const axes = vm.runInNewContext(part('function padAxes(', '// A tablet in desktop-site mode') + '\npadAdapter');
 const lockedMotion = vm.runInNewContext(part('function lockedMotion(', 'const lockedInput =') + '\nlockedMotion');
 const preferDeviceMouse = vm.runInNewContext(part('function preferDeviceMouse(', '// (The mouse stays') + '\npreferDeviceMouse');
+const keyboardViewport = vm.runInNewContext(part('function keyboardViewport(', '// Where the picture leaves') + '\nkeyboardViewport');
+
+test('the game fits above the keyboard with a resized, panned or overlaid viewport', () => {
+    const area = (height, visual, keyboard) => ({...keyboardViewport(840, height, visual, keyboard)});
+    const dock = {left:0, top:180, width:840, height:210, right:840, bottom:390};
+    const open = {x:0, y:0, w:840, h:180};
+    assert.deepEqual(area(390), {x:0, y:0, w:840, h:390});
+    assert.deepEqual(area(180), open);                         // resized layout
+    assert.deepEqual(area(390, {height:180}), open);           // visual viewport only
+    assert.deepEqual(area(390, undefined, dock), open);       // overlay
+    assert.deepEqual(area(180, {height:180}, dock), open);    // no double deduction
+    assert.deepEqual(area(390, {offsetLeft:10, offsetTop:20, width:820, height:200}, dock),
+                     {x:10, y:20, w:820, h:160});
+    assert.deepEqual(area(390, undefined, {left:530, top:35, width:310, height:300, right:840, bottom:335}),
+                     {x:0, y:0, w:530, h:390});
+});
 
 test('device pointer lock falls back only for unsupported options', async () => {
     for (const reason of ['ok', 'legacy', 'NotSupportedError', 'TypeError', 'NotAllowedError']) {

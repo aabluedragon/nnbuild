@@ -107,6 +107,8 @@ little off the line. A tap anywhere else, on the picture or the black around
 it, fires in gameplay. In menus you can tap entries on the picture or use
 the four arrows, **Enter** and **Back** that replace the gameplay controls.
 Tap **Chat** in multiplayer or the keyboard icon in a text field to type.
+The game and editing controls fit above the phone keyboard. Tap the keyboard
+icon again to close it without sending or losing your draft. Tap it to resume.
 **Back** changes to **Backspace** while typing. Tap it to erase once or
 hold it to keep deleting. In chat, **Enter** sends and **Esc** cancels.
 On Android, the touchpad selector below the game can override the automatic

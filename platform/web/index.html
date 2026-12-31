@@ -2,7 +2,7 @@
 <html lang="en" data-game="duke">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>NNBuild</title>
 <link rel="icon" href="data:,">
 <style>
@@ -30,11 +30,21 @@
      has none for a page): the same, filling the window. */
   /* --app-h: the height the window shows (fitTouch), without the browser's
      bars; 100dvh until it is known. */
-  #stage.filled { position: fixed; inset: 0; z-index: 10; width: 100vw; height: 100vh; height: var(--app-h, 100dvh); aspect-ratio: auto;
+  #stage.filled { position: fixed; top: 0; left: 0; z-index: 10; width: 100vw; height: 100vh; height: var(--app-h, 100dvh); aspect-ratio: auto;
                   display: flex; align-items: center; justify-content: center; }
   #stage.filled #canvas { width: min(100vw, var(--app-h, 100dvh) * var(--w, 4) / var(--h, 3)); height: min(var(--app-h, 100dvh), 100vw * var(--h, 3) / var(--w, 4)); }
   #stage:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; display: flex; align-items: center; justify-content: center; }
   #stage:fullscreen #canvas { width: min(100vw, 100vh * var(--w, 4) / var(--h, 3)); height: min(100vh, 100vw * var(--h, 3) / var(--w, 4)); }
+  /* Fullscreen fixes the outer element to the layout viewport. Fit both
+     the picture and its controls inside the visible part of that box. */
+  #playview { position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+    display: flex; align-items: center; justify-content: center; }
+  #playview.keyboard { position: fixed; left: var(--view-x); top: var(--view-y);
+    width: var(--view-w); height: var(--view-h); z-index: 11; background: #000; }
+  #playview.keyboard #canvas {
+    width: min(var(--view-w), var(--view-h) * var(--w, 4) / var(--h, 3));
+    height: min(var(--view-h), var(--view-w) * var(--h, 3) / var(--w, 4));
+  }
   #overlay {
     position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px;
     align-items: center; justify-content: center; text-align: center; padding: 24px;
@@ -82,7 +92,7 @@
   html.watch #log.show { position: fixed; inset: auto 0 0 0; z-index: 20; max-width: none; width: auto; }
   /* Touch controls: buttons over the picture, for playing on a phone or a
      tablet without a keyboard or a mouse (see "Touch controls" below). */
-  #touch { position: absolute; inset: 0; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none;
+  #touch { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none;
            -webkit-touch-callout: none; z-index: 2; }
   #touch[hidden] { display: none; }
   /* Keep the controls measured for the first frame after joining. */
@@ -115,10 +125,13 @@
   #touch .stick i { position: absolute; left: 50%; top: 50%; width: calc(var(--u) * 1.33); height: calc(var(--u) * 1.33);
                     margin: calc(var(--u) * -.67) 0 0 calc(var(--u) * -.67); border-radius: 50%; background: rgba(216, 221, 227, .45); pointer-events: none; }
   #touch .stick span { position: absolute; color: rgba(240, 244, 248, .6); font: 600 max(10px, calc(var(--u) * .27))/1 system-ui, sans-serif; }
-  #touchtype { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
+  /* Keep the input in view so focusing it cannot pan the browser off the game. */
+  #touchtype { position: absolute; left: 50%; top: 4px; width: 1px; height: 1px; font-size: 16px;
+               opacity: 0; pointer-events: none; padding: 0; border: 0; }
   /* Keep the middle of the menu free for direct taps. */
   #touch:not(.menu) .menu-keys, #touch.menu .stick, #touch.menu .row:not(:first-child),
-  #touch.menu :is(.bl,.br) .row, #touch.menu :is(.tl,.tr) .b:not(.menu-tool) { display: none; }
+  #touch.menu .bl .row, #touch.menu .br .row,
+  #touch.menu .tl .b:not(.menu-tool), #touch.menu .tr .b:not(.menu-tool) { display: none; }
   #touch .menu-keys { display: grid; gap: calc(.13 * var(--u)); }
   #touch .menu-keys .b { background: rgba(25, 34, 45, .83); }
   #touch .menu-keys .b.down { background: #2ec4ff; color: #0b0d10; }
@@ -140,6 +153,7 @@
 <header><h1><span>NN</span>Build <small id="gamename"></small></h1><!--site-nav--></header>
 
 <div id="stage">
+ <div id="playview">
   <canvas id="canvas" width="640" height="480" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
   <div id="overlay">
     <div id="status" role="status">Loading…</div>
@@ -156,7 +170,8 @@
     <button id="importchoose"></button>
     <button class="plain" id="importcancel">Cancel</button>
   </div>
-  <input id="touchtype" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+  <input id="touchtype" type="text" tabindex="-1" aria-label="Game keyboard" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+ </div>
 </div>
 
 <div id="notice" role="alert" hidden></div>
@@ -1671,6 +1686,10 @@ function openTyping() {
   resetTyping();
   typeField.focus({ preventScroll: true });
 }
+function toggleTyping() {
+  if (document.activeElement === typeField) typeField.blur();
+  else openTyping();
+}
 const TYPE_KEYS = { ' ': 'Space', '-': 'Minus', '=': 'Equal', '[': 'BracketLeft', ']': 'BracketRight',
                     '\\': 'Backslash', ';': 'Semicolon', "'": 'Quote', ',': 'Comma', '.': 'Period', '/': 'Slash',
                     '`': 'Backquote' };
@@ -1876,17 +1895,28 @@ function buildTouch() {
   const root = $('touch');
   root.textContent = '';
   const button = ([label, code, opt = {}]) => {
-    const b = document.createElement('div');
+    const keyboard = opt.type && !code;
+    const b = document.createElement(keyboard ? 'button' : 'div');
     b.className = 'b' + (opt.sm ? ' sm' : '') + (opt.xl ? ' xl' : '');
     b.textContent = label;
     if (code) b.dataset.code = code;
-    if (code === 'Escape' || opt.fullscreen || (opt.type && !code)) b.classList.add('menu-tool');
+    if (keyboard) {
+      b.type = 'button';
+      b.id = 'keyboardToggle';
+      b.setAttribute('aria-label', 'Toggle keyboard');
+      b.setAttribute('aria-pressed', 'false');
+      // Keep focus on the input until click determines whether to close it.
+      b.addEventListener('mousedown', ev => ev.preventDefault());
+      b.addEventListener('click', toggleTyping);
+    }
+    if (code === 'Escape' || opt.fullscreen || keyboard) b.classList.add('menu-tool');
     if (code?.startsWith('Arrow')) b.setAttribute('aria-label', code.slice(5) + ' arrow');
     b.addEventListener('touchstart', ev => {
       ev.preventDefault(); ev.stopPropagation();
       if (opt.fullscreen) { toggleFull(); return; }
       if (opt.toggle) { tapKey(code); b.classList.toggle('on'); return; }
-      if (opt.type) { if (code) tapKey(code); openTyping(); return; }
+      if (keyboard) { toggleTyping(); return; }
+      if (opt.type) { tapKey(code); openTyping(); return; }
       b.classList.add('down');
       b.downAt = performance.now();
       clearTimeout(b.release);
@@ -2076,7 +2106,7 @@ function moveLooks(ev) {
 // A spectator has no gameplay controls, but the live bar still needs
 // the same absolute mouse and touch gestures as the game menus.
 if (touchLayout || watching) {
-  const area = $('stage');
+  const area = $('playview');
   // The picture, and the black around it (full screen leaves bands of it).
   const mine = ev => started && (touchOn || pointer?.touch || pointerWanted()) && (ev.target === $('canvas') || ev.target === area);
   const opts = { passive: false, capture: true };
@@ -2153,6 +2183,37 @@ function toggleFull() {
 }
 if (!$('stage').requestFullscreen) $('fullscreen').onclick = toggleFull;
 
+// Some Android keyboards resize only the visual viewport, some resize
+// the whole window, and an overlay keyboard can report its own bounds.
+// Intersect the rectangles so a docked keyboard is never subtracted twice.
+function keyboardViewport(width, height, view, keyboard) {
+  const x = Math.max(0, view?.offsetLeft || 0), y = Math.max(0, view?.offsetTop || 0);
+  const w = Math.max(1, Math.min(width - x, view?.width || width));
+  const h = Math.max(1, Math.min(height - y, view?.height || height));
+  const full = { x, y, w, h };
+  if (!keyboard?.width || !keyboard.height || keyboard.top >= y+h || keyboard.bottom <= y ||
+      keyboard.left >= x+w || keyboard.right <= x) return full;
+  // A floating or undocked keyboard can leave more space beside it.
+  const clear = [
+    { x, y, w, h: keyboard.top - y },
+    { x, y: keyboard.bottom, w, h: y+h - keyboard.bottom },
+    { x, y, w: keyboard.left - x, h },
+    { x: keyboard.right, y, w: x+w - keyboard.right, h },
+  ].filter(r => r.w > 0 && r.h > 0);
+  return clear.sort((a, b) => b.w*b.h - a.w*a.h)[0] || full;
+}
+
+// Android's Back button can dismiss the keyboard without blurring the
+// input. Once the space it took is returned, release focus as well so
+// the next tap opens the keyboard. Ignore small browser toolbar changes.
+let typingViewport;
+function keyboardDismissed(bounds) {
+  if (!typingViewport || Math.abs(typingViewport.w - bounds.w) > 1) return false;
+  const taken = typingViewport.h - bounds.h;
+  if (taken >= 90) typingViewport.shrank = true;
+  return typingViewport.shrank && taken <= 1;
+}
+
 // Where the picture leaves black bands beside it (full screen with a phone held
 // upright: above and below; on a wide screen: left and right), the corners
 // beside each band grow to fill it, so the buttons are big under the fingers.
@@ -2163,11 +2224,19 @@ function fitTouch() {
   const canvas = $('canvas');
   if (!touchLayout) return;
   canvas.style.transform = '';
+  const view = $('playview');
+  const keyboard = !root.hidden && document.activeElement === typeField;
+  view.classList.toggle('keyboard', keyboard);
   if (root.hidden) return;
+  if (keyboard) {
+    const bounds = keyboardViewport(innerWidth, innerHeight, window.visualViewport, navigator.virtualKeyboard?.boundingRect);
+    if (keyboardDismissed(bounds)) { typeField.blur(); return; }
+    for (const [key, value] of Object.entries(bounds)) view.style.setProperty('--view-' + key, value + 'px');
+  }
   // The height the window shows, without the browser's bars (an address bar
   // takes some of it, an installed app none): the filled stage's height.
   document.documentElement.style.setProperty('--app-h', innerHeight + 'px');
-  const st = $('stage').getBoundingClientRect(), cv = canvas.getBoundingClientRect();
+  const st = view.getBoundingClientRect(), cv = canvas.getBoundingClientRect();
   const bands = { top: cv.top - st.top, bottom: st.bottom - cv.bottom, left: cv.left - st.left, right: st.right - cv.right };
   // Use the bands for the menu keys whenever possible. On a tablet where
   // the picture fills the stage, reserve one row below it instead. In
@@ -2175,17 +2244,25 @@ function fitTouch() {
   root.classList.remove('compact');
   if (touchMenu) {
     const side = Math.min(bands.left, bands.right);
-    const beside = side >= 3.75 * 40;
+    // On a short landscape screen, a small reduction in width can fit
+    // the keys beside the picture and save two entire rows of height.
+    const minKey = Math.min(40, st.height / 4, Math.max(32, st.width / 12));
+    const rowKey = Math.min(48, st.width / 8.7, st.height / 4);
+    const beside = side >= 3.75 * 40 || (keyboard && bands.bottom < 2.6 * 44 &&
+      (st.width - 7.5 * minKey) * cv.height > (st.height - 2.8 * rowKey) * cv.width);
     const compact = !beside && bands.bottom < 2.6 * 44;
     root.classList.toggle('compact', compact);
-    const u = Math.floor(Math.min(64, st.width / (compact ? 8.7 : 6.4), st.height / 4,
-                                 beside ? side / 3.75 : compact ? 48 : bands.bottom / 2.6));
+    const u = Math.floor(compact ? rowKey : Math.min(64, st.width / 6.4, st.height / 4,
+                                         beside ? Math.max(minKey, side / 3.75) : bands.bottom / 2.6));
     for (const corner of root.querySelectorAll('.corner')) {
       corner.classList.remove('banded');
       corner.style.removeProperty('max-width');
       corner.style.setProperty('--u', u + 'px');
     }
-    if (compact) {
+    if (keyboard && (compact || beside) && cv.width && cv.height) {
+      const scale = beside ? (st.width - u * 7.5) / cv.width : (st.height - u * 2.8) / cv.height;
+      if (scale < 1) canvas.style.transform = 'scale(' + scale + ')';
+    } else if (compact) {
       const gap = Math.max(0, u * 1.4 - bands.bottom);
       if (gap > 0) canvas.style.transform = 'translateY(' + (-gap / 2) + 'px) scale(' + (1 - gap / cv.height) + ')';
     }
@@ -2301,9 +2378,31 @@ function fitTouch() {
     if (!any) break;
   }
 }
-for (const ev of ['resize', 'orientationchange']) window.addEventListener(ev, () => requestAnimationFrame(fitTouch));
-document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitTouch));
-new MutationObserver(() => requestAnimationFrame(fitTouch)).observe($('canvas'), { attributes: true, attributeFilter: ['width', 'height'] });
+// Android can pan the visual viewport while the keyboard slides in. Coalesce
+// the overlapping resize and scroll events to one layout per picture.
+let pendingFit = false;
+function scheduleFit() {
+  if (pendingFit) return;
+  pendingFit = true;
+  requestAnimationFrame(() => { pendingFit = false; fitTouch(); });
+}
+for (const ev of ['resize', 'orientationchange']) window.addEventListener(ev, scheduleFit);
+document.addEventListener('fullscreenchange', scheduleFit);
+new MutationObserver(scheduleFit).observe($('canvas'), { attributes: true, attributeFilter: ['width', 'height'] });
+for (const ev of ['focus', 'blur']) typeField.addEventListener(ev, () => {
+  const active = document.activeElement === typeField;
+  typingViewport = active ? keyboardViewport(innerWidth, innerHeight, window.visualViewport) : null;
+  const toggle = $('keyboardToggle');
+  toggle?.classList.toggle('on', active);
+  toggle?.setAttribute('aria-pressed', String(active));
+  scheduleFit();
+});
+function fitKeyboard() {
+  if (document.activeElement === typeField) scheduleFit();
+}
+window.visualViewport?.addEventListener('resize', fitKeyboard);
+window.visualViewport?.addEventListener('scroll', fitKeyboard);
+navigator.virtualKeyboard?.addEventListener('geometrychange', fitKeyboard);
 
 let touchFilled = false;   // the game was made to fill the window once, as it started
 function showTouch() {
@@ -2317,6 +2416,7 @@ function showTouch() {
 $('touchtoggle').onclick = () => {
   releaseTouches();
   touchOn = !touchOn;
+  if (!touchOn) typeField.blur();
   localStorage.setItem('nnb-touch', touchOn ? 'on' : 'off');
   showTouch();
 };

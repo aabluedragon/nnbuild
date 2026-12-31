@@ -44,7 +44,32 @@ def check(folder, args):
         steps += [
             'tap:#touch [data-code="KeyT"]',
             'wait:document.activeElement===typeField && Module._nnb_web_editing()===1:3',
-            'insert:abx', 'tap:#touch .menu-keys [data-code="Backspace"]',
+            'insert:abx',
+            # Android can move and shrink only the visual viewport. Keep
+            # the picture and every editing key in the usable rectangle.
+            "eval:Object.defineProperties(visualViewport,{height:{value:175,configurable:true},"
+            "offsetTop:{value:25,configurable:true}});visualViewport.dispatchEvent(new Event('resize'))",
+            "wait:[...document.querySelectorAll('#canvas, #touch .b')].every(e=>{"
+            "const b=e.getBoundingClientRect();return !b.width || (b.top>=25 && b.bottom<=200)})"
+            " && document.querySelector('#canvas').getBoundingClientRect().height>0:3",
+            "shot:keyboard",
+            'tap:#keyboardToggle',
+            'wait:document.activeElement!==typeField && Module._nnb_web_editing()===1:3',
+            "eval:delete visualViewport.height;delete visualViewport.offsetTop;"
+            "visualViewport.dispatchEvent(new Event('resize'))",
+            "wait:document.querySelector('#canvas').getBoundingClientRect().height>175:3",
+            'tap:#keyboardToggle',
+            'wait:document.activeElement===typeField && Module._nnb_web_editing()===1:3',
+            # Android Back can restore the viewport with no blur event.
+            # One tap should bring the keyboard back in that case too.
+            "eval:Object.defineProperty(visualViewport,'height',{value:175,configurable:true});"
+            "visualViewport.dispatchEvent(new Event('resize'))",
+            "wait:document.querySelector('#playview').getBoundingClientRect().height===175:3",
+            "eval:delete visualViewport.height;visualViewport.dispatchEvent(new Event('resize'))",
+            'wait:document.activeElement!==typeField && touchTyping:3',
+            'tap:#keyboardToggle',
+            'wait:document.activeElement===typeField && Module._nnb_web_editing()===1:3',
+            'tap:#touch .menu-keys [data-code="Backspace"]',
             'insert:cy', 'key:Backspace',
             'insert:dz',
             "eval:typeField.dispatchEvent(new InputEvent('beforeinput',"
@@ -80,7 +105,7 @@ def check(folder, args):
                 or any(log.count(f"Sender: {message}\n") != 1 for message in expected)):
             raise RuntimeError(f"Expected messages {expected!r}\n{console[-1000:]}\n{log[-900:]}")
         print("PASS Blood browser chat after movement, Shift+Enter, vertical editing, send and cancel"
-              + (", touch Backspace and menu Back" if args.touch else ""))
+              + (", keyboard fit and toggle, touch Backspace and menu Back" if args.touch else ""))
     finally:
         match.stop(processes)
 
