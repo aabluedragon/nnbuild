@@ -8,6 +8,15 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- On phones and tablets the whole game and its editing controls fit in the
+  space above the on-screen keyboard, even in landscape and full screen.
+  Tap the keyboard icon to open it. Tap again to close it and keep your
+  draft, then reopen it to continue typing.
+- **Backspace** on the touch controls erases one character per tap. Hold it
+  to keep deleting. The same button goes back when browsing a menu.
+
+## Also in 1.0.104
+
 - Blood's browser client accepts chat after extended movement. Press **T**
   and start typing without having to open and close the console first.
 - Across all games, **Shift+Enter** adds a line to a chat message. Long
