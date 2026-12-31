@@ -8,11 +8,13 @@ import sys
 game, path, *mode = sys.argv[1:]
 throw = mode == ["throw"]
 stars = game == "sw"
+duke64 = game == "duke" and not throw and bool(os.getenv("PR_DUKE64"))
 tile = 26 if throw else (2102 if stars else 2605)
 launches = []
 confirmed = []
 late = set()
 smoke = {}
+lights = {}
 missiles = {}
 positions = {}
 camera = None
@@ -52,6 +54,9 @@ with open(path, errors="replace") as log:
         elif line.startswith("tswatch:") and launches and camera:
             s = line.split()
             ms = float(s[2])
+            if duke64 and int(s[11]) == 3845:  # MISSILELIGHT in duke64_nd32_beta3.pk3
+                lights.setdefault(ms, []).append(tuple(map(int, s[7:10])))
+                continue
             if not throw and not stars and 2329 <= int(s[11]) <= 2335:
                 # The previous rocket's last puff can outlive the next
                 # muzzle flash. Only compare each puff with its own parent.
@@ -120,6 +125,15 @@ for tick, frames in launches:
             if len(distance) != 1:
                 fail(f"duplicate rocket at {ms} ms")
             missile, pose_ms = missiles[ms]
+            if duke64:
+                # The mod skips the first movement tick, then attaches a
+                # light with a one-unit bias away from the viewer on each axis.
+                visible = lights.pop(ms, [])
+                if (len(visible) > 1 or (not visible and distance[0] > 350)
+                        or (visible and distance[0] < 320)):
+                    fail(f"{len(visible)} lights for one rocket at {ms} ms, distance {distance[0]:.0f}")
+                if visible and any(abs(a-b) > 1 for a, b in zip(visible[0], positions[ms])):
+                    fail(f"light {visible[0]} detached from rocket {positions[ms]} at {ms} ms")
             puffs = smoke.get((ms, missile))
             if puffs:
                 peak_puffs = max(peak_puffs, len(puffs))
@@ -149,11 +163,13 @@ for tick, frames in launches:
                 if dx < -128 or dx > 9.6 * dt + 480:
                     fail(f"rocket moved {dx:.0f} units in {dt:.1f} ms at {ms} ms")
             previous = pose_ms, distance[0]
-        if not at_nozzle:
+        if not duke64 and not at_nozzle:
             fail(f"no fresh smoke behind rocket at tick {tick}")
-        if peak_puffs > 11 or (len(frames) >= 30 and peak_puffs < 9):
+        if not duke64 and (peak_puffs > 11 or (len(frames) >= 30 and peak_puffs < 9)):
             fail(f"unexpected smoke lifetime ({peak_puffs} puffs) at tick {tick}")
     samples += len(frames)
+if lights:
+    fail(f"orphaned light without a rocket at {next(iter(lights))} ms")
 if late and os.getenv("PR_CHECK_LATE") != "1":
     fail(f"{len(late)} launches needed the confirmed muzzle pose at ticks {sorted(late)}")
 print(f"PASS {game} {len(launches)} launches and {samples} rendered frames ({len(late)} first drawn on confirmation)")

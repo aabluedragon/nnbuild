@@ -17,6 +17,7 @@
 //   bool Ahead_NotNow(void)             the game's own reasons for no run now
 //   bool Ahead_IsBomb(int i)            a thrown thing that flies as a
 //                                       projectile does
+//   Ahead_OwnerOf                       optional owner override for scripted effects
 //   NNB_AHEAD_EXTKEYS                   game-specific extended action bits
 //
 // It has the rest: the callbacks, Net_AheadQuoteOver (the message the HUD
@@ -299,7 +300,7 @@ static uint32_t Ahead_InputsSeen(void)
 
 static nnb_aheadgame_t const g_edukeAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Intent, Ahead_Nearby, Ahead_Analyze, Ahead_PlaySound,
-    Ahead_ShowQuote, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf, Ahead_InputsSeen, nullptr,
+    Ahead_ShowQuote, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf, Ahead_InputsSeen, nullptr,
     REALGAMETICSPERSEC, nullptr, nullptr, Ahead_DoorView,
     [](int32_t tick, int32_t end) {
         return NNB_StreamCatchingUp(tick, g_player[connecthead].movefifoend, end, g_lag.jitter);

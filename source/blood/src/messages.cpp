@@ -631,8 +631,8 @@ void CPlayerMsg::Send(void)
 {
     if (!VanillaMode() && bloodScriptChatCommand(text)) // NNBuild: "!help" and the like go to the host's script only
     {
-        char szTemp[128];
-        sprintf(szTemp, "%s: %s", gProfile[myconnectindex].name, text);
+        char szTemp[kMaxMessageTextLength];
+        Bsnprintf(szTemp, sizeof(szTemp), "%s: %s", gProfile[myconnectindex].name, text);
         viewSetMessage(szTemp);
     }
     else if (VanillaMode() || !IsWhitespaceOnly(text))
@@ -643,8 +643,8 @@ void CPlayerMsg::Send(void)
             if (!bTeamMessage)
                 ChatPipe_SendMessage(text);
             char *myName = gProfile[myconnectindex].name;
-            char szTemp[128];
-            sprintf(szTemp, "%s%s: %s", myName, bTeamMessage ? " (TEAM)" : "", text);
+            char szTemp[kMaxMessageTextLength];
+            Bsnprintf(szTemp, sizeof(szTemp), "%s%s: %s", myName, bTeamMessage ? " (TEAM)" : "", text);
             int nPalette = gColorMsg ? playerColorPalMessage(gPlayer[myconnectindex].teamId) : 0;
             viewSetMessage(szTemp, nPalette);
         }
@@ -741,10 +741,12 @@ bool CCheatMgr::m_bPlayerCheated = false;
 
 bool CCheatMgr::Check(char *pzString)
 {
-    char buffer[80];
-    strcpy(buffer, pzString);
+    char buffer[kPlayerChatBytes];
+    size_t const length = strlen(pzString);
+    if (length >= sizeof(buffer)) return false;
+    memcpy(buffer, pzString, length + 1);
     Bstrupr(buffer);
-    for (size_t i = 0; i < strlen(pzString); i++)
+    for (size_t i = 0; i < length; i++)
         buffer[i]++;
     for (int i = 0; i < 45; i++)
     {

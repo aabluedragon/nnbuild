@@ -5558,8 +5558,8 @@ void ExNet_ChatDraw(void)
     int row = NetMessageFirstRow();
     if (s_chatOpen)
     {
-        OSD_DrawChat(2 + row * 9 * ydim / 200);
-        row += 2;
+        int const height = OSD_DrawChat(2 + row * 9 * ydim / 200);
+        if (height > 0) row += max(2, (height * 200 + 9 * ydim - 1) / (9 * ydim));
     }
     char progress[96];
     if (NNB_XferProgress(&s_recv.download.in, progress, sizeof(progress), timerGetTicks()))

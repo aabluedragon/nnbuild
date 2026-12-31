@@ -871,9 +871,29 @@ static void checkTrails()
         f.pose(n).statnum = 4;
     }
 
-    tspritetype drawn[12] = {};
+    tspritetype drawn[48] = {};
     tsprite = drawn;
     bitmap_set(gotsector, 3);
+    // A snapshot can include more than 32 smoke pieces ahead of the
+    // attached light in draw order. None may fall off the renderer's list.
+    {
+        spritesortcnt = 41;
+        for (int j = 0; j < spritesortcnt; ++j)
+        {
+            drawn[j].owner = 200 + j;
+            sprite[200 + j].owner = 54;
+        }
+        drawn[40].picnum = 3845;
+        nnb_zpcull_t cull;
+        cull.alignTrail = [](nnb_zpcull_t &, nnb_zptrail_t const &, int16_t *pieces, int count) {
+            assert(count == 41 && tsprite[pieces[40]].picnum == 3845);
+            tsprite[pieces[40]].x = 100;
+        };
+        cull.trail(-1, 54, { 2605, { 100, 0, 0 }, { 320, 0, 0 }, -1, 0., -1 }, 320, 0, 0);
+        assert(drawn[40].x == 100);
+        for (int j = 0; j < spritesortcnt; ++j)
+            sprite[200 + j].owner = 0;
+    }
     a.numTs[1] = 4;
     for (int k = 0; k < a.numTs[1]; ++k)
     {
@@ -887,6 +907,24 @@ static void checkTrails()
         e.by = k == 3 ? 77 : 54;
     }
     a.ts[1][0].flight = 1;
+    // The displayed rocket outlives its last scripted effect when the
+    // authoritative state reaches the wall first. The game must still get
+    // the visible head (including its sector) even with no child to align.
+    {
+        a.numTs[1] = 1;
+        spritesortcnt = 1;
+        drawn[0].owner = 54; // the match can use the same slot for a different object
+        NNB_ZpAddTsprites([](nnb_zpcull_t &, nnb_zptrail_t const &route, int16_t *, int count) {
+            assert(count == 0 && route.flight == 0 && route.head == 1);
+            assert(tsprite[route.head].sectnum == 3 && tsprite[route.head].x == route.tip.x);
+            tsprite[spritesortcnt++] = tsprite[route.head];
+        }, [](nnb_zpcull_t const &cull, int count) {
+            assert(count == 1 && spritesortcnt == 3 && !cull.isHidden(0));
+            tsprite[0].x = -1000;
+        });
+        assert(spritesortcnt == 3 && drawn[0].x == -1000 && drawn[1].x == drawn[2].x);
+        a.numTs[1] = 4;
+    }
     auto draw = [&](int parent) {
         // The match and the predicted world both own slot 54 before
         // confirmation. Afterwards the same missile has match slot 80.

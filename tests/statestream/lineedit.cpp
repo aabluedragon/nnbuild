@@ -55,4 +55,61 @@ int main()
     line.seek(0);
     line.erase(1, true);
     assert(!*buf && line.len == 0);
+
+    // Chat accepts line breaks explicitly. Clipboard text may originate
+    // on either platform, and a pasted line never submits the draft.
+    line.paste("abcd\r\nx\rwxyz\n", true);
+    assert(!strcmp(buf, "abcd\nx\nwxyz\n"));
+    auto view = line.window(5, 3);
+    assert(view.first == 5 && view.count == 3 && view.above && !view.below);
+    line.moveRow(-1, 5, false);
+    line.lineEdge(true, false);
+    assert(line.pos == 11);
+    line.moveRow(-1, 5, true);
+    assert(line.pos == 6);
+    line.moveRow(-1, 5, true);
+    assert(line.pos == 4); // original column survives the short middle line
+    line.copy(clip);
+    assert(!strcmp(clip, "\nx\nwxyz"));
+    view = line.window(5, 3);
+    assert(view.first == 0 && !view.above && view.below);
+    line.moveRow(1, 5, false);
+    line.lineEdge(false, false);
+    assert(!line.selected() && line.pos == 5);
+    line.erase(-1);
+    assert(!strcmp(buf, "abcdx\nwxyz\n"));
+    line.move(1, true, false);
+    assert(line.pos == 6);
+    line.insertBreak();
+    assert(!strcmp(buf, "abcdx\n\nwxyz\n"));
+    line.move(-1, true, false);
+    assert(line.pos == 0);
+
+    // A soft wrap must not change the packet or the clipboard selection.
+    line.selectAll();
+    line.paste("one two three", true);
+    auto row = line.row(0, 5);
+    assert(row.end == 3 && row.next == 4);
+    line.moveRow(-1, 5, false);
+    assert(line.pos == 7);
+    line.moveRow(1, 5, false);
+    assert(line.pos == 13);
+    line.selectAll();
+    line.copy(clip);
+    assert(!strcmp(clip, "one two three"));
+    line.paste("abcdefghij\r\n0123456789", true);
+    assert(!strcmp(buf, "abcdefghij\n0123"));
+    line.insertBreak();
+    assert(line.len == 15 && line.pos == 15 && !buf[15]);
+    row = line.row(0, 5);
+    assert(row.next == 5 && row.end == row.next);
+    line.seek(5);
+    line.moveRow(-1, 5, false);
+    assert(line.pos == 0);
+    line.moveRow(1, 5, false);
+    assert(line.pos == 5);
+    line.selectAll();
+    line.insertBreak();
+    view = line.window(1, 4);
+    assert(!strcmp(buf, "\n") && view.first == 0 && view.count == 2);
 }

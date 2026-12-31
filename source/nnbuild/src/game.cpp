@@ -27,6 +27,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <thread>
 
 #include "duke3d.h"
+#include "conlabels.h"
 #include "nnboverhead.h"
 #include "nnbbots.h"
 #include "nnbround.h"
@@ -6683,15 +6684,141 @@ static void G_FuryAddLockIcons(void)
     }
 }
 
+static void G_PlaceMissileLight(tspritetype &light, tspritetype const &rocket)
+{
+    light.sectnum = rocket.sectnum;
+    light.xyz = rocket.xyz;
+    // Same one-unit depth bias as the mod's sprite event.
+    light.x += ksgn(light.x - ud.camerapos.x);
+    light.y += ksgn(light.y - ud.camerapos.y);
+    light.z += ksgn(light.z - ud.camerapos.z);
+}
+
+// Another player's rocket can still be interpolating between snapshots
+// after its launch correction ends. Its one-tick light has no such history.
+static void G_AlignMatchLights(nnb_zpcull_t const &cull, int count)
+{
+    struct Sample
+    {
+        int owner;
+        uint16_t generation;
+        uint32_t when;
+        tspritetype t;
+    };
+    static Sample samples[NNB_ZP_CATCH];
+    auto const &ahead = NNB_Ahead();
+    uint32_t const now = timerGetTicks();
+    int const light = C_MissileLightTile();
+    for (int k = 0; k < count; ++k)
+    {
+        auto const &rocket = tsprite[k];
+        int const parent = rocket.owner;
+        if (rocket.statnum != STAT_PROJECTILE || (unsigned)parent >= MAXSPRITES ||
+            sprite[parent].picnum != RPG || cull.isHidden(k))
+            continue;
+        int slot = -1;
+        for (int j = 0; j < count; ++j)
+        {
+            auto const &t = tsprite[j];
+            if (t.picnum == light && (unsigned)t.owner < MAXSPRITES && !cull.isHidden(j)
+                && actor[t.owner].htpicnum == RPG && actor[t.owner].htowner == parent)
+            {
+                slot = j;
+                break;
+            }
+        }
+        // After a stall the match can restore the rocket between two
+        // light spawns. Only bridge a gap for the same live allocation.
+        // A held local rocket already has its own presentation clock.
+        auto &last = samples[parent % NNB_ZP_CATCH];
+        uint16_t const generation = NNB_Zp().madeAs[parent];
+        if (slot >= 0)
+            last = { parent, generation, now, tsprite[slot] };
+        else
+        {
+            if ((ahead.shown && ahead.held[parent] >= 0) || spritesortcnt >= maxspritesonscreen ||
+                last.owner != parent || last.generation != generation || last.t.picnum != light || now - last.when > 500)
+                continue;
+            slot = spritesortcnt++;
+            tsprite[slot] = last.t;
+            tsprite[slot].owner = parent;
+        }
+        G_PlaceMissileLight(tsprite[slot], rocket);
+    }
+}
+
+// Duke64's CON spawns a new light on every tick after the first. A catch-up
+// can leave several of them alive, or retire the last one before the local
+// rocket reaches the wall. Save the script's actual appearance per flight.
+static void G_AlignRpgLight(nnb_zpcull_t &cull, nnb_zptrail_t const &route, int16_t const *pieces, int count, int light)
+{
+    struct Light
+    {
+        double started;
+        tspritetype t;
+    };
+    static Light previous[NNB_AHEAD_BORN];
+    Light *last = route.flight < 0 ? nullptr : &previous[route.flight];
+    int slot = -1;
+    for (int k = 0; k < count; ++k)
+    {
+        int const j = pieces[k];
+        if (tsprite[j].picnum != light) continue;
+        cull.hide(j);
+        slot = j;
+    }
+    if (slot >= 0 && last)
+        *last = { route.started, tsprite[slot] };
+    if (route.head < 0 || cull.isHidden(route.head))
+        return;
+    // The first segment can be extrapolated into the second tick when
+    // the renderer is ahead of the latest sample. Use the picture clock.
+    if (last && NNB_Ahead().pictureTime - route.started < 1000. / REALGAMETICSPERSEC)
+        return;
+    auto const &rocket = tsprite[route.head];
+    if (slot < 0)
+    {
+        if (!last || spritesortcnt >= maxspritesonscreen)
+            return;
+        slot = spritesortcnt++;
+        auto &copy = tsprite[slot];
+        if (last->started == route.started && last->t.picnum == light)
+            copy = last->t;
+        else
+        {
+            // No second simulation tick yet. Match the mod's spawn and
+            // renderer settings until the first scripted sample arrives.
+            bool const classic = videoGetRenderMode() == REND_CLASSIC;
+            copy = {};
+            copy.statnum = STAT_ACTOR;
+            copy.picnum = light;
+            copy.xrepeat = 64;
+            copy.yrepeat = 32;
+            copy.cstat = CSTAT_SPRITE_YCENTER | (classic ? CSTAT_SPRITE_TRANSLUCENT : CSTAT_SPRITE_RESERVED4);
+            copy.pal = classic ? 0 : 52;
+            copy.shade = classic ? -96 : -128;
+        }
+        copy.owner = rocket.owner;
+    }
+    cull.show(slot);
+    G_PlaceMissileLight(tsprite[slot], rocket);
+}
+
 // The match advances the RPG and its smoke by the shooter's latency.
 // Playback draws the rocket at an earlier time. A puff at the nozzle can
 // therefore already be several animation frames old and well above it.
 // Determine when the drawn rocket passed this puff's fixed x/y, then
 // interpolate the same rise and animation as the single-player actor.
 // Change only the picture, leaving CON state and collision untouched.
-static void G_AlignRpgSmoke(nnb_zpcull_t &cull, nnb_zptrail_t const &route, int const *pieces, int count)
+static void G_AlignRpgTrail(nnb_zpcull_t &cull, nnb_zptrail_t const &route, int16_t *pieces, int count)
 {
     if (route.pic != RPG)
+        return;
+
+    int const light = C_MissileLightTile();
+    if (light >= 0)
+        G_AlignRpgLight(cull, route, pieces, count, light);
+    if (!count)
         return;
 
     static int const target = NNB_ConMoveZTarget("SMOKEVEL");
@@ -6736,7 +6863,7 @@ static void G_AlignRpgSmoke(nnb_zpcull_t &cull, nnb_zptrail_t const &route, int 
     auto const &tip = route.tip;
     auto const &step = route.step;
     double const sx = step.x, sy = step.y, length2 = sx*sx + sy*sy;
-    int slots[nnb_zptrail_t::capacity], available = 0;
+    int available = 0;
     auto collect = [&](tspritetype const &puff, int j)
     {
         if ((unsigned)(puff.picnum - SMALLSMOKE) >= 4 || puff.statnum != STAT_MISC)
@@ -6747,7 +6874,7 @@ static void G_AlignRpgSmoke(nnb_zpcull_t &cull, nnb_zptrail_t const &route, int 
             return; // not on this straight segment
         double const age = (dx*sx + dy*sy) / length2;
         if (j >= 0)
-            slots[available++] = j;
+            pieces[available++] = (int16_t)j;
         if (age < 0 || age >= lifetime || (unsigned)puff.sectnum >= (unsigned)numsectors
             || !bitmap_test(gotsector, puff.sectnum))
             return;
@@ -6778,16 +6905,22 @@ static void G_AlignRpgSmoke(nnb_zpcull_t &cull, nnb_zptrail_t const &route, int 
     {
         if (!(visible.ages & (1u << k)))
             continue;
-        int const j = slots[used++];
+        int const j = pieces[used++];
         int const owner = tsprite[j].owner;
         tsprite[j] = visible.puffs[k];
         tsprite[j].owner = owner;
         cull.show(j);
     }
     while (used < available)
-        cull.hide(slots[used++]);
+        cull.hide(pieces[used++]);
     if (last)
         *last = visible;
+}
+
+static void G_AddPredictedSprites()
+{
+    bool const missileLights = !FURY && numplayers > 1 && C_MissileLightTile() >= 0;
+    NNB_ZpAddTsprites(FURY ? nullptr : G_AlignRpgTrail, missileLights ? G_AlignMatchLights : nullptr);
 }
 
 void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t smoothratio)
@@ -6812,7 +6945,7 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
 
     if (!spritesortcnt && !FURY)
     {
-        NNB_ZpAddTsprites(FURY ? nullptr : G_AlignRpgSmoke);
+        G_AddPredictedSprites();
         return;
     }
 
@@ -7675,7 +7808,7 @@ skip:
     shadows.apply();
     G_FuryAddLockIcons();
     G_FuryDrawPickupRespawnMarkers();
-    NNB_ZpAddTsprites(FURY ? nullptr : G_AlignRpgSmoke);
+    G_AddPredictedSprites();
 }
 #ifdef _MSC_VER
 //#pragma auto_inline()

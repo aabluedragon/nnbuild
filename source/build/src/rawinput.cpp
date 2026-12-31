@@ -176,6 +176,10 @@ static inline void RI_ProcessKeyboard(const RAWKEYBOARD *rkbd)
 
     KeyboardState[VKey] = 1 - (rkbd->Flags & RI_KEY_BREAK);
 
+    if (KeyboardState[VKey] && OSD_EditKey(key, KeyboardState[VK_CONTROL] || KeyboardState[VK_RCONTROL],
+                                               KeyboardState[VK_SHIFT] || KeyboardState[VK_RSHIFT]))
+        return;
+
     if (OSD_HandleScanCode(key, KeyboardState[VKey] > 0))
     {
         if (KeyboardState[VKey])
@@ -188,8 +192,6 @@ static inline void RI_ProcessKeyboard(const RAWKEYBOARD *rkbd)
     }
 
     if (rkbd->Flags & RI_KEY_BREAK) return;
-    if (((g_keyAsciiEnd+1)&(KEYFIFOSIZ-1)) == g_keyAsciiPos) return;
-    if ((g_keyAsciiEnd - g_keyAsciiPos) > 0) return;
 
     {
         uint8_t buf[2];
@@ -198,8 +200,8 @@ static inline void RI_ProcessKeyboard(const RAWKEYBOARD *rkbd)
         if ((OSD_OSDKey() < 128) && (Btolower(g_keyAsciiTable[OSD_OSDKey()]) == Btolower(buf[0]))) return;
         if (OSD_HandleChar(buf[0]) == 0) return;
 
-        g_keyAsciiFIFO[g_keyAsciiEnd] = buf[0];
-        g_keyAsciiEnd = ((g_keyAsciiEnd+1)&(KEYFIFOSIZ-1));
+        if (!keyBufferWaiting())
+            keyBufferInsert(buf[0]);
     }
 }
 

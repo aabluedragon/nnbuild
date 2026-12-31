@@ -401,11 +401,8 @@ int32_t handleevents_pollsdl(void)
                        ev.key.type == SDL_KEYDOWN ? "DOWN" : "UP");
 #endif
                 if (code != OSD_OSDKey() && ev.key.keysym.unicode != 0 && ev.key.type == SDL_KEYDOWN &&
-                    (ev.key.keysym.unicode & 0xff80) == 0 && !keyBufferFull())
-                {
-                    if (OSD_HandleChar(ev.key.keysym.unicode & 0x7f))
-                        keyBufferInsert(ev.key.keysym.unicode & 0x7f);
-                }
+                    (ev.key.keysym.unicode & 0xff80) == 0)
+                    handleTextChar(ev.key.keysym.unicode & 0x7f);
 
                 // hook in the osd
                 if ((j = OSD_HandleScanCode(code, (ev.key.type == SDL_KEYDOWN))) <= 0)

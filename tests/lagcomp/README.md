@@ -63,6 +63,19 @@ and smoke more than 32 map units ahead of the rocket test failures.
 Each rocket must leave visible smoke. The last puff of the previous shot
 can still be on screen when the next rocket launches.
 
+For Duke64, provide the mod locally with the full Duke GRP. This fixture
+uses the mod's launcher in slot 8 and checks its `MISSILELIGHT` sprite
+instead of the stock smoke animation. After the first movement tick there
+must be exactly one light within one unit of the rocket on each axis. A
+light left over after impact also fails the test.
+
+```sh
+NNB_BIN="$PWD/nnbuild" NNB_GRP=/path/to/DUKE3D.GRP \
+    PR_DUKE64=/path/to/duke64_nd32_beta3.pk3 PR_SCRIPT=launch \
+    PR_DELAYS="25 80" PR_JITTER=8 PR_LOSS=1 PR_HOSTOPT=--zeroping=all \
+    bash tests/sw/prediction.sh duke
+```
+
 The rocket speed check uses the picture timestamp from `NNB_AHEADLOG=2`.
 This is when prediction samples the rocket position. For older traces it
 uses the camera sample before drawing the room. A slow room draw can delay

@@ -12701,27 +12701,39 @@ public:
 
 // The games place their prompts beside their own HUDs. A fixed-width
 // font keeps the caret and highlight aligned even inside colour codes.
-void OSD_DrawChat(int y, bool team)
+int OSD_DrawChat(int y, bool team)
 {
     auto *line = OSD_ActiveLine();
-    if (!line || line == &osd->editor || g_forceHeadless || xdim < 160 || ydim < 100) return;
-    int const s = max(1, min(xdim / 360, (ydim + 85) / 300));
+    if (!line || line == &osd->editor || g_forceHeadless || xdim < 160 || ydim < 100) return 0;
+    int s;
+    int const columns = OSD_ChatColumns(&s);
     int const cell = 8*s, left = 4*s, x = left + 6*cell;
-    int const columns = min(72, (xdim*4/5 - x) / cell - 1);
-    y = clamp(y, 0, ydim-14*s);
-    line->scroll(columns);
-    int const lo = max(line->first() - line->start, 0);
-    int const hi = min(line->last() - line->start, columns);
+    auto const window = line->window(columns, 4);
+    int const height = (2 + 12*window.count)*s;
+    // At the bottom of the screen, grow upwards instead of covering the HUD.
+    if (y > ydim*3/4) y -= height - 14*s;
+    y = clamp(y, 0, ydim-height);
     int const panel = paletteGetClosestColorUpToIndex(12, 19, 30, 254);
     int const accent = paletteGetClosestColorUpToIndex(88, 211, 255, 254);
     int const highlight = paletteGetClosestColorUpToIndex(36, 90, 158, 254);
     ScreenOverlay screen;
-    screen.rect(left, y, (7+columns)*cell, 14*s, panel);
+    screen.rect(left, y, (7+columns)*cell, height, panel);
     screen.text(left+3*s, y+3*s, team ? "TEAM:" : "SAY:", s, accent);
-    if (hi > lo)
-        screen.rect(x+lo*cell, y+s, (hi-lo)*cell, 12*s, highlight);
-    screen.text(x, y+3*s, line->buf+line->start, s, whitecol, columns);
-    screen.rect(x+(line->pos-line->start)*cell-s, y+2*s, s, 10*s, accent);
+    if (window.above) screen.rect(x, y, columns*cell, s, accent);
+    if (window.below) screen.rect(x, y+height-s, columns*cell, s, accent);
+    int first = window.first;
+    for (int i = 0; i < window.count; ++i, y += 12*s)
+    {
+        auto const row = line->row(first, columns);
+        int const lo = max(line->first(), first), hi = min(line->last(), row.next);
+        if (hi > lo)
+            screen.rect(x+(lo-first)*cell, y+s, (hi-lo)*cell, 12*s, highlight);
+        screen.text(x, y+3*s, line->buf+first, s, whitecol, row.end-first);
+        if (line->pos >= first && line->pos < row.next)
+            screen.rect(x+(line->pos-first)*cell-s, y+2*s, s, 10*s, accent);
+        first = row.next;
+    }
+    return height;
 }
 
 // Shared by the games and spectators, above the top-right player list.

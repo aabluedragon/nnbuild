@@ -4,7 +4,7 @@ one large square room with nothing in it to hide behind, four places to
 start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
-Usage: room.py <file.map> [--wall|--card|--exit|--rr|--launch|--pickup|--rr-pickup|--subway|--marker|--rr-subway|--lift|--rr-lift|--fury-lift|--exhumed-lift|--sw-lift|--swing|--rr-swing|--fury-pit|--fury-shots|--fury-glass]
+Usage: room.py <file.map> [--wall|--card|--exit|--rr|--launch|--duke64-launch|--pickup|--rr-pickup|--subway|--marker|--rr-subway|--lift|--rr-lift|--fury-lift|--exhumed-lift|--sw-lift|--swing|--rr-swing|--fury-pit|--fury-shots|--fury-glass]
        room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact|--exhumed-fire|--exhumed-berries|--exhumed-stairs|--exhumed-cobra|--exhumed-wheel]
        room.py <file.map> [--bot-close|--bot-far|--bot-supply|--bot-ally|--bot-airstrike|--bot-garand|--bot-colts|--bot-eye|--bot-boost|--rr-bot-boost|--bot-holo]
        room.py <file.map> [--bot-escort|--rr-bot-escort|--exhumed-bot-escort|--blood-bot-escort] [--obstacles|--lift|--locked]
@@ -13,7 +13,8 @@ wall and leaves the starting pistol equipped for the impact replay check.
 The card variant puts a blue access switch in front of each start.
 The exit variant puts an end-of-level button in front of each start.
 The Redneck variant provides flat ground with no pickups for movement tests.
-The launch variant gives each player rockets and a clear flight to the east.
+The launch variants give each player rockets and a clear flight to the east.
+--duke64-launch uses the mod's launcher in weapon slot 8.
 The lift variants start in a two-stop elevator which can be used in both directions.
 The pickup variants put a shotgun on each player’s path, 6000 units ahead.
 The subway variants start the players on a car making four right turns.
@@ -52,7 +53,8 @@ rr_test = sys.argv[2:] in (["--rr"], ["--rr-pickup"], ["--rr-subway"], ["--rr-sw
 marker = sys.argv[2:] == ["--marker"]
 subway = marker or sys.argv[2:] in (["--subway"], ["--rr-subway"])
 swing = sys.argv[2:] in (["--swing"], ["--rr-swing"])
-launch = sys.argv[2:] == ["--launch"]
+duke64 = sys.argv[2:] == ["--duke64-launch"]
+launch = duke64 or sys.argv[2:] == ["--launch"]
 if pickup or launch:
     HALF = 13000
     STARTS = [(0, y) for y in (-6900, -2300, 2300, 6900)]
@@ -397,8 +399,8 @@ for n, (x, y) in enumerate(STARTS):
         sprites.append(sprite(x + 6000, y, 28))  # Shotgun
         continue
     if launch:
-        sprites.append(sprite(x, y, 23))   # RPG
-        sprites.append(sprite(x, y, 44))   # rockets
+        sprites.append(sprite(x, y, 29 if duke64 else 23))   # RPG
+        sprites.append(sprite(x, y, 42 if duke64 else 44))   # rockets
         continue
     if exit_test:
         # A usable end button in front of every multiplayer spawn.

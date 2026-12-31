@@ -3112,6 +3112,14 @@ void handleevents_updatemousestate(uint8_t state)
     g_mouseClickState = state == SDL_RELEASED ? MOUSE_RELEASED : MOUSE_PRESSED;
 }
 
+// Chat and the console consume characters directly. Gameplay may never
+// read the legacy ASCII queue, so only check its capacity on insertion.
+static void handleTextChar(char ch)
+{
+    if (OSD_HandleChar(ch) && !keyBufferFull())
+        keyBufferInsert(ch);
+}
+
 #if SDL_MAJOR_VERSION >= 2
 # ifdef __EMSCRIPTEN__
 // Clipboard access belongs to the browser's trusted copy/cut/paste event.
@@ -3476,11 +3484,8 @@ int32_t handleevents_pollsdl(void)
                 {
                     code = ev.text.text[j];
 
-                    if ((OSD_OSDKey() >= 128 || code != g_keyAsciiTable[OSD_OSDKey()]) && !keyBufferFull())
-                    {
-                        if (OSD_HandleChar(code))
-                            keyBufferInsert(code);
-                    }
+                    if (OSD_OSDKey() >= 128 || code != g_keyAsciiTable[OSD_OSDKey()])
+                        handleTextChar(code);
                 } while (j < SDL_TEXTINPUTEVENT_TEXT_SIZE-1 && ev.text.text[++j]);
                 break;
 
@@ -3533,7 +3538,7 @@ int32_t handleevents_pollsdl(void)
                     KMOD_LALT|KMOD_RALT|KMOD_LGUI|KMOD_RGUI;
 
                 // XXX: see osd.c, OSD_HandleChar(), there are more...
-                if (ev.key.type == SDL_KEYDOWN && !keyBufferFull() &&
+                if (ev.key.type == SDL_KEYDOWN &&
                     (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER ||
                      sc == SDL_SCANCODE_ESCAPE ||
                      sc == SDL_SCANCODE_BACKSPACE ||
@@ -3550,11 +3555,10 @@ int32_t handleevents_pollsdl(void)
                         case SDL_SCANCODE_TAB: keyvalue = '\t'; break;
                         default: keyvalue = sc - SDL_SCANCODE_A + 1; break;  // Ctrl+A --> 1, etc.
                     }
-                    if (OSD_HandleChar(keyvalue))
-                        keyBufferInsert(keyvalue);
+                    handleTextChar(keyvalue);
                 }
                 else if (ev.key.type == SDL_KEYDOWN &&
-                         ev.key.keysym.sym != g_keyAsciiTable[OSD_OSDKey()] && !keyBufferFull() &&
+                         (OSD_OSDKey() >= 128 || ev.key.keysym.sym != g_keyAsciiTable[OSD_OSDKey()]) &&
                          !SDL_IsTextInputActive())
                 {
                     /*
@@ -3628,10 +3632,7 @@ int32_t handleevents_pollsdl(void)
                     }
 
                     if ((unsigned)keyvalue <= 0x7Fu)
-                    {
-                        if (OSD_HandleChar(keyvalue))
-                            keyBufferInsert(keyvalue);
-                    }
+                        handleTextChar(keyvalue);
                 }
 
                 // initprintf("SDL2: got key %d, %d, %u\n", ev.key.keysym.scancode, code, ev.key.type);

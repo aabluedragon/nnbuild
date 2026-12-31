@@ -19,9 +19,10 @@ NNB_DATA=/folder/with/the/games python3 tests/statestream/client.py duke sw bloo
 
 The test starts its own X display, minimizes each window for seven seconds,
 then suspends the client process for three seconds as a separate test.
-After recovery it edits a chat message and a console command. It checks
-the selection on that display's clipboard, delivery to the server
-and recall from command history. `--port` changes the starting UDP port.
+After recovery it edits, cuts and pastes a two-line chat message, sends
+it once, then pastes the same clipboard into the console. It checks that
+the server receives both lines and that the console accepts only the first
+line and recalls it from command history. `--port` changes the starting UDP port.
 The [bot tests](../bots/README.md) list the other games and data variables.
 For a quick check without game files, use
 

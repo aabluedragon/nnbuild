@@ -63,6 +63,7 @@
 #   PR_SECONDS  client duration in seconds (default 50 for menu and 111 otherwise)
 #   PR_VERBOSE  1: also a line for every stretch of one key
 #   PR_HOSTOPT  more options for the host, e.g. --lockstep (Duke and SW)
+#   PR_DUKE64   path to duke64_nd32_beta3.pk3 to check the light in Duke's launch test
 #   PR_PORT     the first UDP port used (default 30500; two runs at once need two)
 #   NNB_BIN     the program, default nnbuild in this source tree
 #   NNB_HOST_BIN  optional different host build to check version compatibility
@@ -232,7 +233,9 @@ script() { # first game
             # wall destroys all three stars during MissileSetPos itself.
             echo "s6 waitview s1 key:2 s1 hold:Mouse1:0.075 s2 hold:Mouse1:0.08 s2 hold:Mouse1:0.075 s2 hold:Mouse1:0.1 s3"
         else
-            out="s6 waitview s1 key:5 s2"
+            local slot=5
+            if [[ -n ${PR_DUKE64:-} ]]; then slot=8; fi
+            out="s6 waitview s1 key:$slot s2"
             for ((i=0;i<5;++i)); do out="$out hold:Mouse1:0.06 s2"; done
             echo "$out s3"
         fi
@@ -548,6 +551,7 @@ run() { # game delay
     elif [[ ${PR_SCRIPT:-keys} == launch ]]; then
         playerenv+=(NNB_VIEWLOG=3 NNB_FIRELOG=3)
         if [[ $game == sw ]]; then playerenv+=(NNB_AHEADLOG=1 NNB_TSWATCH=2100,24)
+        elif [[ -n ${PR_DUKE64:-} ]]; then playerenv+=(NNB_AHEADLOG=2 NNB_TSWATCH=2605,1241)
         else playerenv+=(NNB_AHEADLOG=2 NNB_TSWATCH=2329,290); fi  # picture time, smoke and directional RPG frames
     fi
     mkeys=(LD_PRELOAD="$KEYS_LIB" NNB_KEYS="$(script 14 "$game")" NNB_TEST_MOUSE_HZ="${PR_MOUSE_HZ:-250}")
@@ -611,7 +615,16 @@ run() { # game delay
                 playerenv+=(NNB_TSWATCH=6715,6 NNB_FIRELOG=3 NNB_TESTFACE=2 NNB_TESTFIRE=1)
                 echo "cl_autoaim 0" >> "$T/player/autoexec.cfg"
             elif [[ ${PR_SCRIPT:-keys} == wall || ${PR_SCRIPT:-keys} == card || ${PR_SCRIPT:-keys} == launch ]]; then
-                python3 -I "$HERE/../lagcomp/room.py" "$T/host/test.map" "--$PR_SCRIPT" || return 1
+                local variant="--$PR_SCRIPT"
+                if [[ $PR_SCRIPT == launch && -n ${PR_DUKE64:-} ]]; then
+                    variant=--duke64-launch
+                    [[ -f $PR_DUKE64 ]] || { echo "Missing mod: $PR_DUKE64" >&2; return 1; }
+                    for who in host player; do
+                        ln -s "$(realpath "$PR_DUKE64")" "$T/$who/duke64.pk3" || return 1
+                    done
+                    common+=(-gduke64.pk3)
+                fi
+                python3 -I "$HERE/../lagcomp/room.py" "$T/host/test.map" "$variant" || return 1
                 cp "$T/host/test.map" "$T/player/test.map" || return 1
                 level=(-map test.map)
                 hostenv+=(NNB_STREAMLOG=1)

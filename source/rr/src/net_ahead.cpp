@@ -41,6 +41,7 @@ static bool Ahead_NotNow(void)
 
 // Dynamite flies as a projectile does (it is thrown, and bounces).
 static bool Ahead_IsBomb(int i) { return sprite[i].picnum == HEAVYHBOMB; }
+static constexpr auto Ahead_OwnerOf = nullptr; // use the sprite's owner directly
 static bool Ahead_CanReach(int, vec3_t const &) { return true; }
 
 #define NNB_AHEAD_EXTKEYS 0

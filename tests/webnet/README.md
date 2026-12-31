@@ -230,6 +230,22 @@ page should attempt to rejoin once. `chord:ControlLeft+ShiftLeft+ArrowLeft`
 selects a word while editing a message. Testing the browser clipboard
 requires actual desktop shortcuts in a focused browser window.
 
+### Blood chat after movement
+
+Run the browser against a private dedicated host with the native binary,
+the Blood data folder and the directory containing the web build.
+
+```sh
+NNB_BIN="$PWD/nnbuild" NNB_BLOOD=/path/to/blood \
+    python3 tests/webnet/game/blood_chat.py --dist dist/web-blood
+```
+
+The test presses 74 movement keys, opens chat with T without opening the
+console, types two lines with Shift+Enter, edits the first line with Up,
+sends once and cancels another draft. It checks the complete text on the
+host. Add `--jspi` for the JSPI build or `--bits 64` for memory64.
+`--work /path/to/new-directory` keeps the screenshots and logs.
+
 ## What has been run
 
 On Linux x86-64, against a 64-bit native host:

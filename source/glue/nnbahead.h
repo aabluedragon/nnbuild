@@ -916,7 +916,9 @@ static inline void NNB_AheadTouchSprite(nnb_ahead_t &a, int i)
         fprintf(stderr, "ahead: sprite %d (tile %d) touched in tick %d at %u ms\n", i, (int)sprite[i].picnum, (int)a.runTick, (unsigned)timerGetTicks());
     if (a.touchedSprite[i] < 0)
     {
-        a.endSprite[i].picnum = -1;
+        // A predicted impact can delete the sprite before the first
+        // record, with no comparison run to recover its original tile.
+        a.endSprite[i].picnum = sprite[i].picnum;
         a.endSprite[i].hiddenUntil = 0;
         a.numTouched++;
     }
@@ -3275,7 +3277,8 @@ static inline void NNB_AheadAddTsprites(nnb_zpcull_t &cull)
         int const i = f.matchOwner;
         bool const same = i >= 0 && (a.held[i] == f.confirmed || (a.touchedSprite[i] >= 0 && sprite[i].picnum == f.launch.pic));
         vec3_t const step = { q.x - p.x, q.y - p.y, q.z - p.z };
-        nnb_zptrail_t const route = { f.launch.pic, tsprite[trail[n].sprite].xyz, step, n, f.launch.started };
+        int const head = trail[n].sprite;
+        nnb_zptrail_t const route = { f.launch.pic, tsprite[head].xyz, step, n, f.launch.started, head };
         cull.trail(f.owner, same ? i : -1, route, step.x, step.y, step.z >> 4);
     }
 }

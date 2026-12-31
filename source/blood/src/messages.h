@@ -27,7 +27,11 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "player.h"
 
 #define kMessageLogSize 32
-#define kMaxMessageTextLength 81
+// The existing chat receiver accepts 95 bytes plus NUL. Keep the whole
+// message in the HUD log after adding a player name and the team prefix.
+constexpr int kPlayerChatBytes = 96;
+constexpr int kMaxMessageTextLength = 128;
+static_assert(kPlayerChatBytes + MAXPLAYERNAME + sizeof(" (TEAM) : ") <= kMaxMessageTextLength, "chat display buffer");
 
 enum MESSAGE_PRIORITY {
     MESSAGE_PRIORITY_PICKUP = -10,
@@ -88,7 +92,7 @@ private:
 class CPlayerMsg
 {
 public:
-    char text[41];
+    char text[kPlayerChatBytes];
     char bTeamMessage;
     CPlayerMsg() { Clear(); }
     void Begin(bool team);

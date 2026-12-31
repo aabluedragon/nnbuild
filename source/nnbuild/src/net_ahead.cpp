@@ -12,6 +12,7 @@
 // go to NNB_AheadHeard (sounds.cpp).
 
 #include "duke3d.h"
+#include "conlabels.h"
 #include "net_predict.h"
 #include "oldnet.h"
 
@@ -42,6 +43,16 @@ static bool Ahead_NotNow(void)
 }
 
 static bool Ahead_IsBomb(int i) { return !FURY && sprite[i].picnum == HEAVYHBOMB; }
+
+static int Ahead_OwnerOf(int i)
+{
+    auto const &s = sprite[i];
+    // User actors own themselves. The spawn parent survives in ActorData
+    // even when a snapshot installs a light without a local spawn callback.
+    if (s.owner == i && actor[i].htpicnum == RPG && s.picnum == C_MissileLightTile())
+        return actor[i].htowner;
+    return s.owner;
+}
 
 static bool Ahead_CanReach(int i, vec3_t const &at)
 {

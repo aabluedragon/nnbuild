@@ -105,11 +105,19 @@ def play(game, root, port, clipboard):
         type_text("beta")
         keys("ctrl+a", "ctrl+c")
         check_selection("braalpha beta")
+        keys("End", "shift+Return")
+        type_text("charliedelta")
+        keys("ctrl+a", "ctrl+x")
+        check_selection("braalpha beta\ncharliedelta")
+        keys("ctrl+v", "ctrl+a", "ctrl+c")
+        check_selection("braalpha beta\ncharliedelta")
         keys("Return")
-        wait_for(lambda: "braalpha beta" in log(root), "the edited message on the host")
+        wait_for(lambda: "braalpha beta" in log(root) and "charliedelta" in log(root),
+                 "both lines of the edited message on the host")
         time.sleep(.4)
         keys("grave")
         time.sleep(.65)
+        # The console must take only the first line of the same clipboard.
         type_text("echo ")
         keys("ctrl+v", "ctrl+Left", "ctrl+shift+Right", "ctrl+x")
         check_selection("beta")
@@ -124,9 +132,10 @@ def play(game, root, port, clipboard):
         # after replacing the selection made when checking the history.
         keys("Home", "Right", "Right", "Right", "Delete", "Tab", "ctrl+a", "ctrl+c")
         check_selection("echo braalpha test")
-        if "braalpha test" in log(root) or log(root).count("braalpha beta") != 1:
+        if ("braalpha test" in log(root) or log(root).count("braalpha beta") != 1
+                or log(root).count("charliedelta") != 1):
             raise RuntimeError(f"{game}: unexpected chat delivery")
-        print(f"{game}: restored, resumed, sent one edited message, executed and recalled the command", flush=True)
+        print(f"{game}: restored, resumed, sent a two-line message, executed and recalled the command", flush=True)
     finally:
         match.stop(processes)
 

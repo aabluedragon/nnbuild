@@ -461,21 +461,23 @@ static inline bool NNB_AheadTsMade(int j);   // nnbahead.h
 // Supply an actual one-tick step, never a correction or a portal jump.
 struct nnb_zptrail_t
 {
-    enum { capacity = 32 };
     int pic;
     vec3_t tip, step;
     int flight; // local trajectory slot, or -1 for a remote catch-up
     double started;
+    int head; // the displayed projectile's tsprite, -1 if outside the view
 };
 
 struct nnb_zpcull_t;
-using nnb_zptrailfn_t = void (*)(nnb_zpcull_t &, nnb_zptrail_t const &, int const *, int);
+using nnb_zptrailfn_t = void (*)(nnb_zpcull_t &, nnb_zptrail_t const &, int16_t *, int);
 
 struct nnb_zpcull_t
 {
     uint8_t hidden[bitmap_size(MAXSPRITESONSCREEN)];
     bool any = false;
     nnb_zptrailfn_t alignTrail = nullptr;
+
+    bool isHidden(int j) const { return any && bitmap_test(hidden, j); }
 
     void hide(int j)
     {
@@ -496,7 +498,11 @@ struct nnb_zpcull_t
         if (!(wx || wy || wz))
             return;
         auto const &tip = route.tip;
-        int pieces[nnb_zptrail_t::capacity], count = 0;
+        // A mod's smoke alone can fill 32 slots before its attached light
+        // is encountered. Collect every visible child once. The renderer
+        // can compact this scratch list in place when drawing the trail.
+        int16_t pieces[MAXSPRITESONSCREEN];
+        int count = 0;
         for (int j = 0; j < spritesortcnt; ++j)
         {
             // Until confirmation, the preview can share its slot with
@@ -508,12 +514,14 @@ struct nnb_zpcull_t
             auto const &t = tsprite[j];
             if (parent < 0 || t.owner == parent || maker != parent)
                 continue;
-            if (alignTrail && count < nnb_zptrail_t::capacity && !(any && bitmap_test(hidden, j)))
-                pieces[count++] = j;
+            if (alignTrail && !isHidden(j))
+                pieces[count++] = (int16_t)j;
             if (((int64_t)t.x - tip.x) * wx + ((int64_t)t.y - tip.y) * wy + (((int64_t)t.z - tip.z) >> 4) * wz > 0)
                 hide(j);
         }
-        if (count && (route.step.x || route.step.y))
+        // The last live child may be gone while the displayed projectile
+        // is still in flight. Its attached effects still need a draw pass.
+        if (alignTrail && (route.step.x || route.step.y))
             alignTrail(*this, route, pieces, count);
     }
 
@@ -587,17 +595,18 @@ static inline void NNB_ZpCatchTsprites(uint32_t now, nnb_zpcull_t &cull)
         // (Not one the run ahead made of that number: another projectile.
         // A star thrown just now was drawn with the slide of the one before
         // it, stuck in a wall, and leapt 1150 units when that ended.)
-        bool first = true;
+        int head = -1;
         for (int j = 0; j < spritesortcnt; j++)
             if (tsprite[j].owner == c.sprite && !NNB_AheadTsMade(j))
             {
                 tsprite[j].x += ox;
                 tsprite[j].y += oy;
-                if (first || (unsigned)tsprite[j].sectnum >= (unsigned)numsectors
+                if (head < 0 || (unsigned)tsprite[j].sectnum >= (unsigned)numsectors
                     || tsprite[j].z < getflorzofslope(tsprite[j].sectnum, tsprite[j].x, tsprite[j].y) - 256)
                     tsprite[j].z += oz;
-                if (first)
+                if (head < 0)
                 {
+                    head = j;
                     // The interpolated projectile belongs to the sector it
                     // occupied at this point on the simulated route. Keeping
                     // the authoritative final sector here makes TROR sprites
@@ -615,7 +624,6 @@ static inline void NNB_ZpCatchTsprites(uint32_t now, nnb_zpcull_t &cull)
                 }
                 if ((unsigned)drawSect < (unsigned)numsectors && !bitmap_test(gotsector, drawSect))
                     cull.hide(j);
-                first = false;
             }
         // The way still to go, from where it is drawn (z as x and y).
         int64_t const wx = -(int64_t)ox, wy = -(int64_t)oy, wz = -(int64_t)oz >> 4;
@@ -624,7 +632,7 @@ static inline void NNB_ZpCatchTsprites(uint32_t now, nnb_zpcull_t &cull)
         vec3_t step = {};
         if (cull.alignTrail && c.pathCount > 1 && !c.path[1].snap)
             step = { c.path[1].x - c.path[0].x, c.path[1].y - c.path[0].y, c.path[1].z - c.path[0].z };
-        cull.trail(c.sprite, c.sprite, { c.picnum, { dx, dy, dz }, step, -1, 0. }, wx, wy, wz);
+        cull.trail(c.sprite, c.sprite, { c.picnum, { dx, dy, dz }, step, -1, 0., head }, wx, wy, wz);
     }
 }
 
@@ -940,7 +948,8 @@ static inline void NNB_ZpHideTsprites(void)
 
 // And last thing in it: the projectiles catching up are put on their way, and
 // the impacts are added, finished as they are.
-static inline void NNB_ZpAddTsprites(nnb_zptrailfn_t alignTrail = nullptr)
+static inline void NNB_ZpAddTsprites(nnb_zptrailfn_t alignTrail = nullptr,
+                                     void (*alignMatch)(nnb_zpcull_t const &, int) = nullptr)
 {
     auto &z = NNB_Zp();
     if (g_nnbAhead)
@@ -948,8 +957,13 @@ static inline void NNB_ZpAddTsprites(nnb_zptrailfn_t alignTrail = nullptr)
     uint32_t const now = timerGetTicks();
     nnb_zpcull_t cull;
     cull.alignTrail = alignTrail;
+    int const matchCount = spritesortcnt;
     NNB_AheadAddTsprites(cull);
     NNB_ZpCatchTsprites(now, cull);
+    // At this point even a remote projectile has its final position.
+    // Keep the original range separate from predicted copies of its slot.
+    if (alignMatch)
+        alignMatch(cull, matchCount);
 
     // Testing aid: NNB_TSWATCH=<tile>[,<tiles>] prints where each sprite of
     // that tile (or of the seven after it, or of <tiles> from it: the views of
@@ -975,7 +989,7 @@ static inline void NNB_ZpAddTsprites(nnb_zptrailfn_t alignTrail = nullptr)
     };
     if (tsWatch >= 0)
         for (int j = 0; j < spritesortcnt; ++j)
-            if (!cull.any || !bitmap_test(cull.hidden, j))
+            if (!cull.isHidden(j))
                 watch(j, -1, NNB_AheadTsMaker(j));
     cull.apply();
 

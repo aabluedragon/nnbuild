@@ -286,7 +286,8 @@ void OSD_HandleWheel(void);
 // takes precedence when opened on top of a message in progress.
 void OSD_BeginChat(char *buffer, int capacity, bool (*active)());
 int OSD_ChatResult(); // -1 cancel, 0 editing, 1 submit
-void OSD_DrawChat(int y, bool team = false);
+int OSD_ChatColumns(int *scale = nullptr);
+int OSD_DrawChat(int y, bool team = false); // height in pixels
 nnb_line_t *OSD_ActiveLine();
 bool OSD_EditKey(uint8_t scanCode, bool ctrl, bool shift);
 void OSD_HandleClipboard(char const *text);

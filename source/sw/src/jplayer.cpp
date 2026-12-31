@@ -52,6 +52,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "pal.h"
 
 #include "nnbbots.h"
+#include "nnbhudtext.h"
 
 // PLAYER QUOTES TO OTHER PLAYERS ////////////////////////////////////////////////////////////
 
@@ -114,38 +115,19 @@ int gametext(int x,int y,char *t,char s,short dabits)
     return x;
 }
 
+static int miniTextWidth(const char *text)
+{
+    int width = 0;
+    for (; *text >= ' ' && *text <= '~'; ++text)
+        width += *text == ' ' ? 4 : tilesiz[2930 + *text - '!'].x;
+    return width;
+}
+
 int minigametext(int x,int y,const char *t,short dabits)
 {
-    short ac,newx;
-    char centre;
-    const char *oldt;
-
-    centre = (x == (320>>1));
-    newx = 0;
-    oldt = t;
-
-    if (centre)
-    {
-        while (*t)
-        {
-            if (*t == 32) {newx+=4; t++; continue; }
-            else ac = *t - '!' + 2930;
-
-            if ((ac < 2930 || ac > 3023) && *t != asc_Space) break;
-
-            if (*t > asc_Space && *t < 127)
-            {
-                newx += tilesiz[ac].x;
-            }
-            else
-                x += 4;
-
-            t++;
-        }
-
-        t = oldt;
-        x = (320>>1)-(newx>>1);
-    }
+    short ac;
+    if (x == (320>>1))
+        x -= miniTextWidth(t) >> 1;
 
     while (*t)
     {
@@ -211,8 +193,6 @@ char user_quote[MAXUSERQUOTES][256];
 
 void adduserquote(const char *daquote)
 {
-    int i;
-
     // A tick run again from the host's state (state sync, latejoin.cpp): what
     // it says was said the first time.
     if (SW_NetResyncRerun())
@@ -225,19 +205,28 @@ void adduserquote(const char *daquote)
 
     SetRedrawScreen(Player+myconnectindex);
 
-    for (i=MAXUSERQUOTES-1; i>0; i--)
-    {
-        memcpy(user_quote[i],user_quote[i-1], sizeof(user_quote[i]));
-        quoteStarted[i] = quoteStarted[i-1];
-        user_quote_time[i] = user_quote_time[i-1];
-    }
-    Bstrncpyz(user_quote[0], daquote, sizeof(user_quote[0]));
+    // The mini font draws one row at a time. Split only the HUD copy so
+    // the console and the network still see a single message.
+    char text[sizeof(user_quote[0])];
+    Bstrncpyz(text, daquote, sizeof(text));
     if (CommEnabled)
-        OSD_RememberMessage(user_quote[0]);
+        OSD_RememberMessage(text);
     if (g_forceHeadless)
-        OSD_Printf("%s\n", user_quote[0]);
-    quoteStarted[0] = timerGetTicks();
-    user_quote_time[0] = 180;
+        OSD_Printf("%s\n", text);
+    uint32_t const now = timerGetTicks();
+    const char *next = text;
+    do
+    {
+        for (int i=MAXUSERQUOTES-1; i>0; i--)
+        {
+            memcpy(user_quote[i],user_quote[i-1], sizeof(user_quote[i]));
+            quoteStarted[i] = quoteStarted[i-1];
+            user_quote_time[i] = user_quote_time[i-1];
+        }
+        next = NNB_HudLine(user_quote[0], next, 304, miniTextWidth);
+        quoteStarted[0] = now;
+        user_quote_time[0] = 180;
+    } while (*next);
 }
 
 void operatefta(void)

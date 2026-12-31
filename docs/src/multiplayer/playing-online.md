@@ -746,7 +746,12 @@ nothing in the match.
 
 ## Chat commands
 
-You can edit messages before sending them. These keys also work in the
+Press **T** to chat. Long lines wrap as you type. Press **Shift+Enter**
+to start another line in the same message, **Enter** to send the whole
+message, or **Esc** to cancel. Use Up and Down to move between rows,
+and Ctrl+Home or Ctrl+End to jump to the beginning or end of the draft.
+
+The following editing shortcuts also work in the
 [in-game console](../reference/console-commands.md#how-to-enter-commands).
 
 | Keys | Action |
@@ -755,17 +760,19 @@ You can edit messages before sending them. These keys also work in the
 | Ctrl+Left and Ctrl+Right | Move one word |
 | Home and End | Jump to the start or end of the line |
 | Shift with any of the moves above | Select or extend a selection |
-| Ctrl+A | Select the whole line |
+| Ctrl+A | Select the whole message or command |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut and paste using your clipboard |
 
-On macOS you can use Command for clipboard shortcuts. Pasting inserts
-printable ASCII text from the first line that fits the message or command
-buffer. Press Enter to send the message or run the command.
+On macOS you can use Command for clipboard shortcuts. Chat preserves
+line breaks when you paste. The console takes only the first line.
+Both accept printable ASCII text up to the game's length limit.
+Pasting never sends a message or runs a command.
 
 Some servers run scripts that answer commands typed in the chat box. A message
-that starts with `!` is such a command, for example `!rules`. It goes to the
-server only, and the answer is shown only to you. If the server has no such
-command, you get `Unknown server command.`
+that starts with `!` is such a command, for example `!rules`. Chat turns line
+breaks in a command into spaces and sends it only to the server. Only you
+see the answer. If the server has no such command, you get
+`Unknown server command.`
 
 ## Other games
 

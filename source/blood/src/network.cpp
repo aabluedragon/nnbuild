@@ -1222,7 +1222,7 @@ void netGetPackets(void)
 {
     short nPlayer;
     short nSize;
-    char buffer[128];
+    char buffer[kMaxMessageTextLength];
     ChatPipe_Poll();
     netScorePingPulse();
     // NNBuild: a player on its way into a running match leaves what comes in
@@ -1345,7 +1345,7 @@ void netGetPackets(void)
         }
         case 8: // team message
         {
-            char zText[96];     // with the name it fits the line (buffer)
+            char zText[kPlayerChatBytes];
             NNB_Get32(&r);  // the sender's number
             int nLength = 0;
             const uint8_t *pText = NNB_GetRest(&r, &nLength);
@@ -1355,7 +1355,7 @@ void netGetPackets(void)
             const char *pPacket = zText;
             if (pPacket[0] != '/' || (pPacket[0] == '/' && (!pPacket[1] || (pPacket[1] >= '1' && pPacket[1] <= '8' && pPacket[1] - '1' == myconnectindex))))
             {
-                sprintf(buffer, !VanillaMode() ? "%s (TEAM): %s" : "%s (TEAM) : %s", gProfile[nPlayer].name, pPacket);
+                Bsnprintf(buffer, sizeof(buffer), !VanillaMode() ? "%s (TEAM): %s" : "%s (TEAM) : %s", gProfile[nPlayer].name, pPacket);
                 viewSetMessage(buffer, gColorMsg && !VanillaMode() ? playerColorPalMessage(gPlayer[nPlayer].teamId) : 0);
                 if (gChatSnd) // trigger message beep
                     sndStartSample("DMRADIO", 128, -1);
@@ -1364,7 +1364,7 @@ void netGetPackets(void)
         }
         case 3:
         {
-            char zText[96];     // with the name it fits the line (buffer)
+            char zText[kPlayerChatBytes];
             NNB_Get32(&r);  // the sender's number
             int nLength = 0;
             const uint8_t *pText = NNB_GetRest(&r, &nLength);
@@ -1374,7 +1374,7 @@ void netGetPackets(void)
             const char *pPacket = zText;
             if (pPacket[0] != '/' || (pPacket[0] == '/' && (!pPacket[1] || (pPacket[1] >= '1' && pPacket[1] <= '8' && pPacket[1] - '1' == myconnectindex))))
             {
-                sprintf(buffer, !VanillaMode() ? "%s: %s" : "%s : %s", gProfile[nPlayer].name, pPacket);
+                Bsnprintf(buffer, sizeof(buffer), !VanillaMode() ? "%s: %s" : "%s : %s", gProfile[nPlayer].name, pPacket);
                 viewSetMessage(buffer, gColorMsg && !VanillaMode() ? playerColorPalMessage(gPlayer[nPlayer].teamId) : 0);
                 if (gChatSnd) // trigger message beep
                     sndStartSample("DMRADIO", 128, -1);

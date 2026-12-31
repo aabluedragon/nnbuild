@@ -169,6 +169,8 @@ static osdsymbol_t *lastmatch;
 
 void OSD_BeginChat(char *buffer, int capacity, bool (*active)())
 {
+    // Discard the key that opened chat and any earlier gameplay text.
+    keyFlushChars();
     chatLine.bind(buffer, min(capacity, OSDEDITLENGTH));
     chatActive = active;
     chatResult = 0;
@@ -177,9 +179,22 @@ void OSD_BeginChat(char *buffer, int capacity, bool (*active)())
 int OSD_ChatResult()
 {
     int const result = chatResult;
+    // A server command must stay private even if a pasted newline
+    // immediately follows its name. Send it as a single command.
+    if (result > 0 && chatLine.buf[0] == '!')
+        for (char *p = chatLine.buf; *p; ++p)
+            if (*p == '\n') *p = ' ';
     if (result) chatActive = nullptr;
     chatResult = 0;
     return result;
+}
+
+int OSD_ChatColumns(int *scale)
+{
+    int const s = max(1, min(xdim / 360, (ydim + 85) / 300));
+    if (scale) *scale = s;
+    // Leave room for the label, the caret and the right-hand HUD.
+    return max(1, min(72, (xdim*4/5 - 4*s) / (8*s) - 7));
 }
 
 nnb_line_t *OSD_ActiveLine()
@@ -194,9 +209,9 @@ nnb_line_t *OSD_ActiveLine()
 void OSD_HandleClipboard(char const *text)
 {
     auto *line = OSD_ActiveLine();
-    if (!line || (line == &osd->editor && !osd->text.useclipboard)) return;
+    if (!line || (line == &chatLine ? chatResult != 0 : !osd->text.useclipboard)) return;
     lastmatch = nullptr;
-    line->paste(text);
+    line->paste(text, line == &chatLine);
 }
 
 // Use the modifiers of the event, even if the whole chord was pressed
@@ -205,15 +220,28 @@ bool OSD_EditKey(uint8_t key, bool ctrl, bool shift)
 {
     auto *line = OSD_ActiveLine();
     if (!line) return false;
+    if (line == &chatLine && chatResult) return true;
     switch (key)
     {
+        case sc_Enter:
+        case sc_kpad_Enter:
+            if (line != &chatLine || !shift || ctrl) return false;
+            line->insertBreak();
+            break;
+        case sc_UpArrow:
+        case sc_DownArrow:
+            if (line != &chatLine) return false;
+            line->moveRow(key == sc_UpArrow ? -1 : 1, OSD_ChatColumns(), shift);
+            break;
         case sc_LeftArrow:  line->move(-1, ctrl, shift); break;
         case sc_RightArrow: line->move(1, ctrl, shift); break;
         case sc_BackSpace:  line->erase(-1, ctrl); break;
         case sc_Delete:     line->erase(1, ctrl); break;
         case sc_Home:
         case sc_End:
-            if (ctrl && !shift && line == &osd->editor)
+            if (line == &chatLine && !ctrl)
+                line->lineEdge(key == sc_End, shift);
+            else if (ctrl && !shift && line == &osd->editor)
                 osd->draw.head = key == sc_Home ? osd->text.lines-1 : 0;
             else
                 line->seek(key == sc_Home ? 0 : line->len, shift);
