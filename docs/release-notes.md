@@ -8,6 +8,18 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Blood's browser client accepts chat after extended movement. Press **T**
+  and start typing without having to open and close the console first.
+- Across all games, **Shift+Enter** adds a line to a chat message. Long
+  lines wrap as you type. Use the arrow keys to edit earlier lines, paste
+  multiple lines, then press **Enter** to send or **Esc** to cancel.
+- In Duke64 multiplayer, the missile launcher's glow stays on the rocket
+  for the shooter and other players, even during overlapping shots.
+- A prop destroyed before the first prediction update stays out of view
+  while the client waits for the server to confirm the hit.
+
+## Also in 1.0.103
+
 - Blood's shotgun now uses the same spread on the client and host. This
   fixes objects that appeared to shatter and then come back. Across all
   games, a broken prop stays out of view during prediction even when
