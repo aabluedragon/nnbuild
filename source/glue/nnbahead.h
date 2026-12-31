@@ -3392,16 +3392,25 @@ static inline void NNB_AheadAddTsprites(nnb_zpcull_t &cull)
     NNB_AheadKeepWay(a);
     for (int n = 0; n < a.numFlights; ++n)
     {
-        int const end = trail[n].end;
-        if (!end)
-            continue;
         auto &f = a.flight[n];
+        int const end = trail[n].end;
+        if (!end && !(f.guided && f.ended && f.missing))
+            continue;
+        int const i = f.matchOwner;
+        bool const same = i >= 0 && (a.held[i] == f.confirmed || (a.touchedSprite[i] >= 0 && sprite[i].picnum == f.launch.pic));
+        if (!end)
+        {
+            // A slow frame can show the predicted impact before the match
+            // retires its last missile light. There is no longer a moving
+            // tip to clip against. Keep the smoke and explosion intact.
+            nnb_zptrail_t const route = { f.launch.pic, {}, {}, n, f.launch.started, -1 };
+            cull.trail(f.owner, same ? i : -1, route, 0, 0, 0);
+            continue;
+        }
         auto const p = f.drawn(end - 1), q = f.drawn(end);
         // A portal displacement is not the direction of travel.
         if (NNB_AheadWarp(p.x, p.y, p.z, p.sectnum, q))
             continue;
-        int const i = f.matchOwner;
-        bool const same = i >= 0 && (a.held[i] == f.confirmed || (a.touchedSprite[i] >= 0 && sprite[i].picnum == f.launch.pic));
         vec3_t const step = { q.x - p.x, q.y - p.y, q.z - p.z };
         int const head = trail[n].sprite;
         nnb_zptrail_t const route = { f.launch.pic, tsprite[head].xyz, step, n, f.launch.started, head };

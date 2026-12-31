@@ -465,7 +465,7 @@ struct nnb_zptrail_t
     vec3_t tip, step;
     int flight; // local trajectory slot, or -1 for a remote catch-up
     double started;
-    int head; // the displayed projectile's tsprite, -1 if outside the view
+    int head; // the displayed projectile's tsprite, -1 if outside the view or after impact
 };
 
 struct nnb_zpcull_t;
@@ -495,7 +495,8 @@ struct nnb_zpcull_t
 
     void trail(int predicted, int match, nnb_zptrail_t const &route, int64_t wx, int64_t wy, int64_t wz)
     {
-        if (!(wx || wy || wz))
+        bool const finished = route.flight >= 0 && route.head < 0;
+        if (!(wx || wy || wz) && !finished)
             return;
         auto const &tip = route.tip;
         // A mod's smoke alone can fill 32 slots before its attached light
@@ -521,7 +522,7 @@ struct nnb_zpcull_t
         }
         // The last live child may be gone while the displayed projectile
         // is still in flight. Its attached effects still need a draw pass.
-        if (alignTrail && (route.step.x || route.step.y))
+        if (alignTrail && (finished || route.step.x || route.step.y))
             alignTrail(*this, route, pieces, count);
     }
 

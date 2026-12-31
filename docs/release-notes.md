@@ -10,8 +10,8 @@ before 1.0.0, and every later release contains everything they had.
 
 - Duke64's heat-seeking missiles follow moving targets in multiplayer
   and keep their spiral as the server confirms the shot. The glow stays
-  on the missile and the smoke follows its turns. Ordinary rockets still
-  fly straight.
+  on the missile until impact, even on a slow frame, and the smoke
+  follows its turns. Ordinary rockets still fly straight.
 - Joining a co-op or team match now gives mod scripts the correct team
   rules, so Duke64 missiles ignore teammates.
 - On Android, a single tap of Backspace now deletes just one character

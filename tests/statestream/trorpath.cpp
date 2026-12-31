@@ -1047,6 +1047,34 @@ static void checkTrails()
     a.pictureTime += 30.;
     draw(80);
     assert(spritesortcnt == 5 && visible(56) && visible(90));
+    // On a slow draw the local impact can already be visible while the
+    // server still has the last guided missile light. Retire that light
+    // without removing its smoke or another missile's light.
+    {
+        f.guided = f.ended = f.missing = true;
+        a.pictureTime += 40.;
+        a.numTs[1] = 2;
+        spritesortcnt = 3;
+        drawn[0].owner = 90;
+        drawn[1].owner = 91;
+        drawn[2].owner = 92;
+        drawn[2].picnum = 1890;
+        drawn[2].x = f.pose(f.count - 1).x + 80; // explosion beyond the last airborne sample
+        drawn[0].picnum = drawn[1].picnum = 3845;
+        sprite[90].owner = sprite[92].owner = 80;
+        sprite[91].owner = 81;
+        NNB_ZpAddTsprites([](nnb_zpcull_t &cull, nnb_zptrail_t const &route, int16_t *pieces, int count) {
+            assert(route.flight == 0 && route.head < 0 && count == 3);
+            for (int j = 0; j < count; ++j)
+                if (tsprite[pieces[j]].picnum == 3845)
+                    cull.hide(pieces[j]);
+        });
+        assert(!visible(90) && visible(91) && visible(92) && visible(55) && !visible(54));
+        sprite[91].owner = sprite[92].owner = 0;
+        f.guided = f.ended = f.missing = false;
+        a.pictureTime -= 40.;
+        a.numTs[1] = 4;
+    }
     // A snapshot loaded the same effect with a different vertical age.
     // Only the predicted puff is drawn. Preserve a coincident effect from
     // another parent even if the snapshot happened to reuse this slot.
