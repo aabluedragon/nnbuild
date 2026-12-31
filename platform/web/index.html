@@ -126,6 +126,8 @@
   #touch .bl .menu-keys .b { grid-row: 2; font-size: calc(.53 * var(--u)); }
   #touch .bl .menu-keys [data-code="ArrowUp"] { grid-column: 2; grid-row: 1; }
   #touch .br .menu-keys .b { min-width: calc(2.2 * var(--u)); }
+  #touch.typing .menu-keys [data-code="Escape"],
+  #touch:not(.typing) .menu-keys [data-code="Backspace"] { display: none; }
   #touch .br [data-code="Enter"] { border-color: #2ec4ff; }
   #touch.compact .bl .menu-keys { grid-template-columns: repeat(4, var(--u)); }
   #touch.compact .bl .menu-keys [data-code] { grid-column: auto; grid-row: auto; }
@@ -154,7 +156,7 @@
     <button id="importchoose"></button>
     <button class="plain" id="importcancel">Cancel</button>
   </div>
-  <input id="touchtype" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <input id="touchtype" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
 </div>
 
 <div id="notice" role="alert" hidden></div>
@@ -1658,7 +1660,17 @@ function tapKey(code, key) { sendKey(code, true, key); setTimeout(() => sendKey(
 // text field whose letters are passed on as key presses. The games take a
 // character from its key and Shift, as on a US keyboard: '!' is Shift and 1.
 const typeField = $('touchtype');
-function openTyping() { typeField.value = ''; typeField.focus({ preventScroll: true }); }
+// Some phone keyboards have no Backspace key event, and won't issue a
+// deletion at all in an empty field. Keep one invisible character behind
+// the caret. The actual draft and selection always belong to the game.
+function resetTyping() {
+  typeField.value = '\u200b';
+  typeField.setSelectionRange(1, 1);
+}
+function openTyping() {
+  resetTyping();
+  typeField.focus({ preventScroll: true });
+}
 const TYPE_KEYS = { ' ': 'Space', '-': 'Minus', '=': 'Equal', '[': 'BracketLeft', ']': 'BracketRight',
                     '\\': 'Backslash', ';': 'Semicolon', "'": 'Quote', ',': 'Comma', '.': 'Period', '/': 'Slash',
                     '`': 'Backquote' };
@@ -1682,16 +1694,38 @@ function typeChar(ch) {
   sendKey(code, true, ch); sendKey(code, false, ch);
   if (shift) sendKey('ShiftLeft', false, 'Shift');
 }
+function typeBackspace() {
+  // Release immediately so rapid repeats are independent edits.
+  sendKey('Backspace', true);
+  sendKey('Backspace', false);
+}
+typeField.addEventListener('beforeinput', ev => {
+  if (ev.inputType !== 'deleteContentBackward' || !ev.cancelable) return;
+  ev.preventDefault();
+  typeBackspace();
+});
 typeField.addEventListener('input', ev => {
-  for (const ch of ev.data || '')
-    for (const c of TYPE_PLAIN[ch] || ch) typeChar(c);
-  typeField.value = '';
+  // Non-cancelable IME edits and keyboards without beforeinput arrive here.
+  if (ev.inputType === 'deleteContentBackward' || (!ev.inputType && !ev.data && !typeField.value))
+    typeBackspace();
+  else
+    for (const ch of ev.data || '')
+      for (const c of TYPE_PLAIN[ch] || ch) typeChar(c);
+  resetTyping();
 });
 typeField.addEventListener('keydown', ev => {
-  if (ev.key === 'Enter' || ev.key === 'Backspace' || ev.key === 'Escape') {
-    ev.preventDefault(); tapKey(ev.key === 'Backspace' ? 'Backspace' : ev.key, ev.key);
-    if (ev.key !== 'Backspace') typeField.blur();
+  // Let the IME handle its own keys. Only forward the resulting edit.
+  if (ev.isComposing || ev.keyCode === 229) { ev.stopPropagation(); return; }
+  if (!['Enter', 'Backspace', 'Escape'].includes(ev.key)) return;
+  ev.preventDefault();
+  // SDL listens on window. It already sees a physical key with a code.
+  // Only synthesize a replacement when the keyboard omitted the code.
+  if (ev.code !== ev.key && !(ev.key === 'Enter' && ev.code === 'NumpadEnter')) {
+    ev.stopPropagation();
+    if (ev.key === 'Backspace') typeBackspace();
+    else tapKey(ev.key);
   }
+  if (ev.key === 'Escape' || (ev.key === 'Enter' && !ev.shiftKey)) typeField.blur();
 });
 
 // Turning: how far the view turns for a finger's move across the picture.
@@ -1733,15 +1767,21 @@ function pointerWanted() {
 }
 // One set of menu keys for all games. Stop a held stick or Fire on entry,
 // and never turn the last menu tap into a shot when the game resumes.
-let touchMenu = false;
+let touchMenu = false, touchTyping = false;
 function watchMenu() {
   const menu = started && !stopped && pointerWanted();
-  const want = touchOn && menu;
+  // The keyboard field also edits menu entries. Chat and the console can
+  // stay open after the phone keyboard is dismissed.
+  const typing = touchOn && started && !stopped &&
+    (document.activeElement === typeField || !!Module._nnb_web_editing?.());
+  const want = touchOn && (menu || typing);
   if (!menu && pointer) pointerRelease(pointer);
-  if (want !== touchMenu) {
+  if (want !== touchMenu || typing !== touchTyping) {
     releaseTouches();
     touchMenu = want;
+    touchTyping = typing;
     $('touch').classList.toggle('menu', want);
+    $('touch').classList.toggle('typing', typing);
     fitTouch();
   }
   if (menu && document.pointerLockElement === $('canvas')) document.exitPointerLock();
@@ -1846,12 +1886,24 @@ function buildTouch() {
       ev.preventDefault(); ev.stopPropagation();
       if (opt.fullscreen) { toggleFull(); return; }
       if (opt.toggle) { tapKey(code); b.classList.toggle('on'); return; }
-      if (opt.type) { if (code) tapKey(code); setTimeout(openTyping, code ? 120 : 0); return; }
+      if (opt.type) { if (code) tapKey(code); openTyping(); return; }
       b.classList.add('down');
       b.downAt = performance.now();
       clearTimeout(b.release);
+      if (code === 'Backspace' && b.classList.contains('releasing')) sendKey(code, false);
       b.classList.remove('releasing');
       sendKey(code, true);
+      if (code === 'Backspace' && touchTyping) {
+        const repeat = () => {
+          if (!touchTyping || !b.classList.contains('down')) return;
+          sendKey(code, false);
+          sendKey(code, true);
+          b.release = setTimeout(repeat, 70);
+        };
+        b.release = setTimeout(repeat, 450);
+      }
+      if ((code === 'Enter' || code === 'Escape') && document.activeElement === typeField)
+        typeField.blur();
       if (opt.through) for (const t of ev.changedTouches) startLook(t, false);
     }, { passive: false });
     const up = ev => {
@@ -1859,6 +1911,7 @@ function buildTouch() {
       if (opt.fullscreen || opt.toggle || opt.type) return;
       if (ev.touches && [...ev.touches].some(t => t.target === b)) return;   // another finger still on it
       if (!b.classList.contains('down')) return;
+      clearTimeout(b.release);
       b.classList.remove('down');
       if (code.startsWith('Mouse') || ev.type === 'touchcancel') sendKey(code, false);
       else {
@@ -1895,7 +1948,8 @@ function buildTouch() {
     corner.appendChild(pad);
   };
   menuKeys(corners.bl, [['←', 'ArrowLeft'], ['↑', 'ArrowUp'], ['↓', 'ArrowDown'], ['→', 'ArrowRight']]);
-  menuKeys(corners.br, [['Enter', 'Enter'], ['Backspace', 'Backspace']]);
+  // Escape goes back in every game's menu. Backspace edits a draft.
+  menuKeys(corners.br, [['Enter', 'Enter'], ['Back', 'Escape'], ['Backspace', 'Backspace']]);
   // The stick: the direction of the finger from its middle presses the keys of
   // that direction (two at once on a diagonal).
   const corner = corners.bl;

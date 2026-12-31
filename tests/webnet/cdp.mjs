@@ -48,7 +48,8 @@
 //   level-at:text  send the local Blood host to E1M2 when it logs text
 //   file:sel=path[|path...]  choose local files in a file input
 //   profile:N     sample the page for N seconds and log where the time went
-//   tap:x,y       a finger taps the page at x,y (CDP_TOUCH=1: a touch screen)
+//   tap:x,y       tap coordinates or a CSS selector (CDP_TOUCH=1)
+//   insert:text   insert phone keyboard text without a physical keydown
 //   tdown:x,y / tmove:x,y / tup   a finger lands, moves (in steps), lifts
 //   drag:x1,y1,x2,y2[,secs]       a finger lands, slides over secs (default 0.6), lifts
 // The page's console output and errors go to <outdir>/console.txt.
@@ -207,6 +208,13 @@ try {
             ...(type === 'down' && text ? { text } : {}),
         });
     };
+    async function point(arg) {
+        if (/^[0-9.]+,[0-9.]+$/.test(arg)) return arg.split(',').map(Number);
+        const r = await send('Runtime.evaluate', { returnByValue: true, expression:
+            `(() => { const b = document.querySelector(${JSON.stringify(arg)}).getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()` });
+        if (!r.result.value) throw Error('Could not locate ' + arg);
+        return r.result.value;
+    }
     let fingerAt = [0, 0];
     for (const step of steps) {
         const colon = step.indexOf(':');
@@ -239,6 +247,7 @@ try {
             for (const key of keys.reverse()) await press('up', key);
             await sleep(150);
         }
+        else if (cmd === 'insert') await send('Input.insertText', {text:arg});
         else if (cmd === 'type') {
             // type:<text>  typed one key at a time, as a player would (an address, a name)
             for (const ch of arg) {
@@ -260,7 +269,7 @@ try {
         }
         else if (cmd === 'tap' || cmd === 'tdown' || cmd === 'tmove' || cmd === 'tup' || cmd === 'drag') {
             // A finger: id 1, one at a time. tmove slides from where it was in a few steps.
-            const at = arg ? arg.split(',').map(Number) : [];
+            const at = cmd === 'tap' ? await point(arg) : arg ? arg.split(',').map(Number) : [];
             const finger = (type, x, y) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
             const slide = async (x0, y0, x1, y1, secs) => {
                 const n = Math.max(2, Math.round(secs * 30));
@@ -280,13 +289,7 @@ try {
         else if (cmd === 'up') await press('up', arg);
         else if (cmd === 'click') {
             // click:x,y or click:<css selector> (the middle of the element it finds)
-            let x, y;
-            if (/^[0-9.]+,[0-9.]+$/.test(arg)) [x, y] = arg.split(',').map(Number);
-            else {
-                const r = await send('Runtime.evaluate', { returnByValue: true, expression:
-                    `(() => { const b = document.querySelector(${JSON.stringify(arg)}).getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()` });
-                [x, y] = r.result.value;
-            }
+            const [x, y] = await point(arg);
             for (const type of ['mousePressed', 'mouseReleased'])
                 await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
         } else if (cmd === 'leave-at' || cmd === 'level-at') {

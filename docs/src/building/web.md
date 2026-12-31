@@ -105,7 +105,10 @@ too), the speed grows in step with the push, and it is full at nine tenths of
 the way to the rim; a push towards one side is full on that side, also a
 little off the line. A tap anywhere else, on the picture or the black around
 it, fires in gameplay. In menus you can tap entries on the picture or use
-the four arrows, Enter and Backspace that replace the gameplay controls.
+the four arrows, **Enter** and **Back** that replace the gameplay controls.
+Tap **Chat** in multiplayer or the keyboard icon in a text field to type.
+**Back** changes to **Backspace** while typing. Tap it to erase once or
+hold it to keep deleting. In chat, **Enter** sends and **Esc** cancels.
 On Android, the touchpad selector below the game can override the automatic
 rotation for attached keyboards. A touch on a button or the
 stick, or just beside one, is never a tap. The controls fill the black bands

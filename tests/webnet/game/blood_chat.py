@@ -24,6 +24,7 @@ def check(folder, args):
     env = dict(os.environ, WORK=str(folder), WEB_GAME="blood", WEB_QUERY=query,
                WEB_EXPECT_BITS=str(args.bits), WEB_SECS="120",
                NNB_GRP=str((folder / "BLOOD.RFF").resolve()), WEB_DIR=str(args.dist.resolve()))
+    expected = ["abcx\ndef"]
     steps = [
         'wait:logLines.some(s=>s.includes("You joined the game")):30', 's0.5',
         # Blood reads gameplay scancodes while printable characters can
@@ -35,6 +36,32 @@ def check(folder, args):
         "key:t", "wait:Module._nnb_web_editing()===1:2", "type:cancel", "chord:ShiftRight+Enter",
         "wait:Module._nnb_web_editing()===1:2", "key:Escape", "wait:Module._nnb_web_editing()===0:2",
     ]
+    if args.touch:
+        env["CDP_TOUCH"] = "1"
+        # A phone can send a cancelable beforeinput, a non-cancelable
+        # beforeinput followed by input, or just an input event. No keydown
+        # is required. Also test a physical keyboard with the field focused.
+        steps += [
+            'tap:#touch [data-code="KeyT"]',
+            'wait:document.activeElement===typeField && Module._nnb_web_editing()===1:3',
+            'insert:abx', 'tap:#touch .menu-keys [data-code="Backspace"]',
+            'insert:cy', 'key:Backspace',
+            'insert:dz',
+            "eval:typeField.dispatchEvent(new InputEvent('beforeinput',"
+            "{inputType:'deleteContentBackward',bubbles:true,cancelable:true}))",
+            'insert:ew',
+            "eval:typeField.dispatchEvent(new InputEvent('beforeinput',{inputType:'deleteContentBackward'}))",
+            "eval:typeField.value='';typeField.dispatchEvent(new InputEvent('input',{inputType:'deleteContentBackward'}))",
+            'insert:fv', "eval:document.execCommand('delete')",
+            'chord:ShiftLeft+Enter', 'insert:gx',
+            'tap:#touch .menu-keys [data-code="Backspace"]', 'shot:touch',
+            'tap:#touch .menu-keys [data-code="Enter"]',
+            'wait:document.activeElement!==typeField && Module._nnb_web_editing()===0:3', 's0.5',
+            'key:Escape', 'wait:pointerWanted() && touchMenu && !touchTyping:3',
+            'tap:#touch .menu-keys [data-code="Escape"]',
+            'wait:!pointerWanted() && !touchMenu:3',
+        ]
+        expected.append("abcdef\ng")
     processes = []
     try:
         match.launch(folder, host, processes)
@@ -49,9 +76,11 @@ def check(folder, args):
             raise RuntimeError("The browser did not run the JSPI build")
         waits = sum(step.startswith("wait:") for step in steps)
         if ("TIMED OUT" in console or console.count("[wait]") != waits
-                or log.count("Sender: ") != 1 or "Sender: abcx\ndef\n" not in log):
-            raise RuntimeError(f"Expected a single two-line chat message\n{console[-1000:]}\n{log[-900:]}")
-        print("PASS Blood browser chat after movement, Shift+Enter, vertical editing, send and cancel")
+                or log.count("Sender: ") != len(expected)
+                or any(log.count(f"Sender: {message}\n") != 1 for message in expected)):
+            raise RuntimeError(f"Expected messages {expected!r}\n{console[-1000:]}\n{log[-900:]}")
+        print("PASS Blood browser chat after movement, Shift+Enter, vertical editing, send and cancel"
+              + (", touch Backspace and menu Back" if args.touch else ""))
     finally:
         match.stop(processes)
 
@@ -62,6 +91,7 @@ if __name__ == "__main__":
     parser.add_argument("--dist", type=Path, default=ROOT / "dist/web-blood")
     parser.add_argument("--bits", type=int, choices=(32, 64), default=32)
     parser.add_argument("--jspi", action="store_true")
+    parser.add_argument("--touch", action="store_true", help="also open touch chat and edit with phone and hardware keys")
     parser.add_argument("--work", type=Path, help="keep the logs and screenshots in a new directory")
     options = parser.parse_args()
     if options.jspi and options.bits != 32:

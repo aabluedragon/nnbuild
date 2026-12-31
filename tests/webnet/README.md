@@ -244,6 +244,10 @@ The test presses 74 movement keys, opens chat with T without opening the
 console, types two lines with Shift+Enter, edits the first line with Up,
 sends once and cancels another draft. It checks the complete text on the
 host. Add `--jspi` for the JSPI build or `--bits 64` for memory64.
+`--touch` also taps Chat and the editing buttons, sends phone keyboard
+deletion events with and without a keydown, and checks that each press
+erases exactly once in the message received by the host. It then
+checks that the same on-screen key goes back in the game menu.
 `--work /path/to/new-directory` keeps the screenshots and logs.
 
 ## What has been run
