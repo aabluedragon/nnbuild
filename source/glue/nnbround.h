@@ -62,9 +62,16 @@ extern Result result;
 inline bool intermission() { return result.count != 0; }
 void reset();
 bool update(uint32_t now, Limits limits, Standings &board, bool canAdvance = true); // true once, when the host should advance
+struct ClockLayout
+{
+    int x, y, width, unit; // screen pixels
+    int scoreTop;         // first clear row in the games' 320 x 200 HUD
+};
 struct Clock
 {
     uint32_t left, total; // milliseconds, both zero for an untimed match
+    int seconds() const { return (left + 999) / 1000; }
+    ClockLayout layout(int screenWidth, int screenHeight) const;
 };
 Clock clockAt(uint32_t now);
 bool probeDue(uint32_t now, uint32_t last);

@@ -118,8 +118,11 @@ in global, player and actor variables. Variables marked `GAMEVAR_NOMULTI`
 must advance on every frame across incoming states. Ordinary variables
 must still be restored. A second event ends a branch with an operand whose
 bits look like an opening brace. The compiler must keep the branch and
-locate the following HUD event correctly. This reproduces both Duke64
-problems without requiring the mod. Use `NNB_BIN` to select the client and
+locate the following HUD event correctly. With a 120 ms round trip, the
+custom HUD must also receive a predicted pickup before confirmation. It
+hides the built-in notice and restores the quote after drawing, as Duke64
+does. The test uses three local UDP ports and requires no mod files.
+Use `NNB_BIN` to select the client and
 `--host /path/to/nnbuild` to check against a compatible older server.
 
 ## Local multiplayer and map music

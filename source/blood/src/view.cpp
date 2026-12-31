@@ -2352,7 +2352,7 @@ static void viewDrawPlayerFrags(bool flags)
 {
     nnb_fraglist_t list{ [](int c) { return gFont[4].tile + c - 32; } };
     if (flags && !gTeamsScoreStyle)
-        list.y = 22;  // leave the top corners for the two team totals
+        list.y = NNB_ScoreTop() + 22;  // leave room for the red team total
     for (int p = connecthead; p >= 0; p = connectpoint2[p])
     {
         if (viewPlayerWatchesOnly(p))
@@ -2377,6 +2377,7 @@ void viewDrawCtfHudVanilla(ClockTicks arg, int yOffset)
         viewDrawText(0, gTempStr, x, y + 10, -128, kFlagBluePal, 0, 0, 256);
     }
     x = 319;
+    y += NNB_ScoreTop();
     if (gPlayerScoreTicks[1] == 0 || ((int)totalclock & 8))
     {
         viewDrawText(0, "RED", x, y, -128, kFlagRedPal, 2, 0, 512);

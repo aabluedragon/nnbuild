@@ -28,6 +28,7 @@ extern int32_t g_levelTextTime;
 
 // Forward Declarations
 void G_SetStatusBarScale(int sc);
+int G_FragbarTop(void);
 void G_DrawFrags(void);
 void G_DrawInventory(DukePlayer_t* p);
 void G_DrawStatusBar(int snum);
@@ -106,7 +107,7 @@ static inline int32_t G_GetFragbarOffset()
     if (!GTFLAGS(GAMETYPE_FRAGBAR) || hud_fragbarstyle != 1 || ud.screen_size <= 0 || ud.multimode <= 1)
         return 0;
 
-    return 8 * G_FragBarRows();
+    return G_FragbarTop() + 8 * G_FragBarRows();
 }
 
 #endif // HUD_H

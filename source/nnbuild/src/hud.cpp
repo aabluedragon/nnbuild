@@ -2,6 +2,7 @@
 #include "mapeditor.h"
 #include "hud.h"
 #include "colmatch.h"
+#include "nnbround.h"
 
 #define USE_PATCHING 0
 
@@ -74,6 +75,11 @@ static void G_DrawFragbarCell(const char* text, uint8_t pal, int32_t ypos, int32
     G_ScreenText(MINIFONT, xpos + (dim.x - 1), ypos, 65536, 0, 0, tempbuf, -127, pal, RS_AUTO | RS_NOCLIP | RS_TOPLEFT | RS_ALIGN_R, 0, 3, 5, 1, 1, TEXT_UPPERCASE | TEXT_XRIGHT, 0, 0, xdim, ydim);
 }
 
+int G_FragbarTop(void)
+{
+    return nnbround::clockAt(timerGetTicks()).layout(xdim, ydim).scoreTop;
+}
+
 void G_DrawFrags(void)
 {
     if(ud.multimode <= 1 || !(GTFLAGS(GAMETYPE_FRAGBAR)) || ud.screen_size <= 0)
@@ -81,6 +87,7 @@ void G_DrawFrags(void)
 
     if (hud_fragbarstyle == 1) // Classic Fragbar
     {
+        int const top = G_FragbarTop();
         if (!pus)
         {
             int i = 0;
@@ -104,7 +111,8 @@ void G_DrawFrags(void)
 
         for (int32_t row = 0; row < numFragbarRows; row++)
         {
-            rotatesprite_fs(xpos, (8 * row) << 16, 65600, 0, FRAGBAR, 0, 0, RS_AUTO | RS_NOCLIP | RS_TOPLEFT | RS_NOMASK);
+            int const y = top + 8 * row;
+            rotatesprite_fs(xpos, y << 16, 65600, 0, FRAGBAR, 0, 0, RS_AUTO | RS_NOCLIP | RS_TOPLEFT | RS_NOMASK);
 
             for (int32_t column = 0; column < 4; column++, pNum++)
             {
@@ -115,17 +123,17 @@ void G_DrawFrags(void)
                 if (g_netServerDedicated && pNum == connecthead) continue; // spectator host
 
                 // Name
-                minitext(21 + (73 * column), 2 + (8 * row), &plr->user_name[0], plr->ps->palookup, RS_AUTO | RS_NOCLIP | RS_TOPLEFT);
+                minitext(21 + (73 * column), y + 2, &plr->user_name[0], plr->ps->palookup, RS_AUTO | RS_NOCLIP | RS_TOPLEFT);
 
                 // Frag Count
                 Bsprintf(tempbuf, "%d", plr->ps->frag - plr->ps->fraggedself);
-                minitext(67 + (73 * column), 2 + (8 * row), tempbuf, plr->ps->palookup, RS_AUTO | RS_NOCLIP | RS_TOPLEFT);
+                minitext(67 + (73 * column), y + 2, tempbuf, plr->ps->palookup, RS_AUTO | RS_NOCLIP | RS_TOPLEFT);
             }
         }
     }
     else if (hud_fragbarstyle == 2) // StrikerDM Fraglist
     {
-        int32_t ypos = 8;
+        int32_t ypos = max(8, G_FragbarTop());
 
         if (GTFLAGS(GAMETYPE_TDM))
         {

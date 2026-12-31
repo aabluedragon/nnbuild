@@ -6,8 +6,28 @@
 
 using namespace nnbround;
 
+static void checkHud()
+{
+    assert(!Clock{}.layout(1024, 768).scoreTop);
+    assert(!(Clock{0, 1000}.layout(1024, 768).unit));
+    for (int h : {200, 240, 400, 480, 600, 720, 768, 1080, 1152, 1440, 2160})
+    for (int w : {h * 4 / 3, h * 16 / 10, h * 16 / 9, h * 21 / 9})
+    for (uint32_t ms : {1u, 59000u, 3599000u, 3599001u, 3600000u, 36000000u, 86400000u})
+    {
+        Clock const clock{ms, 86400000u};
+        auto const panel = clock.layout(w, h);
+        assert(panel.unit >= 1 && panel.x > w / 2 && panel.x + panel.width < w);
+        int const chars = ms > 35999000 ? 8 : ms > 3599000 ? 7 : 5;
+        assert(panel.width >= (19 + 8 * chars) * panel.unit);
+        int const firstRow = panel.scoreTop * h / 200;
+        assert(panel.y + 13 * panel.unit < firstRow);
+        assert(firstRow - (panel.y + 13 * panel.unit) <= panel.unit + (h + 199) / 200);
+    }
+}
+
 int main()
 {
+    checkHud();
     Standings empty;
     Standings tied;
     tied.player("^10Alpha", -1);

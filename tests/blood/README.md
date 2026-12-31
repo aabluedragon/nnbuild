@@ -62,6 +62,17 @@ With a delay, `udp_delay.py` runs once for each player. Two games on one
 computer answer each other at once, and that hides mistakes in the order of
 messages.
 
+## Predicted breakables
+
+The shared prediction runner uses the shareware chapel in E1M1. It checks
+the rendered vase on every frame, including the time between a local
+shot and its confirmation. Both peers can have matching checksums even
+when the client briefly predicts that the vase has broken.
+
+```sh
+NNB_DATA=/path/to/build247/data PR_SCRIPT=vase PR_FPS=60 PR_DELAYS="48 80" tests/sw/prediction.sh blood
+```
+
 ## How sync is checked
 
 Blood's own check compares the players and the random numbers every eight

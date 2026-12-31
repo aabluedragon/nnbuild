@@ -183,7 +183,6 @@ int netScorePing(int nPlayer);
 bool netScoreHostHeadless(void);
 void netBroadcastTaunt(int nPlayer, int nTaunt);
 void netBroadcastTauntRandom(int nPlayer);
-void CalcGameChecksum(void);
 void netBroadcastPlayerLogoff(int nPlayer);
 void netBroadcastMyLogoff(bool bRestart);
 void netInitialize(bool bConsole);

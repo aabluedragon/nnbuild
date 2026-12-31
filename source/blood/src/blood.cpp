@@ -1609,6 +1609,7 @@ void ProcessFrame(void)
             xvel[pSprite->index] = yvel[pSprite->index] = 0;
             zvel[pSprite->index] = 1;   // (a dude that does not move is not moved: it falls from there)
             pPlayer->q16ang = fix16_from_int(at[5] & 2047);
+            pPlayer->angold = pSprite->ang;    // don't apply the test warp as a second turn in playerProcess
         }
         static bool const linkLog = getenv("NNB_LINKLOG") != nullptr;
         static int linkLogged = -1;
@@ -1656,10 +1657,8 @@ void ProcessFrame(void)
         gPlayer[i].input.q16mlook = gFifoInput[gNetFifoTail&255][i].q16mlook;
     }
     gNetFifoTail++;
-    if (!(gFrame&7) && !bAhead)
-    {
+    if (!(gFrame & 7))
         netRecordChecksum(gFrame);
-    }
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
     {
         if (gPlayer[i].input.keyFlags.quit)

@@ -12627,7 +12627,7 @@ public:
         videoEndDrawing();
     }
 
-    void rect(int x, int y, int w, int h, int color)
+    void rect(int x, int y, int w, int h, int color, bool translucent = false)
     {
         if (x < 0) { w += x; x = 0; }
         if (y < 0) { h += y; y = 0; }
@@ -12640,22 +12640,40 @@ public:
             // Emscripten packs a glColor inside glBegin into the vertex
             // stream. Set one constant per run of same-colour rectangles
             // outside glBegin so every vertex has the same layout.
-            if (batchColor != color)
+            if (translucent || batchColor != color)
             {
                 if (batchColor >= 0) glEnd();
+                if (translucent)
+                {
+                    buildgl_setEnabled(GL_BLEND);
+                    handle_blend(0, 0, 0);
+                }
                 batchColor = color;
                 palette_t const c = paletteGetColor(color);
-                glColor4ub(c.r, c.g, c.b, 255);
+                glColor4ub(c.r, c.g, c.b, translucent ? 170 : 255);
                 glBegin(GL_QUADS);
             }
             glVertex2i(x, y); glVertex2i(x, y+h);
             glVertex2i(x+w, y+h); glVertex2i(x+w, y);
+            if (translucent)
+            {
+                glEnd();
+                batchColor = -1;
+                buildgl_setDisabled(GL_BLEND);
+            }
             return;
         }
 #endif
         if (!frameplace) return;
         for (int j = 0; j < h; ++j)
-            Bmemset((void *)(frameplace + ylookup[y+j] + x), color, w);
+        {
+            auto *row = (uint8_t *)(frameplace + ylookup[y+j] + x);
+            if (translucent && blendtable[0])
+                for (int i = 0; i < w; ++i)
+                    row[i] = blendtable[0][(row[i] << 8) + color];
+            else
+                Bmemset(row, color, w);
+        }
     }
 
     void text(int x, int y, char const *str, int size, int color, int maxChars = 64)
@@ -12706,33 +12724,31 @@ void OSD_DrawChat(int y, bool team)
     screen.rect(x+(line->pos-line->start)*cell-s, y+2*s, s, 10*s, accent);
 }
 
-// Shared by the games and spectators. Stay below the pickup line and
-// between the chat area and the compact player list.
+// Shared by the games and spectators, above the top-right player list.
 static void drawMatchClock()
 {
-    if (g_forceHeadless || xdim < 200 || ydim < 120 || levelProgress.total || fileProgress.total) return;
+    if (g_forceHeadless || levelProgress.total || fileProgress.total) return;
     auto const clock = nnbround::clockAt(timerGetTicks());
-    if (!clock.left) return;
-    int const seconds = (clock.left + 999) / 1000;
+    auto const layout = clock.layout(xdim, ydim);
+    if (!layout.unit) return;
+    int const seconds = clock.seconds();
     char text[16];
     if (seconds >= 3600)
         Bsnprintf(text, sizeof(text), "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
     else
         Bsnprintf(text, sizeof(text), "%02d:%02d", seconds / 60, seconds % 60);
 
-    int const s = max(1, min(xdim / 300, (ydim + 100) / 290));
-    int const width = (19 + 8 * (int)Bstrlen(text)) * s;
-    int const x = (xdim - width) / 2, y = ydim / 20;
+    int const s = layout.unit, width = layout.width, y = layout.y;
+    int const x = layout.x + (width - (19 + 8 * (int)Bstrlen(text)) * s) / 2;
     int const panel = paletteGetClosestColorUpToIndex(12, 19, 30, 254);
     int const track = paletteGetClosestColorUpToIndex(52, 70, 88, 254);
     int const accent = seconds <= 10 ? paletteGetClosestColorUpToIndex(255, 85, 68, 254)
                      : seconds <= 60 ? paletteGetClosestColorUpToIndex(255, 193, 55, 254)
                                      : paletteGetClosestColorUpToIndex(88, 211, 255, 254);
     ScreenOverlay screen;
-    screen.rect(x-s, y-s, width+2*s, 16*s, blackcol);
-    screen.rect(x, y, width, 13*s, panel);
-    screen.rect(x, y+13*s, width, s, track);
-    screen.rect(x, y+13*s, max(1, (int)(int64_t(width)*clock.left / clock.total)), s, accent);
+    screen.rect(layout.x, y, width, 12*s, panel, true);
+    screen.rect(layout.x, y+12*s, width, s, track);
+    screen.rect(layout.x, y+12*s, max(1, (int)(int64_t(width)*clock.left / clock.total)), s, accent);
     // Clock face in the same pixel grid as the digits.
     screen.rect(x+5*s, y+2*s, 5*s, 9*s, accent);
     screen.rect(x+4*s, y+3*s, 7*s, 7*s, accent);

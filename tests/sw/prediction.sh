@@ -51,6 +51,7 @@
 #               stairs, cobra or wheel (Exhumed, weapon sway, sound or switching),
 #               switch (full SW.GRP, pickup lifetime and weapon switch response),
 #               toycar or lamps (Seppuku Station control and breakable fixtures),
+#               vase (Blood, shotgun spread and breakable scenery in E1M1),
 #               hud (Ion Fury with a different HUD size from the host),
 #               furyshots (Ion Fury player impacts with autoaim off),
 #               furyglass (Ion Fury glass and local bullet trails),
@@ -463,6 +464,12 @@ if [[ ${PR_SCRIPT:-keys} =~ ^(circle|strafe|contact)$ ]]; then
     if [[ $PR_SCRIPT != contact ]]; then SECONDS_RUN=${PR_SECONDS:-23}; fi
 fi
 if [[ ${PR_SCRIPT:-keys} == menu ]]; then SECONDS_RUN=${PR_SECONDS:-50}; fi
+if [[ ${PR_SCRIPT:-keys} == vase ]]; then
+    [[ $which == blood && $ROLE == player ]] || { echo "Use PR_SCRIPT=vase with blood"; exit 2; }
+    DELAYS=${PR_DELAYS:-48 80}
+    PR_HOSTOPT=${PR_HOSTOPT:---zeroping=all}
+    SECONDS_RUN=${PR_SECONDS:-7}
+fi
 if [[ ${PR_SCRIPT:-keys} == launch ]]; then
     if [[ $which != duke && $which != sw || $ROLE != player || ${PR_BUSY:-0} != 0 || -n ${PR_MAP:-} ]]; then
         echo "Use PR_SCRIPT=launch with duke or sw and a stationary host" >&2
@@ -652,6 +659,18 @@ run() { # game delay
             [[ ! -f $ROOT/eduke32.dat ]] || files+=("$ROOT/eduke32.dat")
             common+=(--skip-menu -quick)
             host=(--startnow -server 8 -port "$P" -pname HOST -mp_mode 1 -mp_dudes 0 -mp_protect 0)
+            if [[ ${PR_SCRIPT:-keys} == vase ]]; then
+                # The first player fires from the shotgun pickup in the chapel.
+                # Only part of the spread hits the left vase. Its survival
+                # depends on the individual pellet directions.
+                common+=("${master[@]}")
+                host+=(--noweb -mp_spectating -mp_spawnweap 13 -mp_level 1 1)
+                startDelay=0.5
+                local chapel=NNB_TESTAT=1,70,10752,23552,13648,294
+                hostenv+=("$chapel")
+                playerenv+=("$chapel" NNB_TESTWEAPON=3 NNB_TESTFIRE=1 NNB_AHEADLOG=2
+                            NNB_STREAMLOG=1 NNB_VIEWLOG=1 NNB_TSWATCH=537,1)
+            fi
             if [[ -n ${PR_MAP:-} ]]; then
                 for who in host player; do cp "$PR_MAP" "$T/$who/test.map" || return 1; done
                 host+=(-mp_map test.map)
@@ -826,6 +845,10 @@ run() { # game delay
     fi
     if [[ ${PR_SCRIPT:-keys} =~ ^(toycar|lamps)$ ]]; then
         python3 -I "$HERE/seppuku.py" check "$PR_SCRIPT" "$T/player/out.txt"
+        return $?
+    fi
+    if [[ ${PR_SCRIPT:-keys} == vase ]]; then
+        python3 -I "$HERE/../blood/vase.py" "$T/player/out.txt"
         return $?
     fi
     [[ ${PR_SCRIPT:-keys} != turn ]] || options+=(--check-turn --check-rest)

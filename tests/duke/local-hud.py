@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Check client-local CON state while joining a running dedicated Duke game."""
 import argparse
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -21,6 +23,8 @@ gamevar LOCAL_PLAYER 0 GAMEVAR_NOMULTI_PERPLAYER
 gamevar NET_PLAYER 0 GAMEVAR_PERPLAYER
 gamevar LOCAL_ACTOR 0 GAMEVAR_NOMULTI_PERACTOR
 gamevar NET_ACTOR 0 GAMEVAR_PERACTOR
+gamevar HUD_ID 0 GAMEVAR_NOMULTI
+gamevar HUD_LEFT 0 GAMEVAR_NOMULTI
 // This operand has the same bits as a flagged left brace. The compiler
 // must keep the block and the correct offset of the HUD event after it.
 gamevar BRACE_PAYLOAD 0 GAMEVAR_NOMULTI
@@ -47,6 +51,15 @@ onevent EVENT_DISPLAYSBAR
     addlogvar NET_PLAYER
     addlogvar LOCAL_ACTOR
     addlogvar NET_ACTOR
+    // A replacement HUD consumes the pickup and suppresses the built-in
+    // line, then restores the quote after the stock HUD pass.
+    getplayer[THISACTOR].fta HUD_LEFT
+    getplayer[THISACTOR].ftq HUD_ID
+    ifvarg HUD_LEFT 1 ifvare HUD_ID 87 addlogvar HUD_ID
+    setplayer[THISACTOR].fta 0
+endevent
+onevent EVENT_DISPLAYREST
+    setplayer[THISACTOR].fta HUD_LEFT
 endevent
 """
 
@@ -71,21 +84,33 @@ def wait(folder, processes, pattern):
 def check(base, args):
     game = "atomic" if args.atomic else "duke"
     host, guest = base / "host", base / "guest"
-    server = prepare(game, host) + ["--dedicated", "--monsters", "0"]
+    server = prepare(game, host) + ["--dedicated", "--monsters", "0", "--zeroping=all"]
     if args.host:
         server[0] = str(args.host.resolve())
     client = prepare(game, guest)
     match.connect("duke", server, client, 1, args.port)
+    relay = Path(__file__).resolve().parents[1] / "sw" / "udp_delay.py"
+    client[-1] = f"127.0.0.1:{args.port + 2}"
+    # Fire starts world prediction even when the spawn has no nearby items.
+    # The jump gives the same test quote in the predicted and confirmed tick.
+    os.environ.update(NNB_TESTJUMP="60", NNB_TESTFIRE="1", NNB_TESTQUOTE="87",
+                      NNB_FIRELOG="1", NNB_AHEADLOG="1")
     procs = []
     try:
         match.launch(host, server, procs)
         wait(host, procs, "Server console ready")
+        procs.append(subprocess.Popen([sys.executable, str(relay), str(args.port + 2), str(args.port), "60"],
+                                      stdin=subprocess.PIPE, stdout=subprocess.DEVNULL))
         match.launch(guest, client, procs)
         wait(guest, procs, "in the match as player")
         log = wait(guest, procs, r"states came .*in all [1-9]\d+ taken")
+        log = wait(guest, procs, r"match message 87 at ")
     finally:
         match.stop(procs)
     assert not re.search(r"HUDLOC\.CON:\d+: empty 'else' branch", log)
+    early = log.split("match message 87 at ", 1)[0]
+    assert "ahead: message 87 " in early, "no predicted notice"
+    assert re.search(r"CONLOGVAR: L=\d+ HUD_ID .*? =87\b", early), "predicted notice bypassed the mod HUD"
     for kind in ("GLOBAL", "PLAYER", "ACTOR"):
         for scope in ("LOCAL", "NET"):
             name = f"{scope}_{kind}"

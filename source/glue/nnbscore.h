@@ -198,6 +198,11 @@ static inline void NNB_ScoreBackdrop(int32_t x1, int32_t y1, int32_t x2, int32_t
                   max(0, cx1), max(0, cy1), min(xdim - 1, cx2), min(ydim - 1, cy2));
 }
 
+static inline int NNB_ScoreTop()
+{
+    return nnbround::clockAt(timerGetTicks()).layout(xdim, ydim).scoreTop;
+}
+
 // Duke's compact frag list, in virtual 320 x 200 coordinates. Use the
 // game's own small lettering and player palette. Keep the score column
 // fixed even for negative scores, wide nicknames and gaps in the roster.
@@ -205,7 +210,7 @@ struct nnb_fraglist_t
 {
     static constexpr int x = 259, width = 60, height = 5;
     int (*glyph)(int);
-    int y = 8;
+    int y = max(8, NNB_ScoreTop());
 
     int tile(int ch) const
     {

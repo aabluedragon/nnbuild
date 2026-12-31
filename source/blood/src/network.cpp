@@ -689,10 +689,10 @@ void netResetState(void)
     netResyncNewCount();   // state sync: a state on its way to a player is of the old count of ticks
 }
 
-void CalcGameChecksum(void)
+static void CalcGameChecksum(int randomSample)
 {
     memset(gChecksum, 0, sizeof(gChecksum));
-    gChecksum[0] = wrand();
+    gChecksum[0] = randomSample;
     for (int p = connecthead; p >= 0; p = connectpoint2[p])
     {
         if (!gPlayer[p].pSprite)
@@ -744,9 +744,15 @@ void netSyncReset(void)
 // This machine's checksum of frame <nFrame> (every eighth).
 void netRecordChecksum(int nFrame)
 {
+    // Blood consumes one gameplay random number here before processing
+    // weapons. Both prediction passes must advance it on the same frames
+    // or a different pellet spread can shatter an intact prop locally.
+    int const randomSample = wrand();
+    if (g_nnbAhead)
+        return;
     if (!gBloodSync.count)
         netSyncReset();
-    CalcGameChecksum();
+    CalcGameChecksum(randomSample);
     NNB_SyncRecord(&gBloodSync, nFrame, gChecksum, netSyncReport);
 }
 
@@ -4077,7 +4083,7 @@ const char *netDemoLoad(const uint8_t *pData, int32_t nSize, bool bNewLevel)
 
 // The check value of the world: the random numbers, all of every player, and
 // what every player and monster is and where. (Not the checksum of the match's
-// own check, CalcGameChecksum: that one takes a random number.)
+// own check, netRecordChecksum: that one takes a random number.)
 uint32_t netDemoCheck(void)
 {
     uint32_t n = Bcrc32(&wrandomseed, sizeof(wrandomseed), (uint32_t)gFrame);

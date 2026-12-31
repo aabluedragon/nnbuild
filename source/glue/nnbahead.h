@@ -296,6 +296,7 @@ typedef struct nnb_ahead_t
         int32_t hiddenUntil;   // tick after a predicted removal, zero otherwise
     } endSprite[MAXSPRITES];
     uint64_t hashWithout[2][MAXSPRITES];
+    int16_t picWithout[MAXSPRITES]; // original occupant at the end of the comparison
     uint64_t sectWithout[2][MAXSECTORS];
     uint64_t wallWithout[2][MAXWALLS];
     bool     haveWithout;
@@ -826,14 +827,15 @@ static inline void NNB_AheadKeepQuote(int num, int32_t now, int matchLeft)
 
 // The display's message: false, the player's own; true, <num> with <left>
 // ticks to go.
-static inline bool NNB_AheadQuoteOver(int matchNum, int matchLeft, int32_t now, int life, int *num, int *left)
+static inline bool NNB_AheadQuoteOver(int matchNum, int matchLeft, bool shownBefore, int32_t now, int life, int *num, int *left)
 {
     auto &a = NNB_Ahead();
     if (a.quoteNum < 0)
         return false;
     int const l = life - (int)(now - a.quoteTick);
-    // (A message that has more time left than at the last frame is new.)
-    if (l <= 1 || (matchNum == a.quoteNum && matchLeft > 1) || matchLeft > a.quoteMatchLeft)
+    // A longer lifetime usually means a new quote. When two pickups are
+    // close together, confirmation of the first mustn't displace the second.
+    if (l <= 1 || (matchNum == a.quoteNum && matchLeft > 1) || (matchLeft > a.quoteMatchLeft && !shownBefore))
     {
         a.quoteNum = -1;
         return false;
@@ -914,6 +916,7 @@ static inline void NNB_AheadTouchSprite(nnb_ahead_t &a, int i)
         fprintf(stderr, "ahead: sprite %d (tile %d) touched in tick %d at %u ms\n", i, (int)sprite[i].picnum, (int)a.runTick, (unsigned)timerGetTicks());
     if (a.touchedSprite[i] < 0)
     {
+        a.endSprite[i].picnum = -1;
         a.endSprite[i].hiddenUntil = 0;
         a.numTouched++;
     }
@@ -980,7 +983,11 @@ static inline void NNB_AheadNoteWithout(nnb_ahead_t &a, int s)
     // Compare the original occupants only. An allocation in either
     // simulation means the match sprite in that slot no longer exists.
     for (int i = 0; i < MAXSPRITES; i++)
+    {
         a.hashWithout[s][i] = a.newIn[i] == (a.runId | (1u << 31)) ? 0 : NNB_AheadSpriteHash(a, i);
+        if (s == 1 && a.hashWithout[s][i])
+            a.picWithout[i] = sprite[i].picnum;
+    }
     for (int i = 0; i < numsectors; i++)
         a.sectWithout[s][i] = NNB_AheadSectHash(i);
     for (int i = 0; i < numwalls; i++)
@@ -1081,37 +1088,43 @@ static inline void NNB_AheadRecord(nnb_ahead_t &a, int s, int fields)
         bool const made = NNB_AheadMade(a, i);
         if (i == me || (!made && NNB_ZpIsHidden(i)))
             continue;
-        // SW can reuse a broken lamp's slot for debris on the very next
-        // tick. Suppress the lamp independently of whether that debris
-        // belongs to this shot and is eligible for prediction.
-        if (s == 1 && made && a.touchedSprite[i] >= 0)
+        auto const &obj = sprite[i];
+        bool const alive = obj.statnum != MAXSTATUS;
+        bool const tracked = a.touchedSprite[i] >= 0 || (!made && a.held[i] >= 0);
+        // Deleting a prop can erase its tile (SW poisons the freed sprite)
+        // or immediately reuse the slot for debris. Remember the original
+        // separately from whatever the shot made in its place.
+        if (s == 1 && (made || !alive) && tracked)
         {
             NNB_AheadSetBit(a.hide, i);
-            a.endSprite[i].statnum = MAXSTATUS;
+            auto &end = a.endSprite[i];
+            int16_t const pic = env && a.hashWithout[s][i] ? a.picWithout[i] : end.picnum;
+            end = { {}, {}, MAXSTATUS, pic, 0, a.runTick + 1 };
         }
-        bool const alive = sprite[i].statnum != MAXSTATUS;
-        bool const ours = made ? alive && NNB_AheadOrigin(a, i, me, fields) != 0 : a.touchedSprite[i] >= 0 || a.held[i] >= 0;
+        if (!alive)
+            continue;
+        bool const ours = made ? NNB_AheadOrigin(a, i, me, fields) != 0 : tracked;
         if (!ours)
             continue;
-        NNB_AheadSetBit(a.ours, i);
         if (s == 1 && !made)
         {
             NNB_AheadSetBit(a.hide, i);   // the match's own is drawn as the run has it, or is gone
-            auto const &obj = sprite[i];
             auto &end = a.endSprite[i];
             // A replay can temporarily miss the impact, e.g. a napalm
             // shot already in flight but not yet seen in a snapshot.
             // Don't redraw the intact prop between the explosion and
             // its tick in the match. A real allocation releases the slot
             // in AheadSpawned, and a rejected hit can then show normally.
-            if (alive && !(obj.cstat & 32768) && a.touchedSprite[i] >= 0 &&
+            if (!(obj.cstat & 32768) && a.touchedSprite[i] >= 0 &&
                 a.runFrom < end.hiddenUntil && obj.picnum == end.picnum)
                 continue;
-            end = { obj.xyz, alive ? a.train(obj.sectnum) : nnb_carframe_t{},
-                    (int16_t)obj.statnum, (int16_t)obj.picnum, (uint16_t)obj.cstat,
-                    !alive || (obj.cstat & 32768) ? a.runTick + 1 : 0 };
+            bool const hidden = (obj.cstat & 32768) != 0;
+            int16_t const pic = hidden && env && a.hashWithout[s][i] ? a.picWithout[i] : obj.picnum;
+            end = { obj.xyz, a.train(obj.sectnum), (int16_t)obj.statnum, pic,
+                    (uint16_t)obj.cstat, hidden ? a.runTick + 1 : 0 };
         }
-        if (!alive || (unsigned)sprite[i].sectnum >= (unsigned)numsectors || (sprite[i].cstat & 32768))
+        NNB_AheadSetBit(a.ours, i);
+        if ((unsigned)obj.sectnum >= (unsigned)numsectors || (obj.cstat & 32768))
             continue;
         // Projectiles first, the rest after: when there are more than
         // there is room for (the smoke of many rockets), what is left out

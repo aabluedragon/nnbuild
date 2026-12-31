@@ -2254,8 +2254,6 @@ static void G_PrintGameQuotes(void)
     s_drawnQuote[0] = 0;
     int i, j, k;
     int32_t fta = g_player[screenpeek].ps->fta, ftq = g_player[screenpeek].ps->ftq;
-    if (screenpeek == myconnectindex && !FURY)   // (Ion Fury's goes into its own list: Net_FuryQuoteForList)
-        Net_AheadQuoteOver(&fta, &ftq);   // a message given at once (zero ping)
     if (ftq == QUOTE_DEAD && nnbround::intermission())
         fta = 0;  // Respawning is disabled while the winner is on screen.
 
@@ -3887,9 +3885,19 @@ void G_DrawRooms(int snum,int smoothratio)
     int const viewingRange = viewingrange;
     rotatespritesmoothratio = smoothratio;
 
-    if (pub > 0 || videoGetRenderMode() >= REND_POLYMOST) // JBF 20040101: redraw background always
+    // The full-width frag bar reserves part of the viewport. Its clock
+    // can arrive after the initial screen setup. Refresh that strip before
+    // blending the clock so cached rows and old digits don't show through.
+    static int lastBarHeight = 0;
+    int const barHeight = G_GetFragbarOffset();
+    if (barHeight != lastBarHeight)
     {
-        if (ud.screen_size >= 8)
+        lastBarHeight = barHeight;
+        G_UpdateScreenArea();
+    }
+    if (pub > 0 || videoGetRenderMode() >= REND_POLYMOST || (barHeight && G_FragbarTop()))
+    {
+        if (ud.screen_size >= 8 || barHeight)
             G_DrawBackground();
         pub = 0;
     }
@@ -10300,6 +10308,8 @@ static void G_DrawFrame()
     if ((numplayers > 1) && !GTFLAGS(GAMETYPE_COOPVIEW) && (screenpeek != myconnectindex))
         screenpeek = myconnectindex;
 
+    DukePlayer_t *quotePlayer = nullptr;
+    int16_t savedFta = 0, savedFtq = 0;
     // Hideous hack to get players to not trail behind in mirrors or look fucky in third person.
     if (numplayers > 1 && (screenpeek == myconnectindex))
     {
@@ -10309,6 +10319,24 @@ static void G_DrawFrame()
         auto pSprite = originalPlayer->i;
         sprite[pSprite] = predicted_sprite[pSprite];
         Net_BeginFuryDraw();
+
+        // Present one quote to both CON and the stock HUD. Mods can draw it
+        // themselves and clear fta in EVENT_DISPLAYSBAR. Injecting it again
+        // in G_PrintGameQuotes would undo that decision. Fury has its own list.
+        if (!FURY)
+        {
+            DukePlayer_t *const p = g_player[myconnectindex].ps;
+            int32_t fta = p->fta, ftq = p->ftq;
+            Net_AheadQuoteOver(&fta, &ftq);
+            if (fta != p->fta || ftq != p->ftq)
+            {
+                quotePlayer = p;
+                savedFta = p->fta;
+                savedFtq = p->ftq;
+                p->fta = fta;
+                p->ftq = ftq;
+            }
+        }
 
         // And an even worse hack to get slimers to attach to your face.
         // Get rid of this once we have full actor prediction again.
@@ -10362,6 +10390,11 @@ static void G_DrawFrame()
     }
 
     G_DisplayRest(smoothRatio);
+    if (quotePlayer)
+    {
+        quotePlayer->fta = savedFta;
+        quotePlayer->ftq = savedFtq;
+    }
     if (drawDetailLogMs)
     {
         double const now = timerGetFractionalTicks();

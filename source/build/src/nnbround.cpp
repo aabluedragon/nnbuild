@@ -94,6 +94,20 @@ Clock clockAt(uint32_t now)
     return {elapsed >= duration ? 0u : duration - elapsed, duration};
 }
 
+ClockLayout Clock::layout(int w, int h) const
+{
+    if (!left || w < 200 || h < 120) return {};
+    int const unit = std::max(1, std::min(w / 300, (h + 100) / 290));
+    // The compact roster ends one HUD unit from the right and spans 60
+    // units at a corrected 4:3 aspect. Allow room for hours on long rounds.
+    int const hours = seconds() / 3600;
+    int const digits = hours >= 10 ? 8 : hours ? 7 : 5;
+    int const width = std::max((19 + 8 * digits) * unit, std::min(w / 3, h / 4));
+    int const x = w - std::max(1, std::min(h / 240, w / 300)) - width;
+    // Top margin, 12-unit panel, progress line and a gap before the names.
+    return {x, unit, width, unit, (15 * unit * 200 + h - 1) / h};
+}
+
 static void report(char const *source)
 {
     auto const &r = result;

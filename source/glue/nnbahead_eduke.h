@@ -105,15 +105,6 @@ static void Ahead_ShowQuote(int q)
     NNB_AheadKeepQuote(q, Ahead_InputEnd(), g_player[myconnectindex].ps->fta);
 }
 
-void Net_AheadQuoteOver(int32_t *fta, int32_t *ftq)
-{
-    int num, left;
-    if (NNB_AheadQuoteOver(*ftq, *fta, Ahead_InputEnd(), 100, &num, &left))
-        *fta = left, *ftq = num;
-    if (*fta > 1 && viewtrace_file())
-        fprintf(viewtrace_file(), "Q %d %d %d\n", (int)*ftq, (int)*fta, Ahead_InputEnd());
-}
-
 // Ion Fury shows its messages in a list its script keeps (it takes a new one
 // from ftq when a picture starts): the run's message goes into the list once,
 // as soon as it is given, and the match's own, when it comes, does not go in
@@ -146,6 +137,15 @@ void Net_AheadMatchQuote(int q)
 bool Net_AheadMatchQuoteEarly(int num)
 {
     return s_matchQuote.num == num && s_matchQuote.early;
+}
+
+void Net_AheadQuoteOver(int32_t *fta, int32_t *ftq)
+{
+    int num, left;
+    if (NNB_AheadQuoteOver(*ftq, *fta, Net_AheadMatchQuoteEarly(*ftq), Ahead_InputEnd(), 100, &num, &left))
+        *fta = left, *ftq = num;
+    if (*fta > 1 && viewtrace_file())
+        fprintf(viewtrace_file(), "Q %d %d %d\n", (int)*ftq, (int)*fta, Ahead_InputEnd());
 }
 
 // The player whose body sprite <i> is (its number is in the sprite's yvel).

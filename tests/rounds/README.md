@@ -2,7 +2,9 @@
 
 The deterministic test needs a C++14 compiler and no game files. It covers
 the empty-server clock, clock wrap, net scores, team totals, ties, truncated
-packets, countdown updates and the single request to change levels.
+packets, countdown updates and the single request to change levels. It also
+checks that the clock fits above the scores across screen sizes, aspect
+ratios and rounds lasting an hour or more.
 
 ```sh
 c++ -std=c++14 -Wall -Wextra -Werror -Isource/glue \

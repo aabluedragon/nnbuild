@@ -164,8 +164,9 @@ Use zero to disable either limit. Co-op keeps its usual level objectives.
 The clock starts with the first competitor and resets when the server
 empties. Bots count as competitors. Spectators and the dedicated server
 stay out of the standings. The first limit reached ends the round.
-Players and spectators can see the clock at the top of the screen. It
-turns amber for the last minute and red for the last ten seconds.
+Players and spectators see the clock on a translucent panel just above
+the names and scores at the top right. It turns amber for the last minute
+and red for the last ten seconds.
 
 The host records the final standings when the round ends. Players and
 spectators see the winner or draw, the top scores and an eight-second
