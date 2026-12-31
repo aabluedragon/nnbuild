@@ -141,10 +141,11 @@ void Net_CancelVote();
 extern int32_t g_netAsyncMode;          // Host: async (the default; glue/nnbasync.h), 0 with --lockstep. Players take the host's.
 void Net_CaptureAim(struct nnb_poseaim_t &pose, int32_t tick);
 // Lag compensation (glue/nnbrewind.h, oldnet.cpp).
-struct net_rewound_t { int16_t spr, sect; vec3_t pos; };
+struct net_rewound_t { int16_t spr, sect; vec3_t pos; int player; int32_t eyeZ; };
 void Net_RewindRecord(void);
-int  Net_RewindOthers(int playerNum, net_rewound_t *out);
-int  Net_RewindOthersAt(int playerNum, int32_t tick, net_rewound_t *out);
+int  Net_RewindOthers(int playerNum, net_rewound_t *out, bool guidance = false);
+int  Net_RewindOthersAt(int playerNum, int32_t tick, net_rewound_t *out, bool guidance = false);
+int  Net_RewindPredictedMissile(int i, net_rewound_t *out, bool moving);
 int  Net_ZpMatchOf(input_t const &in);
 void Net_RewindBack(net_rewound_t const *list, int n);
 

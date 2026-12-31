@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "grpscan.h"
 #include "compat.h"
 #include "colmatch.h"
+#include "conlabels.h"
 #include "nnbjs.h"
 #include "oldnet.h"
 #include "nnbrewind.h"     // NNBuild: lag compensation, also for projectiles (every game)
@@ -4092,7 +4093,14 @@ static void G_MoveWeapons(void)
     while (spriteNum >= 0)
     {
         int const nexti = nextspritestat[spriteNum];
+        // A predicted contact must see the same player position as the
+        // steering event, especially when a player crosses the flight path.
+        net_rewound_t rewound[MAXPLAYERS];
+        int const count = g_nnbAhead == 1 && A_GuidedMissile(spriteNum)
+            ? Net_RewindPredictedMissile(spriteNum, rewound, true) : 0;
         G_MoveWeapon(spriteNum);
+        if (count)
+            Net_RewindBack(rewound, count);
         spriteNum = nexti;
     }
 }
@@ -4142,6 +4150,36 @@ void A_ProjectileCatchUp(int const spriteNum, int const playerNum)
     g_projOn[g_numProjOn++] = { (int16_t)spriteNum, (int16_t)playerNum, sprite[spriteNum].picnum, (int16_t)steps, NNB_Zp().madeAs[spriteNum] };
 }
 
+bool A_GuidedMissile(int i)
+{
+    return !FURY && sprite[i].statnum == STAT_PROJECTILE && sprite[i].picnum == RPG && C_MissileLightTile() > 0
+           && Gv_GetVarByLabel("ALT", 0, i, 0) == 1;
+}
+
+// Duke64 searches once, in the first EVENT_GAME, then steers only while
+// that target stays visible. Testing the present before stepping through
+// the past can lose the lock permanently. Give CON the shooter's view for
+// that one event, including when a newer packet replays the prediction.
+static void G_MissileGameEvent(int i, int player, int dist)
+{
+    net_rewound_t rewound[MAXPLAYERS];
+    int count = 0;
+    if (g_nnbAhead)
+        count = Net_RewindPredictedMissile(i, rewound, false);
+    else
+        for (int j = 0; j < g_numProjOn; ++j)
+        {
+            auto const &o = g_projOn[j];
+            if (o.sprite == i && o.picnum == sprite[i].picnum && o.made == NNB_Zp().madeAs[i])
+            {
+                count = Net_RewindOthers(o.player, rewound, true);
+                break;
+            }
+        }
+    X_OnEvent(EVENT_GAME, i, player, dist);
+    Net_RewindBack(rewound, count);
+}
+
 // The projectiles fired in this tick, moved on (at the end of G_MoveWorld).
 static void G_MoveProjectilesOn(void)
 {
@@ -4181,8 +4219,9 @@ static void G_MoveProjectilesOn(void)
             int const nearest = A_FindPlayer(&sprite[spriteNum], &playerDist);
             X_OnEvent(eventNum, spriteNum, nearest, playerDist);
         };
+        bool const guided = A_GuidedMissile(spriteNum);
         int const hitAt = NNB_FfMove(
-            tick, steps, [&](int32_t at) { numRewound = Net_RewindOthersAt(playerNum, at, rewound); },
+            tick, steps, [&](int32_t at) { numRewound = Net_RewindOthersAt(playerNum, at, rewound, guided); },
             [&] {
                 event(EVENT_PREGAME);
                 if (flying())
@@ -9563,7 +9602,10 @@ void G_MoveWorld(void)
                 }
 
                 pl = A_FindPlayer(&sprite[i],&p);
-                X_OnEvent(EVENT_GAME,i, pl, p);
+                if (k == STAT_PROJECTILE && (g_numProjOn || g_nnbAhead == 1) && A_GuidedMissile(i))
+                    G_MissileGameEvent(i, pl, p);
+                else
+                    X_OnEvent(EVENT_GAME,i, pl, p);
                 i = j;
             }
         }

@@ -76,6 +76,22 @@ NNB_BIN="$PWD/nnbuild" NNB_GRP=/path/to/DUKE3D.GRP \
     bash tests/sw/prediction.sh duke
 ```
 
+The `seek` test uses Duke64's heat-seeking ammo and a second player on a
+listen server. The host strafes across the edge of the lock cone while the
+fire input travels over the delayed connection. The test checks the
+predicted launch, the turn toward the moving player, vertical oscillation,
+continuity through confirmation, the attached light and the nine-frame
+smoke animation.
+Set `PR_SEEK_ALLY=1` for the co-op variant. The late joiner's missile
+should spiral to the wall without ever steering toward the teammate.
+
+```sh
+NNB_BIN="$PWD/nnbuild" NNB_GRP=/path/to/DUKE3D.GRP \
+    PR_DUKE64=/path/to/duke64_nd32_beta3.pk3 PR_SCRIPT=seek \
+    PR_DELAYS="95 120" PR_JITTER=6 PR_FPS=100 PR_HOSTOPT=--zeroping=all \
+    bash tests/sw/prediction.sh duke
+```
+
 The rocket speed check uses the picture timestamp from `NNB_AHEADLOG=2`.
 This is when prediction samples the rocket position. For older traces it
 uses the camera sample before drawing the room. A slow room draw can delay

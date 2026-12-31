@@ -534,6 +534,7 @@ static void Net_ReadInput(nnb_reader_t *r, input_t const &base, input_t &n)
 // own, which are the host's when it was in step, and after a few ticks in any
 // case.
 static nnb_rewind_t g_dukeRewind;
+static nnb_rewind_t g_missileView;     // private to a prediction, including its starting position
 static nnb_rewind_t lateJoinRewind;     // a newcomer's, from the state of the match ("RWND")
 static bool lateJoinRewindHere;
 static int32_t g_dukeRewindLead[MAXPLAYERS];   // host: how far ahead of its tick each player's last input came
@@ -552,11 +553,22 @@ static void Net_RewindBound(int32_t slot, input_t &in)
 // The fields of --zeroping the host stamped on an input (glue/nnbzpfields.h).
 int Net_ZpMatchOf(input_t const &in) { return NNB_ZpMatchOf(((uint32_t)in.extbits & EXTBIT_ZPMATCH_MASK) >> EXTBIT_ZPMATCH_SHIFT); }
 
-// At the start of a tick, before it is counted: where everybody is.
+// Where everybody is at the start of a tick, or after player movement
+// when predicting a missile already in flight.
 void Net_RewindRecord(void)
 {
     if (ud.multimode < 2)
         return;
+    if (g_nnbAhead)
+    {
+        if (g_nnbAhead != 1 || C_MissileLightTile() < 0 || !(NNB_ZpShown() & NNB_ZPF_PROJECTILES))
+            return;
+        // Include the view at the start of the run and its predicted
+        // steps, without ever writing them into match history.
+        if (NNB_Ahead().runFrom == movefifoplc)
+            g_missileView = g_dukeRewind;
+    }
+    auto &history = g_nnbAhead ? g_missileView : g_dukeRewind;
     for (int ALL_PLAYERS(p))
     {
         int const i = g_player[p].ps->i;
@@ -565,13 +577,49 @@ void Net_RewindRecord(void)
         auto const &s = sprite[i];
         bool const alive = s.statnum != MAXSTATUS && s.extra > 0 && !g_player[p].ps->dead_flag && (unsigned)s.sectnum < (unsigned)numsectors;
         auto const at = NNB_TrainHistory(s.sectnum, s.xy, false);
-        NNB_RewindRecord(&g_dukeRewind, p, movefifoplc, at.x, at.y, s.z, s.sectnum, alive, 1024);
+        NNB_RewindRecord(&history, p, movefifoplc, at.x, at.y, s.z, s.sectnum, alive, 1024);
     }
+}
+
+// A local prediction plays one step per tick. The match plays the
+// launch and then several catch-up steps in a single tick. Feed each
+// predicted guidance event the target poses of the corresponding step.
+int Net_RewindPredictedMissile(int i, net_rewound_t *out, bool moving)
+{
+    auto const &a = NNB_Ahead();
+    int const me = myconnectindex;
+    if (g_nnbAhead != 1 || sprite[i].owner != g_player[me].ps->i || !(NNB_ZpShown() & NNB_ZPF_PROJECTILES)
+        || VM_HaveEvent(EVENT_WORLD))  // no catch-up in A_ProjectileCatchUp
+        return 0;
+    if (!NNB_AheadMade(a, i))
+    {
+        if (a.held[i] < 0)
+            return 0;
+        // The match already advanced this shot. Stay on that timeline
+        // and use the players' post-input poses for the current tick.
+        Net_RewindRecord();
+        return Net_RewindOthersAt(me, movefifoplc, out, true);
+    }
+    int32_t const launch = a.born[i];
+    if (a.firedAt[i].match || a.firedAt[i].run != a.runId || launch < a.runFrom || launch >= g_player[me].movefifoend)
+        return 0;
+    // Net_AheadInput strips the match fields from the simulation. The
+    // original local input still tells us which view aimed this shot.
+    int const age = Net_RewindAge(inputfifo[launch & (MOVEFIFOSIZ - 1)][me]);
+    int const steps = NNB_FfSteps(age, REALGAMETICSPERSEC);
+    int const step = movefifoplc - 1 - launch;
+    if (!age || step < 0 || (moving && !step))
+        return 0;
+    // At launch the normal move precedes target acquisition. After
+    // catch-up the host has already moved the players for each tick.
+    int32_t const targetTick = !step ? launch - age :
+        step <= steps ? NNB_FfStepTick(launch, steps, step) : launch + step - steps + 1;
+    return Net_RewindOthersAt(me, targetTick, out, true);
 }
 
 // Player <playerNum> shoots: the others go where it saw them. Returns how
 // many were moved, listed in <out> for Net_RewindBack.
-int Net_RewindOthers(int playerNum, net_rewound_t *out)
+int Net_RewindOthers(int playerNum, net_rewound_t *out, bool guidance)
 {
     if (ud.multimode < 2 || oldnet_predicting || (unsigned)playerNum >= MAXPLAYERS)
         return 0;
@@ -579,30 +627,65 @@ int Net_RewindOthers(int playerNum, net_rewound_t *out)
     if (!age)
         return 0;
     // The tick being run is movefifoplc-1 (it is counted at its start).
-    return Net_RewindOthersAt(playerNum, movefifoplc - 1 - (int32_t)age, out);
+    return Net_RewindOthersAt(playerNum, movefifoplc - 1 - (int32_t)age, out, guidance);
+}
+
+// After the last received input Net_AheadInput supplies zeroes. A player
+// strafing at full speed then appears to brake just as the missile turns.
+// For the local missile only, continue a steady walk within the predictor's
+// carry limit. Let the game handle changes of sector, height and direction.
+static vec2_t Net_MissileTargetXY(int q, nnb_rewindat_t const &at, vec2_t fallback)
+{
+    int32_t const last = max<int32_t>(NNB_Ahead().runFrom, g_player[q].movefifoend);
+    if (at.tick <= last || NNB_TrainInSector(at.sect) >= 0)
+        return fallback;
+    auto const *base = NNB_RewindAt(&g_missileView, q, last);
+    auto const *prev = NNB_RewindAt(&g_missileView, q, last - 1);
+    auto const *older = NNB_RewindAt(&g_missileView, q, last - 2);
+    if (!base || !prev || !older || base->sect != at.sect || prev->sect != at.sect || older->sect != at.sect)
+        return fallback;
+    int const dx = base->x - prev->x, dy = base->y - prev->y;
+    if ((!dx && !dy) || abs(dx - (prev->x - older->x)) > 16 || abs(dy - (prev->y - older->y)) > 16)
+        return fallback;
+    int const steps = min<int32_t>(at.tick - last, NNB_AHEAD_CARRY);
+    vec2_t const p = { base->x + steps * dx, base->y + steps * dy };
+    int const z = at.z - ZOFFSET2;
+    if (inside(p.x, p.y, at.sect) != 1 || z <= getceilzofslope(at.sect, p.x, p.y) || z >= getflorzofslope(at.sect, p.x, p.y)
+        || !cansee(base->x, base->y, base->z - ZOFFSET2, at.sect, p.x, p.y, z, at.sect))
+        return fallback;
+    return p;
 }
 
 // The same, to where they stood at the start of <tick>.
-int Net_RewindOthersAt(int playerNum, int32_t tick, net_rewound_t *out)
+int Net_RewindOthersAt(int playerNum, int32_t tick, net_rewound_t *out, bool guidance)
 {
-    // (In the match run ahead the others stand where this player sees them.)
-    if (ud.multimode < 2 || oldnet_predicting || g_nnbAhead || (unsigned)playerNum >= MAXPLAYERS)
+    if (ud.multimode < 2 || oldnet_predicting || (g_nnbAhead && !guidance) || (unsigned)playerNum >= MAXPLAYERS)
         return 0;
+    auto const &history = g_nnbAhead ? g_missileView : g_dukeRewind;
     int n = 0;
     for (int ALL_PLAYERS(q))
     {
         if (q == playerNum)
             continue;
         int const i = g_player[q].ps->i;
-        auto const at = NNB_RewindAt(&g_dukeRewind, q, tick);
+        auto const at = NNB_RewindAt(&history, q, tick);
         if (!at || (unsigned)i >= MAXSPRITES || sprite[i].statnum == MAXSTATUS || sprite[i].extra <= 0
             || (unsigned)at->sect >= (unsigned)numsectors)
             continue;
         out[n].spr = (int16_t)i;
         out[n].sect = sprite[i].sectnum;
         out[n].pos = sprite[i].xyz;
+        out[n].player = guidance ? q : -1;
+        if (guidance)
+        {
+            // Duke64 tests the sprite's position but aims at player[].posz.
+            auto &z = g_player[q].ps->pos.z;
+            out[n].eyeZ = z;
+            z += at->z - sprite[i].z;
+        }
         n++;
-        sprite[i].xy = NNB_TrainHistory(at->sect, { at->x, at->y }, true);
+        auto const xy = NNB_TrainHistory(at->sect, { at->x, at->y }, true);
+        sprite[i].xy = g_nnbAhead ? Net_MissileTargetXY(q, *at, xy) : xy;
         sprite[i].z = at->z;
         if (at->sect != sprite[i].sectnum)
             changespritesect(i, at->sect);
@@ -615,6 +698,8 @@ void Net_RewindBack(net_rewound_t const *list, int n)
     for (int k = n - 1; k >= 0; k--)
     {
         int const i = list[k].spr;
+        if (list[k].player >= 0)
+            g_player[list[k].player].ps->pos.z = list[k].eyeZ;
         sprite[i].xyz = list[k].pos;
         if (sprite[i].sectnum != list[k].sect)
             changespritesect(i, list[k].sect);

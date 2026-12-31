@@ -44,6 +44,13 @@ static bool Ahead_NotNow(void)
 
 static bool Ahead_IsBomb(int i) { return !FURY && sprite[i].picnum == HEAVYHBOMB; }
 
+// Duke64 increments the projectile's own counter once per steering step,
+// including the steps played by the host before sending a snapshot.
+static int Ahead_GuidedAge(int i)
+{
+    return A_GuidedMissile(i) ? Gv_GetVarByLabel("COUNT", 0, i, 0) : 0;
+}
+
 static int Ahead_OwnerOf(int i)
 {
     auto const &s = sprite[i];

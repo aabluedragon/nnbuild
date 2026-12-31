@@ -536,7 +536,7 @@ static void checkSnapshotFlight()
     a.shown = true;
     auto &f = a.flight[0];
     f = {};
-    f.launch = { 100, 2605, 0, 1000., 97, false, 0 };
+    f.launch = { 100, 2605, 0, 1000., 97, false, 0, {} };
     f.owner = 54;
     f.confirmed = f.matchOwner = -1;
     f.count = 4;
@@ -659,6 +659,101 @@ static void checkSnapshotFlight()
     g_nnbAhead = 1;
 }
 
+static void checkGuidedFlight()
+{
+    auto &a = NNB_Ahead();
+    nnb_aheadgame_t game = {};
+    game.me = [] { return 1; };
+    game.tick = [] { return 107; };
+    game.isProjectile = [](int i) { return sprite[i].statnum == 4; };
+    game.ticksPerSecond = 30;
+    game.guidedAge = [](int) { return 5; };
+    a.game = &game;
+    a.runFrom = 100;
+    a.matchTickNow = 106;
+    g_nnbAhead = 0;
+    int const i = 56;
+    auto &m = sprite[i];
+    m.owner = 1;
+    m.picnum = 2605;
+    m.sectnum = 3;
+    m.statnum = 4;
+    NNB_AheadSpawned(i);
+    NNB_AheadFired(i);
+    // No prediction ran before confirmation. The line from the muzzle
+    // to the endpoint would erase every intermediate turn.
+    nnb_zppoint_t const path[] = {
+        {320, 64, 0, 3, 0}, {640, -64, 0, 3, 0}, {960, 64, 0, 3, 0},
+        {1280, -64, 0, 3, 0}, {1600, 0, 0, 3, 0}
+    };
+    m.x = 1600;
+    NNB_FfMoved(i, 2605, 1, true, 106, 0, 0, 0, 4, 0, 30, path, 5);
+    NNB_AheadSeeMatch(a, 106);
+    auto &f = a.flight[0];
+    assert(a.numFlights == 1 && f.guided && f.count == 6 && f.advance == 4 && !a.numGuidedPaths);
+    for (int n = 0; n < 5; ++n)
+        assert(f.pose(n+1).y == path[n].y);
+    tspritetype t = {};
+    a.pictureTime = 1000.;
+    assert(NNB_AheadFlightPose(a, 1, t) && !t.x && !t.y);
+    a.pictureTime = 1050.;
+    assert(NNB_AheadFlightPose(a, 1, t) && t.x == 480 && !t.y);
+    // Change the forecast at the same age. Preserve the scripted turn,
+    // easing only the correction. A second draw of this frame is identical.
+    for (int n = 0; n < f.count; ++n)
+        f.pose(n).y += 200;
+    a.pictureTime += 10.;
+    assert(NNB_AheadFlightPose(a, 1, t) && abs(t.x - 576) <= 1 && abs(t.y + 39) < 8);
+    int const shown = t.y;
+    assert(NNB_AheadFlightPose(a, 1, t) && t.y == shown);
+    // A browser draw can finish a fraction of a tick after the latest
+    // forecast. Don't stop at step five or lose that time on confirmation.
+    f.confirmed = -1;
+    a.smooth = 65536;
+    a.pictureTime = 1175.;
+    assert(NNB_AheadFlightPose(a, 1, t) && t.y == 216);
+    assert(f.launch.started == 1000.);
+    f.confirmed = f.launch.tick;
+    // The correction would put the rocket on the other side of a wall.
+    // Use the new path immediately and drop the offset for later draws.
+    auto next = f.pose(5);
+    next.x += 320;
+    NNB_AheadAppendPose(f, next, 6);
+    for (int n = 0; n < f.count; ++n)
+        f.pose(n).x -= 200;
+    wallX = 1700;
+    a.pictureTime = 1185.;
+    assert(NNB_AheadFlightPose(a, 1, t) && abs(t.x - 1576) <= 1 && !f.launch.picture.offset.x);
+    wallX = INT32_MAX;
+    a.pictureTime = 1190.;
+    assert(NNB_AheadFlightPose(a, 1, t) && abs(t.x - 1624) <= 1);
+    NNB_AheadReset();
+
+    // The full snapshot skipped the launch. The rocket has turned
+    // perpendicular to its launch vector, so a tangent gives zero lead.
+    a.runFrom = 100;
+    a.numFlights = 1;
+    f = {};
+    f.owner = i;
+    f.launch = { 100, 2605, 0, 1000., 97, false, 0, {} };
+    f.guided = true;
+    f.confirmed = f.matchOwner = -1;
+    f.count = 2;
+    f.pose(0).sectnum = f.pose(1).sectnum = 3;
+    f.pose(1).x = 320;
+    f.pose(1).statnum = 4;
+    m.x = 320;
+    m.y = 2400;
+    game.guidedAge = [](int) { return 11; };
+    ++g_nnbStateLoads;
+    NNB_AheadSeeMatch(a, 106);
+    assert(f.advance == 4 && f.count == 12 && f.pose(11).y == 2400);
+    m.statnum = MAXSTATUS;
+    NNB_AheadReset();
+    a.game = nullptr;
+    g_nnbAhead = 1;
+}
+
 static void checkPickupView()
 {
     auto &view = NNB_Ahead().pickupView;
@@ -750,7 +845,7 @@ static void checkTrainLaunch()
     a.game = &g;
     auto &f = a.flight[0];
     f = {};
-    f.launch = { 100, 2605, 0, -1., 97, false, 0 };
+    f.launch = { 100, 2605, 0, -1., 97, false, 0, {} };
     f.owner = 28;
     f.matchOwner = f.confirmed = -1;
     walltype points[2] = {};
@@ -860,7 +955,7 @@ static void checkTrails()
     a.numFlights = 1;
     auto &f = a.flight[0];
     f = {};
-    f.launch = { 100, 2605, 0, 1000., 97, false, 0 };
+    f.launch = { 100, 2605, 0, 1000., 97, false, 0, {} };
     f.owner = 54;
     f.matchOwner = f.confirmed = -1;
     f.count = 4;
@@ -1194,6 +1289,7 @@ int main()
     checkRetimedMovement();
     checkDelayedVolley();
     checkSnapshotFlight();
+    checkGuidedFlight();
     checkPickupView();
     checkTrainHandover();
     checkTrainLaunch();

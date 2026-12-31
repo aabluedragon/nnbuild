@@ -56,14 +56,15 @@
 #               furyshots (Ion Fury player impacts with autoaim off),
 #               furyglass (Ion Fury glass and local bullet trails),
 #               history (chat still visible in the console after HUD expiry),
-#               launch (Duke RPG or SW stars), throw (Duke or RR),
+#               launch (Duke RPG or SW stars), seek (Duke64), throw (Duke or RR),
 #               contact (all games, SW requires the full game), ride (WWII GI), boarding (SW),
 #               lift (all games, SW requires the full game), subway/swing (Duke or RR), marker (Duke), sway (Ion Fury), chase (Exhumed, host or player)
 #               or menu (pause and resume)
 #   PR_SECONDS  client duration in seconds (default 50 for menu and 111 otherwise)
 #   PR_VERBOSE  1: also a line for every stretch of one key
 #   PR_HOSTOPT  more options for the host, e.g. --lockstep (Duke and SW)
-#   PR_DUKE64   path to duke64_nd32_beta3.pk3 to check the light in Duke's launch test
+#   PR_DUKE64   path to duke64_nd32_beta3.pk3 for Duke's launch and seek tests
+#   PR_SEEK_ALLY  1: the late joiner must ignore a co-op teammate in the seek test
 #   PR_PORT     the first UDP port used (default 30500; two runs at once need two)
 #   NNB_BIN     the program, default nnbuild in this source tree
 #   NNB_HOST_BIN  optional different host build to check version compatibility
@@ -225,6 +226,10 @@ script() { # first game
         else
             echo "s4 waitview s2 key:6 s1 hold:Mouse1:0.35 s3 hold:Mouse1:0.1 s2 hold:Mouse1:0.1 s3 hold:Mouse1:0.15 s2 hold:Mouse1:0.2 s3"
         fi
+        return
+    fi
+    if [[ ${PR_SCRIPT:-keys} == seek ]]; then
+        echo "waitview s1 key:8 s2 hold:Mouse1:0.11 s4"
         return
     fi
     if [[ ${PR_SCRIPT:-keys} == launch ]]; then
@@ -473,6 +478,13 @@ if [[ ${PR_SCRIPT:-keys} == vase ]]; then
     PR_HOSTOPT=${PR_HOSTOPT:---zeroping=all}
     SECONDS_RUN=${PR_SECONDS:-7}
 fi
+if [[ ${PR_SCRIPT:-keys} == seek ]]; then
+    if [[ $which != duke || $ROLE != player || -z ${PR_DUKE64:-} || ${PR_BUSY:-0} != 0 || -n ${PR_MAP:-} ]]; then
+        echo "Use PR_SCRIPT=seek with duke, PR_DUKE64 and the generated room" >&2
+        exit 2
+    fi
+    SECONDS_RUN=${PR_SECONDS:-17}
+fi
 if [[ ${PR_SCRIPT:-keys} == launch ]]; then
     if [[ $which != duke && $which != sw || $ROLE != player || ${PR_BUSY:-0} != 0 || -n ${PR_MAP:-} ]]; then
         echo "Use PR_SCRIPT=launch with duke or sw and a stationary host" >&2
@@ -548,6 +560,13 @@ run() { # game delay
     if [[ ${PR_SCRIPT:-keys} == throw ]]; then
         playerenv+=(NNB_TESTGIVE=1 NNB_AHEADLOG=1 NNB_VIEWLOG=3 NNB_FIRELOG=3 NNB_TSWATCH=26,1)
         hostenv+=(NNB_TESTGIVE=1)
+    elif [[ ${PR_SCRIPT:-keys} == seek ]]; then
+        # Pick up the alternate ammo before selecting slot 8.
+        printf 'cl_autoaim 0\ncl_weaponswitch 0\n' >> "$startup"
+        if [[ ${PR_SEEK_ALLY:-0} != 1 ]]; then
+            hostkeys=(LD_PRELOAD="$KEYS_LIB" NNB_TEST_WAITVIEW="$T/trace.txt" NNB_KEYS="waitview s2.56 hold:A:2.1 s3")
+        fi
+        playerenv+=(NNB_VIEWLOG=3 NNB_AHEADLOG=2 NNB_TSWATCH=1400,2450)
     elif [[ ${PR_SCRIPT:-keys} == launch ]]; then
         playerenv+=(NNB_VIEWLOG=3 NNB_FIRELOG=3)
         if [[ $game == sw ]]; then playerenv+=(NNB_AHEADLOG=1 NNB_TSWATCH=2100,24)
@@ -614,10 +633,11 @@ run() { # game delay
                 hostenv+=(NNB_TESTRESPAWN=1 NNB_STREAMLOG=1 NNB_REWINDLOG=1)
                 playerenv+=(NNB_TSWATCH=6715,6 NNB_FIRELOG=3 NNB_TESTFACE=2 NNB_TESTFIRE=1)
                 echo "cl_autoaim 0" >> "$T/player/autoexec.cfg"
-            elif [[ ${PR_SCRIPT:-keys} == wall || ${PR_SCRIPT:-keys} == card || ${PR_SCRIPT:-keys} == launch ]]; then
+            elif [[ ${PR_SCRIPT:-keys} =~ ^(wall|card|launch|seek)$ ]]; then
                 local variant="--$PR_SCRIPT"
-                if [[ $PR_SCRIPT == launch && -n ${PR_DUKE64:-} ]]; then
-                    variant=--duke64-launch
+                if [[ $PR_SCRIPT =~ ^(launch|seek)$ && -n ${PR_DUKE64:-} ]]; then
+                    variant=--duke64-$PR_SCRIPT
+                    if [[ $PR_SCRIPT == seek && ${PR_SEEK_ALLY:-0} == 1 ]]; then variant=--duke64-ally; fi
                     [[ -f $PR_DUKE64 ]] || { echo "Missing mod: $PR_DUKE64" >&2; return 1; }
                     for who in host player; do
                         ln -s "$(realpath "$PR_DUKE64")" "$T/$who/duke64.pk3" || return 1
@@ -634,6 +654,8 @@ run() { # game delay
                 elif [[ $PR_SCRIPT == card ]]; then
                     level+=(--coop 1)
                     echo "bind E gamefunc_Open" >> "$T/player/autoexec.cfg"
+                elif [[ $variant == --duke64-ally ]]; then
+                    level+=(--coop 2)
                 fi
             elif [[ -n ${PR_MAP:-} ]]; then
                 for who in host player; do cp "$PR_MAP" "$T/$who/test.map" || return 1; done
@@ -724,7 +746,7 @@ run() { # game delay
         [[ $game != duke ]] || name=DUKE3D.GRP
         for who in host player; do ln -sf "$(realpath "$f")" "$T/$who/$name" || return 1; done
     done
-    if [[ $ROLE == host || ${PR_BUSY:-0} == 1 || ${PR_SCRIPT:-keys} == furyshots ]]; then headless=(); fi
+    if [[ $ROLE == host || ${PR_BUSY:-0} == 1 || ${PR_SCRIPT:-keys} =~ ^(furyshots|seek)$ ]]; then headless=(); fi
     local display=(env -u DISPLAY -u WAYLAND_DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy)
     ( cd "$T/host" && HOME="$T/host/home" exec "${display[@]}" "${hostenv[@]}" timeout "$((SECONDS_RUN+20))" \
         env "${hostkeys[@]}" "$HOST_BIN" --game "$game" "${common[@]}" "${headless[@]}" ${PR_HOSTOPT:-} "${host[@]}" < /dev/null > out.txt 2>&1 ) &
@@ -960,6 +982,8 @@ run() { # game delay
             return 1
         fi
         echo "PASS Fury local HUD changes: $hud"
+    elif [[ ${PR_SCRIPT:-keys} == seek ]]; then
+        PR_SEEK_ALLY=${PR_SEEK_ALLY:-0} python3 -I "$HERE/../lagcomp/seek.py" "$T/player/out.txt" || return 1
     elif [[ ${PR_SCRIPT:-keys} == launch || ${PR_SCRIPT:-keys} == throw ]]; then
         python3 -I "$HERE/../lagcomp/launch.py" "$game" "$T/player/out.txt" "$PR_SCRIPT" || return 1
     fi

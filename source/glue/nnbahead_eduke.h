@@ -17,6 +17,7 @@
 //   bool Ahead_NotNow(void)             the game's own reasons for no run now
 //   bool Ahead_IsBomb(int i)            a thrown thing that flies as a
 //                                       projectile does
+//   int Ahead_GuidedAge(int i)          scripted guidance steps, zero otherwise
 //   Ahead_OwnerOf                       optional owner override for scripted effects
 //   NNB_AHEAD_EXTKEYS                   game-specific extended action bits
 //
@@ -86,6 +87,11 @@ static bool Ahead_Nearby()
 // Another player stood still in the run: only its death is shown from it.
 static bool Ahead_MayShow(int i)
 {
+    // A missile following us turns differently in the run without our
+    // input. It still belongs to the other player. Taking it over here
+    // skips part of its flight, then fights its scripted turns.
+    if (sprite[i].statnum == STAT_PROJECTILE && sprite[i].owner != Ahead_Me() && Ahead_GuidedAge(i) > 0)
+        return false;
     return sprite[i].picnum != APLAYER || sprite[i].extra <= 0;
 }
 
@@ -305,7 +311,7 @@ static nnb_aheadgame_t const g_edukeAhead = {
     [](int32_t tick, int32_t end) {
         return NNB_StreamCatchingUp(tick, g_player[connecthead].movefifoend, end, g_lag.jitter);
     },
-    NNB_TrainShotFrame,
+    NNB_TrainShotFrame, Ahead_GuidedAge,
 };
 
 // Right after a picture (the main loop): the second part of a run.

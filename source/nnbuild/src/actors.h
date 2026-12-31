@@ -161,6 +161,7 @@ void Sect_SetInterpolation(int16_t sectnum, bool enableInterp);
 void A_MoveCyclers(void);
 void A_MoveDummyPlayers(void);
 void A_ProjectileCatchUp(int spriteNum, int playerNum);
+bool A_GuidedMissile(int spriteNum);
 
 void A_PlayAlertSound(int i);
 

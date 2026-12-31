@@ -6817,7 +6817,13 @@ static void G_AlignRpgTrail(nnb_zpcull_t &cull, nnb_zptrail_t const &route, int1
 
     int const light = C_MissileLightTile();
     if (light >= 0)
+    {
         G_AlignRpgLight(cull, route, pieces, count, light);
+        // Duke64's smoke stays at the position of each scripted turn.
+        // Reconstructing a straight, rising Duke trail here moves puffs
+        // off the spiral and replaces the mod's nine animation frames.
+        return;
+    }
     if (!count)
         return;
 
@@ -12414,11 +12420,11 @@ static int G_DoMoveThings_(void)
         for (ALL_PLAYERS(i))
             Net_CheckPlayerQuit(i);
 
-        Net_RewindRecord();   // lag compensation: where everybody is at the start of this tick
         if (ud.multimode > 1)
             g_nnbZpMatch = Net_ZpMatchOf(*g_player[myconnectindex].inputBits);   // the host's --zeroping projectiles, environment
         NNB_ZpTick();
     }
+    Net_RewindRecord();   // lag compensation: where everybody is at the start of this tick
 
     movefifoplc++;
 

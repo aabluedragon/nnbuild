@@ -511,6 +511,11 @@ first weapon it picked up vanished on its machine and stayed on the others
 read from a table or a global that is filled at level start, check that a
 loaded game fills it too.
 
+The CON variable `gametype_flags` points into that table. Restore the
+local script pointers first, then refresh them for the newly loaded mode.
+Restoring them last reselected the previous mode's flags, so a client
+joining co-op could see a Duke64 missile lock onto a teammate.
+
 **What the other players chose.** Each player's name, options (colour, team,
 skin) and weapon order are in `g_player[]`, not in the player structs, so they
 are not in the snapshot either. A player sends them once, at its start, and the
@@ -1563,6 +1568,26 @@ On the shooter's screen the projectile leaves the gun at once: the run ahead
 draws it. On the others' screens the match's projectile first shows up that far
 from the gun; it is drawn from where it left and goes twice as fast until it is
 where it is (`NNB_ZpCatchUpBy`), so it is never seen to jump.
+
+**Duke64 heat-seeking missiles.** The mod picks a target in the first
+`EVENT_GAME` only. If that event sees the opponent's current position
+before the catch-up steps see its past positions, a strafing opponent can
+leave the search cone before the first check. `G_MissileGameEvent` runs
+that check in the shooter's view, using the same host-bounded input age
+as hitscan. Both the sprite and the player's eye height follow the rewind.
+The cap on extra projectile movement still applies. The local prediction
+keeps a private copy of player history and uses the same target ticks.
+Beyond the last received movement input, the missile can follow a steady
+strafe for up to eight ticks in the same sector with clear line of sight.
+This estimate only affects the preview. CON controls ammunition, targeting,
+team rules, turns and the spiral.
+
+The shooter keeps the actual catch-up samples for the first picture after
+confirmation. A full snapshot can skip the launch event, in which case
+the missile's script counter provides its flight age. Corrections compare
+the two paths at the same age so a deliberate turn stays visible. Incoming
+missiles remain on the match timeline even if moving the local player
+changes their course in the prediction.
 
 ### Environment: the match run ahead (`nnbahead.h`)
 

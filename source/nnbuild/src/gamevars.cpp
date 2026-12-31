@@ -1130,10 +1130,13 @@ int Gv_ReadSave(int fil, bool lateJoinSnapshot)
 
     //  Bsprintf(g_szBuf,"CP:%s %d",__FILE__,__LINE__);
     //  AddLog(g_szBuf);
+    // Restore local addresses before binding variables that depend on the
+    // loaded match. Otherwise gametype_flags points at the previous mode
+    // and a late joiner's scripts can target allies in co-op or team play.
+    Gv_RestoreOwnPointers(ownVars, numOwnVars, ownArrays, numOwnArrays);
     Gv_RefreshPointers();
     Gv_MakeEachPlayerVars();
     Gv_MakeEachPlayerArrays();
-    Gv_RestoreOwnPointers(ownVars, numOwnVars, ownArrays, numOwnArrays);
     Gv_FreeOwnPointers(ownVars, numOwnVars);
     Gv_FreeOwnPointers(ownArrays, numOwnArrays);
     DO_FREE_AND_NULL(discardMapState);
