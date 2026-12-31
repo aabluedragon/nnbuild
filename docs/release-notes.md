@@ -8,6 +8,20 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Blood's shotgun now uses the same spread on the client and host. This
+  fixes objects that appeared to shatter and then come back. Across all
+  games, a broken prop stays out of view during prediction even when
+  debris takes its place.
+- The multiplayer match clock sits just above the player names and scores
+  at the top right. Its translucent background lets the game show through.
+- Duke64 BEB and other Duke mods with custom HUDs show a single pickup
+  notice. Picking up several items quickly keeps the notices in order.
+- [Build247](https://build247.nukemnet.com/) lists the available multiplayer
+  servers for each game and edition. Check the player count and choose
+  a server to join or spectate.
+
+## Also in 1.0.102
+
 - Starting a local Duke match with bots no longer sends connection dots
   across the screen. The FPS display shows the lag meter only when a
   remote peer is connected, and limits its width during a stall.
