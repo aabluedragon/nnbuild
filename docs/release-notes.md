@@ -8,6 +8,20 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Duke64's heat-seeking missiles follow moving targets in multiplayer
+  and keep their spiral as the server confirms the shot. The glow stays
+  on the missile and the smoke follows its turns. Ordinary rockets still
+  fly straight.
+- Joining a co-op or team match now gives mod scripts the correct team
+  rules, so Duke64 missiles ignore teammates.
+- On Android, a single tap of Backspace now deletes just one character
+  when the keyboard sends two delete events.
+
+Multiplayer still uses protocol 23. Update both the server and clients
+for the full missile fix.
+
+## Also in 1.0.105
+
 - On phones and tablets the whole game and its editing controls fit in the
   space above the on-screen keyboard, even in landscape and full screen.
   Tap the keyboard icon to open it. Tap again to close it and keep your
