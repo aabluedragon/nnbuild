@@ -79,14 +79,22 @@ def check(folder, args):
             "eval:typeField.value='';typeField.dispatchEvent(new InputEvent('input',{inputType:'deleteContentBackward'}))",
             'insert:fv', "eval:document.execCommand('delete')",
             'chord:ShiftLeft+Enter', 'insert:gx',
-            'tap:#touch .menu-keys [data-code="Backspace"]', 'shot:touch',
+            'tap:#touch .menu-keys [data-code="Backspace"]',
+            # Android LatinIME can deliver input even when we canceled
+            # beforeinput. Each pair deletes one character, even back to back.
+            'insert:hxy',
+            "eval:for(let i=0;i<2;i++){typeField.dispatchEvent(new InputEvent('beforeinput',"
+            "{inputType:'deleteContentBackward',bubbles:true,cancelable:true}));"
+            "typeField.value='';typeField.dispatchEvent(new InputEvent('input',"
+            "{inputType:'deleteContentBackward',bubbles:true}))}",
+            'shot:touch',
             'tap:#touch .menu-keys [data-code="Enter"]',
             'wait:document.activeElement!==typeField && Module._nnb_web_editing()===0:3', 's0.5',
             'key:Escape', 'wait:pointerWanted() && touchMenu && !touchTyping:3',
             'tap:#touch .menu-keys [data-code="Escape"]',
             'wait:!pointerWanted() && !touchMenu:3',
         ]
-        expected.append("abcdef\ng")
+        expected.append("abcdef\ngh")
     processes = []
     try:
         match.launch(folder, host, processes)

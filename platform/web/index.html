@@ -1675,10 +1675,16 @@ function tapKey(code, key) { sendKey(code, true, key); setTimeout(() => sendKey(
 // text field whose letters are passed on as key presses. The games take a
 // character from its key and Shift, as on a US keyboard: '!' is Shift and 1.
 const typeField = $('touchtype');
+let pendingDelete = 0;
+function finishDelete() {
+  clearTimeout(pendingDelete);
+  pendingDelete = 0;
+}
 // Some phone keyboards have no Backspace key event, and won't issue a
 // deletion at all in an empty field. Keep one invisible character behind
 // the caret. The actual draft and selection always belong to the game.
 function resetTyping() {
+  finishDelete();
   typeField.value = '\u200b';
   typeField.setSelectionRange(1, 1);
 }
@@ -1719,20 +1725,25 @@ function typeBackspace() {
   sendKey('Backspace', false);
 }
 typeField.addEventListener('beforeinput', ev => {
+  finishDelete();
   if (ev.inputType !== 'deleteContentBackward' || !ev.cancelable) return;
   ev.preventDefault();
   typeBackspace();
+  // Android LatinIME can still send input for this canceled edit. Pair
+  // only events in this edit, never suppress a second press or a repeat.
+  pendingDelete = setTimeout(finishDelete, 0);
 });
 typeField.addEventListener('input', ev => {
   // Non-cancelable IME edits and keyboards without beforeinput arrive here.
-  if (ev.inputType === 'deleteContentBackward' || (!ev.inputType && !ev.data && !typeField.value))
-    typeBackspace();
-  else
+  if (ev.inputType === 'deleteContentBackward' || (!ev.inputType && !ev.data && !typeField.value)) {
+    if (!pendingDelete) typeBackspace();
+  } else
     for (const ch of ev.data || '')
       for (const c of TYPE_PLAIN[ch] || ch) typeChar(c);
   resetTyping();
 });
 typeField.addEventListener('keydown', ev => {
+  finishDelete();
   // Let the IME handle its own keys. Only forward the resulting edit.
   if (ev.isComposing || ev.keyCode === 229) { ev.stopPropagation(); return; }
   if (!['Enter', 'Backspace', 'Escape'].includes(ev.key)) return;

@@ -247,9 +247,10 @@ host. Add `--jspi` for the JSPI build or `--bits 64` for memory64.
 `--touch` also simulates a keyboard that pans and shrinks the visible
 viewport. It checks that the picture and editing keys stay visible and
 that closing and reopening the keyboard preserves the draft. It sends
-phone keyboard deletion events with and without a keydown and checks that
-each press erases exactly once in the message received by the host. It
-then checks that the same on-screen key goes back in the game menu.
+phone keyboard deletion events with and without a keydown, including
+Android keyboards that send an input event after a canceled beforeinput.
+It checks that each press erases exactly once in the message received
+by the host and that the same key goes back in the game menu.
 `--work /path/to/new-directory` keeps the screenshots and logs.
 
 ## What has been run
