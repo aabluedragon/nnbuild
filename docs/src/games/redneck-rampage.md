@@ -39,7 +39,10 @@ game's, and NNBuild reads them as the demo wrote them.
 
 - When the level ends, a single player sees one closing screen and returns to
   the title. A match starts the level again.
-- Map files (`-map`) are not loaded with the demo's data.
+- User maps play with the demo's data too (`-map`, a server's map rotation;
+  since 1.0.63), but only with the demo's pictures, weapons and items, so a map
+  has to be made for them. The Vienna demo server plays three maps adjusted to
+  the demo.
 - The demo has no music, and many sounds of the complete game are not in it.
   The log lists them as not found at start; that is expected.
 - A player with the demo and a player with the complete game cannot be in the
