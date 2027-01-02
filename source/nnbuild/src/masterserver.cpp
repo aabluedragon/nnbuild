@@ -56,6 +56,9 @@ enum
     // has received asks again from where it stopped.
     MS_LIST_REQ3      = 0xBA,   // client  -> master : the list [of this game] from entry <first>
     MS_LIST_RESP3     = 0xBB,   // master  -> client : entries <first>.. of <total>, each with its info
+    // NukemNet's lobby (the public one) tries whether a host's game port can be
+    // reached, and tells the host after each report. Older hosts leave it.
+    MS_STATUS         = 0xBC,   // master  -> server : [server id 4][msliststate_t 1]
 };
 
 #define MS_ENTRY_TTL_MS   30000   // drop a server not heard from in this long
@@ -1139,6 +1142,8 @@ static int g_advHave4 = 0, g_advHave6 = 0;
 static int g_advOn = 0;
 static uint32_t g_advLast = 0;
 static uint32_t g_serverId = 0;
+static int32_t g_advState = MSLIST_UNKNOWN;   // what the lobby said last about this match
+static int32_t g_advGamePort = 0;
 
 // The game this program runs, as told to and asked of the lobby.
 static char g_msGame[24] = "";
@@ -1320,11 +1325,13 @@ void Masterserver_SetAdvertise(const char *addr)
 
     g_advOn = 1;
     g_advLast = 0;
+    g_advState = MSLIST_UNKNOWN;
     LOG_F(INFO, "Advertising this server to masterserver '%s' (IPv4:%s IPv6:%s)",
           addr, g_advHave4 ? "on" : "off", g_advHave6 ? "on" : "off");
 }
 
 int32_t Masterserver_IsAdvertising(void) { return g_advOn; }
+int32_t Masterserver_ListState(void) { return g_advOn ? g_advState : MSLIST_UNKNOWN; }
 
 static int ms_build_advertise(uint8_t *out, int cap, const char *name, int32_t gameport,
                               int32_t players, int32_t maxplayers, const char *map)
@@ -1350,6 +1357,8 @@ static int ms_build_advertise(uint8_t *out, int cap, const char *name, int32_t g
 void Masterserver_AdvertisePulse(const char *name, int32_t gameport, int32_t players, int32_t maxplayers, const char *map)
 {
     if (!g_advOn) return;
+    g_advGamePort = gameport;
+    Masterserver_HostPump();   // for every game: what the lobby has to say
     uint32_t now = ms_nowms();
     if (g_advLast && (now - g_advLast) < 5000) return;   // ~every 5s
     g_advLast = now;
@@ -1391,8 +1400,33 @@ void Masterserver_SetPunchFn(void (*fn)(const char *))
     g_punchFn = fn;
 }
 
-// Host: drain any punch requests the masterserver forwarded to our advertise
-// socket, opening a NAT hole to each waiting client via the registered callback.
+// Host: the lobby tried our game port. Said once per change, where a host who
+// wonders why nobody joins will look.
+static void ms_liststate(int32_t state)
+{
+    if (state == g_advState || state < MSLIST_CHECKING || state > MSLIST_REFUSED) return;
+    g_advState = state;
+    switch (state)
+    {
+    case MSLIST_CHECKING:
+        LOG_F(INFO, "advertise: the lobby is checking whether players can reach UDP port %d", g_advGamePort);
+        break;
+    case MSLIST_LISTED:
+        LOG_F(INFO, "advertise: listed. Players can reach UDP port %d; the match is also among NukemNet's game rooms", g_advGamePort);
+        break;
+    case MSLIST_UNREACHABLE:
+        LOG_F(WARNING, "advertise: UDP port %d does not answer from the internet. Open it in the firewall and forward it"
+              " in the router. Until then NukemNet does not list the match, and some players cannot join", g_advGamePort);
+        break;
+    case MSLIST_REFUSED:
+        LOG_F(WARNING, "advertise: NukemNet does not list this match (too many from this address, or an address or game it does not take)");
+        break;
+    }
+}
+
+// Host: drain what the masterserver sent to our advertise socket: punch
+// requests, each opening a NAT hole to a waiting client via the registered
+// callback, and its word on whether our port can be reached.
 static void ms_pump_sock(MS_SOCKET s)
 {
     if (s == (MS_SOCKET)INVALID_SOCKET) return;
@@ -1404,7 +1438,13 @@ static void ms_pump_sock(MS_SOCKET s)
         int n = (int)recvfrom(s, (char *)buf, sizeof(buf), 0, (struct sockaddr *)&from, &fl);
         if (n < 5 || Bmemcmp(buf, MS_MAGIC, 4))
             break;
-        if (buf[4] == MS_PUNCH_NOTIFY)
+        if (buf[4] == MS_STATUS && n >= 10)
+        {
+            uint32_t const id = (uint32_t)buf[5] | (uint32_t)buf[6] << 8 | (uint32_t)buf[7] << 16 | (uint32_t)buf[8] << 24;
+            if (id == g_serverId)
+                ms_liststate(buf[9]);
+        }
+        else if (buf[4] == MS_PUNCH_NOTIFY)
         {
             char cli[128] = "";
             int pos = 5;

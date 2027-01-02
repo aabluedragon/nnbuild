@@ -456,7 +456,9 @@ Notes:
   [Console commands](console-commands.md#cl_masterserver).
 - The public lobby is `nnb.ms.nukemnet.com`. The menus use it unless another
   lobby is named. `--advertise`, `--lobbylist` and `--joinlobby` always take
-  an address, so write it out: `--advertise nnb.ms.nukemnet.com`.
+  an address, so write it out: `--advertise nnb.ms.nukemnet.com`. A match there
+  is also listed on [NukemNet](https://nukemnet.com/rooms) while its port can be
+  reached from the internet, and the host's console says whether it can.
 - The name shown in the list is the host's player name (`-name`).
 
 ## Script mods

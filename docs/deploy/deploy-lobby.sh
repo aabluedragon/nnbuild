@@ -1,5 +1,11 @@
 #!/bin/sh
-# Build the lobby program and put it on the public lobby's machine.
+# Build the lobby program and put it on a lobby's machine.
+#
+# The public lobby, nnb.ms.nukemnet.com, is answered by NukemNet's own server
+# (server/src/open-servers/nnbuild-lobby.ts in NukemNet, setting
+# NNBUILD_LOBBY_PORT): it speaks this protocol, and lists each match among
+# NukemNet's game rooms too. This program can take its place again on the same
+# port, since only one of them can have it.
 #
 #   sh docs/deploy/deploy-lobby.sh
 #

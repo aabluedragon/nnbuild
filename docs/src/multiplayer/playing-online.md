@@ -76,7 +76,8 @@ spectators.
 
 NNBuild asks one lobby server for the list of matches. Until you change it,
 that is the public lobby, `nnb.ms.nukemnet.com`, so the list works without any
-setup.
+setup. The matches on it whose port is open are also shown among
+[NukemNet's game rooms](https://nukemnet.com/rooms).
 
 The address is the console setting `cl_masterserver`. To use another lobby,
 for example one your community runs:

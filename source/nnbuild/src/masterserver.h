@@ -32,6 +32,19 @@ const char *Masterserver_GetGame(void);
 // host loop; the masterserver keys the entry off the packet's source address.
 void Masterserver_SetAdvertise(const char *addr);
 int32_t Masterserver_IsAdvertising(void);
+
+// What the lobby says about this match. NukemNet's lobby tries whether the game
+// port can be reached from the internet; other lobbies say nothing.
+enum msliststate_t
+{
+    MSLIST_UNKNOWN = 0,
+    MSLIST_CHECKING,
+    MSLIST_LISTED,        // it answers: the match is among NukemNet's game rooms too
+    MSLIST_UNREACHABLE,
+    MSLIST_REFUSED,
+};
+int32_t Masterserver_ListState(void);
+
 void Masterserver_AdvertisePulse(const char *name, int32_t gameport, int32_t players, int32_t maxplayers, const char *map);
 void Masterserver_AdvertiseStop(void);   // send a one-shot "going away"
 
@@ -50,6 +63,7 @@ void Masterserver_AdvertiseStop(void);   // send a one-shot "going away"
 //   monsters  "1" with monsters, "0" without
 //   skill     the monsters' difficulty as the game numbers it (1 is the easiest)
 //   skillname the same in the game's words ("Come Get Some")
+//   password  "1" when players need a password (no key: they do not)
 //   web       "1" when players in a web browser can join, "0" when they cannot
 //   bits      "32" or "64": a running match can only be joined by a program of
 //             the same kind

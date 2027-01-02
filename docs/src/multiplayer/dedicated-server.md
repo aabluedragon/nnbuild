@@ -439,7 +439,7 @@ This example goes from an empty directory to a public server for Duke Nukem
    | `--name "ARENA ONE"` | The server's name, as players see it. At most 10 characters. |
    | `--coop 1` | Dukematch. |
    | `--mapcycle-start 1` | Start on the first entry of `maplist.txt`. |
-   | `--advertise lobby.example.org` | Put the server on this lobby's list. Leave it out for a server that players reach by address only. |
+   | `--advertise lobby.example.org` | Put the server on this lobby's list. Use `nnb.ms.nukemnet.com` for the public one, which also lists it on [NukemNet](https://nukemnet.com/rooms). Leave it out for a server that players reach by address only. |
    | `--cmd-file startup.txt` | Run the startup commands. |
    | `--net /p23513 /n0:9` | Listen on UDP port 23513 with room for eight players and eight spectators. |
 
@@ -462,6 +462,10 @@ This example goes from an empty directory to a public server for Duke Nukem
    ```
 
    Then type `listplayers` in the server's terminal to see the new player.
+
+With the public lobby, the output also says whether players can reach the port:
+`advertise: listed.` or what is missing. See
+[The public lobby](lobby-server.md#the-public-lobby).
 
 To use your own lobby instead of someone else's, see
 [The lobby server](lobby-server.md).

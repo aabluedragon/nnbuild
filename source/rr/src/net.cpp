@@ -3941,6 +3941,8 @@ static void Net_SetLobbyInfo(void)
         m.skillName = g_skillNames[ud.player_skill-1];
     }
 
+    m.password = g_netPassword[0] != 0;
+
     // Players in web browsers join through the enet host's own socket
     // (enet_webnet.h), unless --noweb.
     m.web = mmulti_webplayersallowed();

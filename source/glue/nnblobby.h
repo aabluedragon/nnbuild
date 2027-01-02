@@ -149,6 +149,7 @@ typedef struct
     int         skill;      // their skill, counted from 1 (0: not said)
     const char *skillName;
     int         web;        // 1: players in web browsers are taken
+    int         password;   // 1: players need the match's password
     int         titleCase;  // 1: the names are written in capitals for a menu
                             //    font: "HARD ASS" becomes "Hard Ass"
 } nnb_matchinfo_t;
@@ -167,6 +168,7 @@ static inline void NNB_SetMatchInfo(nnb_setinfo_t set, const nnb_matchinfo_t *m)
     set("skill", skill);
     set("skillname", !(m->monsters && m->skillName) ? "" : m->titleCase ? NNB_LobbyTitleCase(m->skillName, text, sizeof(text)) : m->skillName);
     set("web", m->web ? "1" : "0");
+    set("password", m->password ? "1" : "");
 }
 
 #endif

@@ -2041,7 +2041,22 @@ A standalone public directory + NAT-punch rendezvous, run with
 protocol, independent of the game transport: 4-byte magic `"NBMS"` + 1 type byte.
 
 The default lobby everywhere is `NNB_DEFAULT_MASTERSERVER`
-(`source/glue/nnbdefaults.h`), the public `nnb.ms.nukemnet.com`.
+(`source/glue/nnbdefaults.h`), the public `nnb.ms.nukemnet.com`. NukemNet's server
+answers there with an implementation of its own (TypeScript,
+`server/src/open-servers/nnbuild-lobby.ts` in NukemNet), and each match is also an
+entry of NukemNet's server list. **A change of the protocol below has to be made
+there too**, or the public lobby does not have it.
+
+- **Can players reach the host?** (`MS_STATUS`, `0xBC`, lobby to host:
+  `[serverId u32 LE][msliststate_t u8]`): NukemNet's lobby asks each match's game
+  port from a port the host has not written to (mmulti's `MMULTI_PROBE_QUERY`; for
+  Blood and Redneck Rampage the start of an ENet connection, taken back at once)
+  and answers every report with what it found: checking, listed, unreachable,
+  refused. `ms_liststate` logs each change, `Masterserver_ListState()` has the
+  last one. `Masterserver_AdvertisePulse` reads the advertise sockets
+  (`Masterserver_HostPump`), so every game hears it, those without a pump of
+  their own too. `nnbuild-lobby` never sends it, and hosts from before ignore it.
+  Test: `tests/lobby/status.py`.
 
 - **Abuse limits** (server side, `ms_rate_ok` / `MS_MAX_PER_ADDR`): 60 packets
   per 10 s per source address (IPv6: per /64), the rest dropped unanswered, so
@@ -2065,7 +2080,7 @@ The default lobby everywhere is `NNB_DEFAULT_MASTERSERVER`
 - **Info** (`Masterserver_SetInfo`): what a match says about itself, as
   `key=value` lines (the keys are listed in `masterserver.h`: `port`,
   `portver`, `edition`, `maptype`, `maptitle`, `mods`, `mode`, `monsters`,
-  `skill`, `skillname`, `web`, `bits`). They travel at the end of
+  `skill`, `skillname`, `web`, `password`, `bits`). They travel at the end of
   `MS_ADVERTISE`, after the game's name, where an older lobby does not read.
   The lobby stores them untouched (480 bytes at most) and returns them with
   `MS_LIST_REQ3` / `MS_LIST_RESP3`: the list in pages (`[total][first][count]`

@@ -12,7 +12,8 @@ never goes through it.
 
 NNBuild comes with a public lobby, **`nnb.ms.nukemnet.com`**. The menus use it
 until you name another one, so most players never have to think about lobbies.
-Any community can also run its own.
+It is [NukemNet](https://nukemnet.com)'s server list: see
+[The public lobby](#the-public-lobby). Any community can also run its own.
 
 One lobby serves every game NNBuild runs. Each match is listed with the game
 it is for, and a player is only shown the matches of the game they are
@@ -28,6 +29,32 @@ previous process sends a late shutdown notice.
 
 Most of this page describes the Duke Nukem 3D family.
 [Other games](#other-games) lists what the other runtimes do.
+
+## The public lobby
+
+A match on `nnb.ms.nukemnet.com` is in the list of every NNBuild player, and
+also among the [game rooms of NukemNet](https://nukemnet.com/rooms), where
+players of all its games see it. They join with NukemNet or, for the games that
+run there, in the browser. Nobody needs NukemNet to host or to join from
+NNBuild's own menu.
+
+NukemNet tries the match's game port from the internet before it lists it, and
+keeps trying while the match runs. NNBuild writes the result to its console and
+its log:
+
+| Message | Meaning |
+| --- | --- |
+| `advertise: the lobby is checking whether players can reach UDP port 23513` | The match was just reported. |
+| `advertise: listed. Players can reach UDP port 23513; ...` | The port answers. The match is in both lists. |
+| `advertise: UDP port 23513 does not answer from the internet. ...` | Open the port in the firewall and forward it in the router. The lobby tries again at least once a minute. |
+| `advertise: NukemNet does not list this match ...` | Too many matches from this address, or an address players cannot reach. |
+
+A match whose port does not answer stays in NNBuild's **JOIN GAME**, since
+[hole punching](#hole-punching) may still bring players in. It is only left out
+of NukemNet's list. When a match ends or its host stops answering, both lists
+drop it.
+
+Lobbies you run yourself do not check ports and do not write these messages.
 
 ## Run a lobby server
 
@@ -179,6 +206,7 @@ out, and such a match is then listed without them.
 | `skillname` | The same in the game's words | `Come Get Some` |
 | `web` | `1` when players in a web browser can join, `0` when the host turned them away | `1` |
 | `roster` | Optional JSON array of public nicknames, stored as a string. Set `NNB_LOBBY_ROSTER=1` on an advertising game host to publish them. Omitted on empty servers. | `["ALICE","BOB"]` |
+| `password` | `1` when players need the match's password. Absent when they do not. The password itself is never sent | `1` |
 | `bits` | `32` or `64`: the kind of program that can join while the match runs | `64` |
 
 Shadow Warrior reports all of these but `mods`. Its `mode` is `Deathmatch`,
@@ -362,7 +390,8 @@ The menu adds both for you when you join from **JOIN GAME**.
 ## Limits of the list
 
 - A lobby holds up to 256 matches, of all games together.
-- One internet address can have up to 8 matches on the list.
+- One internet address can have up to 8 matches on the list, 16 on the public
+  lobby.
 - The lobby answers up to 60 packets in 10 seconds from one address and
   ignores the rest. Ordinary play stays far below that. The limit stops a
   public lobby from being misused to flood somebody else.

@@ -8,6 +8,16 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Internet matches on the public lobby also appear among
+  [NukemNet's game rooms](https://nukemnet.com/rooms), in every game and for
+  dedicated servers too. NukemNet tries the match's port first, and the host's
+  console says whether players can reach it or that it has to be forwarded.
+- A Redneck Rampage match with a password says so on the lobby's list.
+
+Multiplayer still uses protocol 23.
+
+## Also in 1.0.106
+
 - Duke64's heat-seeking missiles follow moving targets in multiplayer
   and keep their spiral as the server confirms the shot. The glow stays
   on the missile until impact, even on a slow frame, and the smoke

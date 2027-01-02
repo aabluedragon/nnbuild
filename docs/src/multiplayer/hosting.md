@@ -68,6 +68,9 @@ the console and use the `map` command, for example `map E1L3`. See
 **HOST INTERNET GAME** puts the match on the lobby in the console setting
 `cl_masterserver`. Until you change that setting it is the public lobby,
 `nnb.ms.nukemnet.com`, so everyone who opens **JOIN GAME** sees your match.
+It also appears among [NukemNet's game rooms](https://nukemnet.com/rooms) once
+your game port can be reached from the internet. The console says whether it
+can: see [The public lobby](lobby-server.md#the-public-lobby).
 [Playing online](playing-online.md#choose-a-lobby-server) shows how to use
 another lobby.
 
@@ -490,6 +493,9 @@ nnbuild --name ARENA --startnow --coop 1 --volume 1 --level 1 --advertise lobby.
 - The list shows your `--name` as the server's name. A name is cut to 10
   characters and shown in capital letters.
 - When the host quits, it tells the lobby, and the entry is removed.
+- With the public lobby, `--advertise nnb.ms.nukemnet.com`, the match is also
+  listed on [NukemNet](https://nukemnet.com/rooms) while its port answers from
+  the internet. Look for the lines that start with `advertise:` in the console.
 
 ## Mods and custom maps
 
